@@ -1,5 +1,7 @@
 //! Domaine de Zaki Cleaner : règles et décisions, sans entrées-sorties.
 
+#![forbid(unsafe_code)]
+
 mod evaluate;
 mod finding;
 mod protected;

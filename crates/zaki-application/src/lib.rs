@@ -1,5 +1,7 @@
 //! Cas d'usage de Zaki Cleaner : chargement des règles, scan.
 
+#![forbid(unsafe_code)]
+
 mod ports;
 mod rules;
 mod scan;

@@ -1,0 +1,215 @@
+//! Environnement réel : plateforme, dossier temporaire, liste blanche, dossiers protégés.
+//!
+//! Racine résolue et liste blanche passent par le même `fs::canonicalize` :
+//! la comparaison exacte de `scan` voit donc la même forme des deux côtés.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use zaki_application::{Environment, IssueKind, ScanIssue};
+use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
+
+#[derive(Debug, Default)]
+pub struct SystemEnvironment;
+
+impl SystemEnvironment {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl Environment for SystemEnvironment {
+    fn platform(&self) -> Platform {
+        if cfg!(windows) {
+            Platform::Windows
+        } else if cfg!(target_os = "macos") {
+            Platform::MacOs
+        } else {
+            Platform::Linux
+        }
+    }
+
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        match var {
+            RootVar::UserTemp => {
+                let temp = std::env::temp_dir();
+                fs::canonicalize(&temp).map_err(|_| ScanIssue {
+                    path: Some(temp),
+                    kind: IssueKind::UnresolvedRoot,
+                })
+            }
+        }
+    }
+
+    /// Entrées canonisées ; une entrée absente ou illisible est écartée.
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        match var {
+            RootVar::UserTemp => user_temp_candidates()
+                .iter()
+                .filter_map(|path| fs::canonicalize(path).ok())
+                .collect(),
+        }
+    }
+
+    fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+        let (exact, subtrees) = protected_folders();
+        ProtectedPaths::new(canonical(exact), canonical(subtrees))
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+}
+
+/// Canonisé quand il existe, sinon gardé tel quel : le domaine valide la forme.
+fn canonical(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|path| fs::canonicalize(&path).unwrap_or(path))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Dossiers personnels connus : leur contenu entier est protégé.
+fn user_folders() -> Vec<PathBuf> {
+    [
+        dirs::document_dir(),
+        dirs::desktop_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::audio_dir(),
+        dirs::video_dir(),
+        dirs::public_dir(),
+        dirs::template_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+#[cfg(windows)]
+fn user_temp_candidates() -> Vec<PathBuf> {
+    dirs::data_local_dir()
+        .map(|local| local.join("Temp"))
+        .into_iter()
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn user_temp_candidates() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = crate::sys::darwin_user_temp_dir().into_iter().collect();
+    roots.push(PathBuf::from("/private/tmp"));
+    roots
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn user_temp_candidates() -> Vec<PathBuf> {
+    vec![PathBuf::from("/tmp"), PathBuf::from("/var/tmp")]
+}
+
+/// `(exacts, sous-arbres)`. Une variable d'environnement invalide (relative,
+/// vide…) est gardée : `ProtectedPaths::new` la refuse, sans panique.
+#[cfg(windows)]
+fn protected_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    // `C:` + `\` : racine du lecteur système.
+    let mut drive = std::env::var_os("SystemDrive").unwrap_or_else(|| "C:".into());
+    drive.push("\\");
+    let drive_root = PathBuf::from(drive);
+    let mut exact = vec![
+        drive_root.join("Users"),
+        drive_root,
+        PathBuf::from("C:\\"),
+        PathBuf::from("C:\\Users"),
+    ];
+    exact.extend(dirs::home_dir());
+    let mut subtrees: Vec<PathBuf> = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ]
+    .into_iter()
+    .filter_map(var)
+    .collect();
+    // Valeurs par défaut aussi : une variable redirigée ne doit pas les découvrir.
+    subtrees.extend(
+        [
+            "Windows",
+            "Program Files",
+            "Program Files (x86)",
+            "ProgramData",
+        ]
+        .into_iter()
+        .map(|name| std::path::Path::new("C:\\").join(name)),
+    );
+    subtrees.extend(user_folders());
+    (exact, subtrees)
+}
+
+#[cfg(target_os = "macos")]
+fn protected_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut exact = paths(&[
+        "/",
+        "/Users",
+        "/private",
+        "/private/var",
+        "/private/var/folders",
+    ]);
+    exact.extend(dirs::home_dir());
+    let mut subtrees = paths(&[
+        "/System",
+        "/Library",
+        "/Applications",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/private/etc",
+    ]);
+    subtrees.extend(user_folders());
+    (exact, subtrees)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn protected_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut exact = paths(&["/", "/home", "/var"]);
+    exact.extend(dirs::home_dir());
+    let mut subtrees = paths(&[
+        "/bin", "/boot", "/etc", "/lib", "/lib64", "/opt", "/root", "/sbin", "/srv", "/usr",
+        "/var/lib", "/var/log",
+    ]);
+    subtrees.extend(user_folders());
+    (exact, subtrees)
+}
+
+#[cfg(unix)]
+fn paths(list: &[&str]) -> Vec<PathBuf> {
+    list.iter().map(PathBuf::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tableau réel de la machine. Lisible avec `-- --nocapture` (étape dédiée de la CI).
+    #[test]
+    fn roots_table() {
+        let env = SystemEnvironment::new();
+        println!("plateforme : {:?}", env.platform());
+        println!("racine résolue : {:?}", env.resolve(RootVar::UserTemp));
+        for root in env.allowed_roots(RootVar::UserTemp) {
+            println!("autorisée : {}", root.display());
+        }
+        let (exact, subtrees) = protected_folders();
+        for path in canonical(exact) {
+            println!("exact : {}", path.display());
+        }
+        for path in canonical(subtrees) {
+            println!("sous-arbre : {}", path.display());
+        }
+        assert!(env.protected_paths().is_ok());
+    }
+}

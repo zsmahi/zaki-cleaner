@@ -1,0 +1,21 @@
+[package]
+name = "zaki-infra"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Versions exactes, approuvées pour cette crate seulement.
+[dependencies]
+zaki-domain = { path = "../zaki-domain" }
+zaki-application = { path = "../zaki-application" }
+walkdir = "=2.5.0"
+dirs = "=7.0.0"
+
+[target.'cfg(windows)'.dependencies]
+file-id = "=0.2.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

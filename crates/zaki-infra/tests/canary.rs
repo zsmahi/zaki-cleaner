@@ -1,0 +1,222 @@
+//! Canaris : chaque test travaille dans son propre dossier `tempfile`, rien d'autre.
+
+#![forbid(unsafe_code)]
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use zaki_application::{FileSystem, ScanIssue};
+use zaki_domain::Candidate;
+use zaki_infra::StdFileSystem;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// `tmp/keep.tmp`, `Documents/secret.txt`, et un lien `tmp/trap` vers `Documents`.
+fn tree() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join("tmp");
+    let documents = dir.path().join("Documents");
+    fs::create_dir(&tmp).unwrap();
+    fs::create_dir(&documents).unwrap();
+    fs::write(tmp.join("keep.tmp"), b"keep").unwrap();
+    fs::write(documents.join("secret.txt"), b"secret").unwrap();
+    link_dir(&documents, &tmp.join("trap"));
+    (dir, tmp)
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// Jonction : le lien de dossier que Windows crée sans droits d'administrateur.
+#[cfg(windows)]
+fn link_dir(target: &Path, link: &Path) {
+    let output = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "mklink /J : {output:?}");
+}
+
+fn candidates(root: &Path) -> Vec<Candidate> {
+    let mut found: Vec<Candidate> = StdFileSystem
+        .walk(root)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    found.sort_by(|a, b| a.path.cmp(&b.path));
+    found
+}
+
+#[test]
+fn never_crosses_links() {
+    let (_dir, tmp) = tree();
+    let paths: Vec<Result<PathBuf, ScanIssue>> = StdFileSystem
+        .walk(&tmp)
+        .into_iter()
+        .map(|entry| entry.map(|c| c.path))
+        .collect();
+    assert_eq!(paths, vec![Ok(tmp.join("keep.tmp"))]);
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_unreadable_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, tmp) = tree();
+    let locked = tmp.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("hidden.tmp"), b"x").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    // root ignore les droits : le test n'a alors rien à vérifier.
+    let readable_anyway = fs::read_dir(&locked).is_ok();
+    let entries = StdFileSystem.walk(&tmp);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable_anyway {
+        eprintln!("ignoré : les droits ne s'appliquent pas (root)");
+        return;
+    }
+    assert!(entries.iter().any(|e| matches!(
+        e,
+        Err(ScanIssue {
+            kind: zaki_application::IssueKind::PermissionDenied,
+            ..
+        })
+    )));
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, Ok(c) if c.path == tmp.join("keep.tmp")))
+    );
+}
+
+#[test]
+fn hard_links_share_identity() {
+    let (_dir, tmp) = tree();
+    fs::hard_link(tmp.join("keep.tmp"), tmp.join("twin.tmp")).unwrap();
+    fs::write(tmp.join("other.tmp"), b"other").unwrap();
+    // Triés par chemin : keep, other, twin.
+    let ids: Vec<_> = candidates(&tmp)
+        .iter()
+        .map(|c| (c.identity.volume, c.identity.file))
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0], ids[2]);
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn reads_link_count() {
+    let (_dir, tmp) = tree();
+    fs::hard_link(tmp.join("keep.tmp"), tmp.join("twin.tmp")).unwrap();
+    let expected = if cfg!(unix) { Some(2) } else { None };
+    let found = candidates(&tmp);
+    assert_eq!(found.len(), 2);
+    for candidate in found {
+        assert_eq!(candidate.link_count, expected);
+    }
+}
+
+#[test]
+fn extracted_file_looks_recent() {
+    let (_dir, tmp) = tree();
+    let keep = tmp.join("keep.tmp");
+    let month_ago = SystemTime::now() - 30 * DAY;
+    File::options()
+        .write(true)
+        .open(&keep)
+        .unwrap()
+        .set_modified(month_ago)
+        .unwrap();
+    let found = candidates(&tmp);
+    // Tolérance : la précision des dates dépend du système de fichiers.
+    let gap = found[0]
+        .identity
+        .modified
+        .max(month_ago)
+        .duration_since(found[0].identity.modified.min(month_ago));
+    assert!(gap.unwrap() < Duration::from_secs(2));
+    assert!(found[0].changed > SystemTime::now() - DAY);
+}
+
+/// Lecture des chemins seulement : aucun parcours.
+#[test]
+fn protects_user_folders() {
+    use zaki_application::Environment;
+    let protected = zaki_infra::SystemEnvironment::new()
+        .protected_paths()
+        .unwrap();
+    let folders = [
+        dirs::home_dir(),
+        dirs::document_dir(),
+        dirs::desktop_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+    ];
+    // Le dossier personnel existe partout ; Documents aussi hors Linux, où un
+    // poste sans `user-dirs.dirs` n'a pas de dossiers XDG.
+    assert!(folders[0].is_some());
+    if cfg!(not(target_os = "linux")) {
+        assert!(folders[1].is_some());
+    }
+    for folder in folders.into_iter().flatten() {
+        assert!(!protected.allows_root(&folder), "{}", folder.display());
+    }
+}
+
+#[test]
+fn allowed_roots_are_canonical() {
+    use zaki_application::Environment;
+    let roots = zaki_infra::SystemEnvironment::new().allowed_roots(zaki_domain::RootVar::UserTemp);
+    assert!(!roots.is_empty());
+    for root in roots {
+        assert_eq!(
+            root.as_os_str(),
+            fs::canonicalize(&root).unwrap().as_os_str()
+        );
+    }
+}
+
+/// Lecture seule. Échoue si `TMP`, `TEMP` ou `TMPDIR` sont redirigés : la CLI
+/// refuserait alors ce dossier.
+#[test]
+fn default_temp_is_allowed() {
+    use zaki_application::Environment;
+    let env = zaki_infra::SystemEnvironment::new();
+    let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
+    let resolved = env.resolve(zaki_domain::RootVar::UserTemp).unwrap();
+    assert_eq!(resolved.as_os_str(), temp.as_os_str());
+    let roots = env.allowed_roots(zaki_domain::RootVar::UserTemp);
+    assert!(
+        roots
+            .iter()
+            .any(|root| root.as_os_str() == temp.as_os_str()),
+        "{} absent de {roots:?}",
+        temp.display()
+    );
+}
+
+/// macOS : dossier créé en NFD (`e` + accent), protégé en NFC (`é`).
+#[cfg(target_os = "macos")]
+#[test]
+fn unicode_forms_of_protected_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let nfd = base.join("e\u{301}");
+    fs::create_dir(&nfd).unwrap();
+    fs::write(nfd.join("f.tmp"), b"x").unwrap();
+    let nfc = fs::canonicalize(base.join("\u{e9}")).unwrap();
+    let protected = zaki_domain::ProtectedPaths::new(vec![], vec![nfc.clone()]).unwrap();
+    let listed = candidates(&base);
+    assert_eq!(listed.len(), 1);
+    assert!(
+        !protected.allows_target(&listed[0].path),
+        "protégé {:?}, listé {:?}",
+        nfc,
+        listed[0].path
+    );
+}

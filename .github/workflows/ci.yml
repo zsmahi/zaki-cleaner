@@ -23,3 +23,5 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Racines autorisées et dossiers protégés de la machine
+        run: cargo test -p zaki-infra --lib roots_table -- --nocapture
