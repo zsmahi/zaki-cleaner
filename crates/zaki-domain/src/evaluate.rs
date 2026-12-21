@@ -72,7 +72,7 @@ mod tests {
             min_age: Duration::from_secs(7 * DAY),
             risk: RiskLevel::Low,
             action: ProposedAction::Quarantine,
-            explanation: "Fichiers temporaires inutilisés depuis 7 jours.".into(),
+            explanation: "Fichiers temporaires âgés d'au moins 7 jours.".into(),
         }
     }
 

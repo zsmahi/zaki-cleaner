@@ -1,0 +1,9 @@
+schema_version = 1
+id = "temp.user"
+version = 1
+platforms = ["windows", "macos", "linux"]
+root = "user_temp"
+min_age_days = 7
+risk = "low"
+action = "quarantine"
+explanation = "Fichiers temporaires âgés d'au moins 7 jours."

@@ -1,0 +1,12 @@
+[package]
+name = "zaki-application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zaki-domain = { path = "../zaki-domain" }
+# Versions exactes, approuvées pour cette crate seulement.
+serde = { version = "=1.0.230", features = ["derive"] }
+# Lecture seule : sans `display` (écriture TOML).
+toml = { version = "=1.2.3", default-features = false, features = ["std", "serde", "parse"] }
