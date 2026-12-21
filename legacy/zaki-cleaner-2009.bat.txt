@@ -1,0 +1,101 @@
+@echo off
+color 1E
+title ZAKI CLEANER 2.0 by SMAHI Zakaria 
+:suppression des points de restauration
+echo traitement en cours ...
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_drive.restore %%i
+)
+goto vidage de la corbeille_file
+:search_drive.restore
+attrib -s -h -r -a /s /d /l %VrLetter%:\"System Volume Information"\*.* && del /f /q /s %VrLetter%:\"System Volume Information"\*.*
+:for /r "%VrLetter%:\" %%j in (System Volume Information\*.*) do ( if exist "%%j" attrib -s -h -r -a "%%j" && del /f /q "%%j" )
+:vidage de la corbeille_file
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_drive.recycle_file %%i
+)
+goto suppression de l'historique de navigation
+:search_drive.recycle_file
+attrib -s -h -r -a /s /d /l %VrLetter%:\$Recycle.Bin\*.* && del /f /q /s %VrLetter%:\$Recycle.Bin\*.* && rmdir /s /q %VrLetter%:\$Recycle.Bin
+:suppression de l'historique de navigation
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 8
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 2
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 1
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 16
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 32
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 255
+RunDll32.exe InetCpl.cpl,ClearMyTracksByProcess 4351 
+rmdir /q /s "%userprofile%\Local Settings\Temporary Internet Files"  
+rmdir /q /s "%userprofile%\Local Settings\History" 
+rmdir /q /s "%userprofile%\Local Settings\Temp\Temporary Internet Files" 
+rmdir /q /s "%userprofile%\Local Settings\Mozilla\Firefox" 
+rmdir /q /s "%userprofile%\Local Settings\Safari" 
+:suppression des programmes de demarrage
+del /f /q "%ALLUSERSPROFILE%\Microsoft\Windows\Start Menu\Programs\Startup\*.*" 
+reg add HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon /v Shell /t REG_SZ /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /f 
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /f 
+reg delete HKLM\SOFTWARE\Microsoft\SharedTools\MSConfig\startupreg /f 
+reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnceEx /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunServices /f 
+reg delete HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunServicesOnce /f 
+reg delete HKLM\SOFTWAREMicrosoft\Windows\CurrentVersion\Policies\Explorer /f 
+reg delete HKLM\SOFTWARE\Microsoft\Shared tools\MSConfig\startupfolder /f
+reg delete HKLM\SOFTWARE\Microsoft\Shared tools\MSConfig\startupreg /f
+del /f /q %windir%\tasks\*.* 
+:suppression des fichiers temporaires
+DEL %systemroot%\prefetch\*.* /Q /S 
+DEL "%USERPROFILE%\Local Settings\Temporary Internet Files" /Q /S /F 
+DEL "%USERPROFILE%\Local Settings\Temp" /Q /S /F 
+DEL "%USERPROFILE%\Local Settings\Historique" /Q /S /F 
+Del "%USERPROFILE%\RECENT" /Q /S /F 
+Del "%USERPROFILE%\Cookies" /Q /S /F 
+DEL %systemroot%\temp*.*\ /Q /S 
+DEL %systemroot%\system32\dllcache\*.* /Q /S 
+DEL /f /q /s /as %appdata%\*.*
+:suppression des fichiers backup et log
+:1
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_1 %%i
+)
+goto 2
+:search_1
+for /r "%VrLetter%:" %%j in (*.log,*.tmp,*.bak,*.~*,~*.*,*.??~) do ( if exist "%%j" attrib -s -h -r -a "%%j" && del /f /q "%%j" )
+:2
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_2 %%i
+)
+goto 3
+:search_2
+for /r "%VrLetter%:\" %%j in (*.chk,*.chklist,*.ftg,*.fts,*.gid,*._mp) do ( if exist "%%j" attrib -s -h -r -a "%%j" && del /f /q "%%j" )
+:3
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_3 %%i
+)
+goto 4
+:search_3
+for /r "%VrLetter%:\" %%j in (*.syd,*.wbk,*.xlk,*.cdr_,*.#Res,*.@@@) do ( if exist "%%j" attrib -s -h -r -a "%%j" && del /f /q "%%j" )
+:4
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :search_4 %%i
+)
+goto defragu
+:search_4
+for /r "%VrLetter%:\" %%j in (*.---,mscreate.dir,0???????.nch) do ( if exist "%%j" attrib -s -h -r -a "%%j" && del /f /q "%%j" )
+:defragu
+          defrag /C /H /V
+:end
+for %%i in (A,B,C,D,E,F,G,H,I,J,K,L,M,N,O,P,Q,R,S,T,U,V,W ,X,Y,Y,Z) do (
+if exist "%%i:\" set VrLetter=%%i& call :check %%i
+)
+goto :end
+:check
+chkdsk %VrLetter%: /F /R /X /B
+
+:end
+cls
+shutdown -r -t 00
+exit

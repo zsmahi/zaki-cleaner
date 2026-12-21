@@ -1,0 +1,123 @@
+# Zaki Cleaner, document de conception
+
+Dec 21, 2026 · @Zakaria SMAHI
+
+Zaki Cleaner devient un outil de nettoyage open source, multiplateforme, qui montre tout ce qu’il va faire avant de le faire.
+
+## Intention et objectifs
+
+Il reprend l’idée du script de 2009, dépanner des amis dont le PC est lent, avec la transparence d’un BleachBit et une interface moderne.
+
+**Objectifs**
+
+- Diagnostiquer : espace disque, démarrage, processus gourmands.
+- Nettoyer : temporaires, caches, corbeille, avec taille, raison et risque affichés.
+- Explorer les gros fichiers, sans suppression automatique.
+- Fonctionner sur Windows, macOS et Linux, en français d’abord, puis en anglais.
+
+**Non-objectifs** : nettoyage du registre, optimiseur de RAM, défragmentation, réparation de disque, redémarrage forcé, télémétrie.
+
+**L’échec serait** de supprimer une donnée que l’utilisateur voulait garder, même si l’outil libère beaucoup d’espace.
+
+## Approches
+
+L’application de bureau Tauri, avec une CLI sur le même cœur Rust, est retenue.
+
+| Approche | Atout | Limite | Décision |
+| --- | --- | --- | --- |
+| CLI seule | Rapide à livrer | Intimidante pour le grand public | Écartée comme produit final |
+| CLI + TUI (`ratatui`) | Un binaire léger | Reste dans un terminal | Écartée |
+| Tauri + CLI | Interface moderne, cœur partagé | Front web, installateurs, signature | Retenue |
+
+## Domaine et sécurité
+
+Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne fait qu’appliquer un plan approuvé.
+
+| Concept | Rôle |
+| --- | --- |
+| `RègleDeNettoyage` | Cible, OS, conditions, niveau de risque, explication |
+| `Constat` | Identité de la cible (volume, identifiant de fichier, taille, date), règle et sa version, risque, explication, action proposée |
+| `PlanDeNettoyage` | Sélection immuable de constats |
+| `PlanApprouvé` | Seul type accepté et consommé par l’exécuteur ; champs privés, construit uniquement par l’approbation |
+| `Rapport` | Actions réussies, ignorées, échouées, espace libéré |
+
+**Invariants**
+
+1. Le scan ne modifie rien.
+2. Un plan approuvé n’autorise que les actions approuvées sur les cibles examinées. L’identité est revérifiée à l’exécution ; une cible changée est ignorée. Windows permet de supprimer par le handle vérifié. Linux et macOS suppriment par nom : on opère depuis le descripteur du dossier parent, on renomme en zone d’attente, puis on revérifie avant de supprimer.
+3. Les liens symboliques et jonctions ne sont jamais suivis.
+4. Les chemins protégés sont dans le code, contrôlés au chargement de la règle puis à l’exécution sur la cible réelle.
+5. Caches régénérables : suppression directe. Tout le reste : quarantaine restaurable. L’espace n’est libéré qu’à sa purge, et l’interface le dit.
+6. Les règles à risque sont décochées par défaut.
+7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
+
+**Quarantaine** : une restauration n’écrase jamais un fichier existant. Le manque d’espace, un autre volume, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli.
+
+**Assistant privilégié** : il ne fait pas confiance à l’application. Il reçoit des identifiants de règles et de cibles, les revalide avec ses propres règles embarquées, jamais avec des fichiers modifiables par l’utilisateur, et refuse tout le reste. La v0.x s’en passe et se limite aux fichiers de l’utilisateur.
+
+**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, ou dans une zone par volume, avec chemin d’origine, identité et règle. Entre volumes : copie, vérification, puis suppression de l’original, avec un journal qui permet de reprendre après interruption.
+
+**Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones).
+
+**Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées. La version du schéma est indépendante de celle de l’application.
+
+**Exécution** : synchrone, sans Tokio. Parcours séquentiel d’abord ; Rayon si les mesures le justifient.
+
+## Architecture
+
+```text
+  app-desktop (Tauri)      cli            assemblent le tout
+            |               |
+            v               v
+  application (cas d'usage, ports)  <---  infra-* (adaptateurs des ports)
+            |
+            v
+  domain (règles, plan, invariants, sans I/O)
+
+  Les flèches indiquent les dépendances de compilation.
+```
+
+Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les ports déclarés par `application`. Les règles sont du code sensible : TOML à schéma strict et versionné (identifiant, OS, conditions, risque, explication, action autorisée). Les variables de chemins viennent d’une liste fermée résolue par les adaptateurs, et aucune commande arbitraire n’est possible.
+
+## Interface
+
+```text
++----------------+------------------------------------------------+
+| Zaki Cleaner   | 3,2 Go récupérables                            |
+|                | Exemple. Rien n'a encore été supprimé.         |
+| > Nettoyage    |                                                |
+|   Diagnostic   | [x] Fichiers temporaires   1,4 Go  risque faible|
+|   Gros fichiers| [x] Cache des navigateurs  1,1 Go  risque faible|
+|   Démarrage    | [ ] Corbeille              0,7 Go  définitif    |
+|   Historique   |            [Voir le détail] [Vérifier le plan] |
++----------------+------------------------------------------------+
+```
+
+Le parcours est toujours scanner, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, navigation au clavier. Cette esquisse fixe la structure ; le style visuel reste à maquetter.
+
+## Étapes, tests et open source
+
+Aucune suppression n’est livrée avant que le scan et la simulation soient fiables.
+
+| Version | Contenu | Critère de sortie |
+| --- | --- | --- |
+| **v0.1** | Domaine, règles, CLI en lecture seule, temporaires sur les trois OS | Scan sans effet de bord ; sur des arborescences témoins, aucun fichier interdit n’est signalé |
+| **v0.2** | Exécution, quarantaine, historique | Rien n’est touché hors du plan approuvé |
+| **v0.3** | Interface Tauri pour le nettoyage | L’écran reflète exactement le plan du moteur |
+| **v0.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
+| **v1.0** | Installateurs, signature, anglais | Distribution reproductible et signée |
+
+**Tests** : unitaires sur le domaine, tests par propriétés sur les chemins protégés, intégration sur des arborescences temporaires, CI sur les trois OS.
+
+**Open source (proposition)** : licence Apache-2.0 et règles rédigées indépendamment, avec leur source notée, sans copier le code ni les définitions de BleachBit, sous GPL. Chaque nouvelle règle passe par une revue et un test.
+
+**Laissé à l’implémentation** : framework front, format exact du journal, durée de quarantaine.
+
+## Annexe : dépendances de compilation
+
+- `zaki-domain` : std seule.
+- `zaki-application` → `zaki-domain`.
+- `zaki-infra` → `zaki-application`, `zaki-domain` (implémente les ports).
+- `zaki-cli` (puis l'application Tauri) → assemble le tout.
+
+En v0.1, une seule crate `zaki-infra` avec des modules par OS remplace les trois crates `infra-*`.
