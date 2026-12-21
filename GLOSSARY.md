@@ -91,6 +91,14 @@ _À éviter_ : racine invalide, racine bloquée
 Mise à l'écart restaurable d'un fichier ; l'espace n'est libéré qu'à la purge.
 _À éviter_ : corbeille, suppression douce
 
+**Journal** :
+Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui sert aussi d'historique ; lu depuis le disque, il n'est jamais cru sans revérification.
+_À éviter_ : log, rapport d'exécution, historique (comme objet distinct)
+
+**Réconciliation** :
+Remise en accord du journal avec le disque après un arrêt ; elle n'ajoute que des enregistrements et ne déplace aucun fichier, ni ne continue le plan.
+_À éviter_ : reprise, rejeu, récupération
+
 **Purge** :
 Suppression définitive de fichiers en quarantaine.
 _À éviter_ : vidage, nettoyage final
@@ -103,6 +111,34 @@ _À éviter_ : sélection, liste d'actions
 Plan de nettoyage validé par l'utilisateur ; seule entrée acceptée par l'exécution.
 _À éviter_ : plan validé, ordre de nettoyage
 
+**Abandon** :
+Toute réponse autre que « oui » à la confirmation d'un plan ; rien n'est touché.
+_À éviter_ : annulation, refus (réservé à un plan ou une racine refusés)
+
+**Exécution** :
+Application d'un plan approuvé, une seule fois, avec son journal et ses éléments en quarantaine.
+_À éviter_ : nettoyage, session, lancement
+
+**Élément en quarantaine** :
+Fichier déplacé par une exécution, numéroté, avec son chemin d'origine, son identité et sa règle.
+_À éviter_ : fichier en quarantaine (ambigu avec le contenu seul), entrée
+
+**Action ignorée** :
+Action non faite parce que la cible a changé depuis le scan (identité, protection, règle) ; ce n'est pas un échec.
+_À éviter_ : action sautée, action échouée
+
+**Action échouée** :
+Action impossible sur une cible inchangée : verrouillage, droits, autre volume, emplacement occupé, erreur d'entrée-sortie.
+_À éviter_ : erreur (seul), action ignorée
+
+**Restauration** :
+Retour d'un élément en quarantaine à son chemin d'origine revalidé, sans jamais écraser.
+_À éviter_ : récupération, annulation
+
+**Taille mise en quarantaine** :
+Taille des fichiers déplacés en quarantaine par une exécution ; elle n'est pas encore de l'espace libéré.
+_À éviter_ : espace libéré, gain
+
 **Rapport d'exécution** :
-Actions réussies, ignorées et échouées d'un plan approuvé, avec l'espace libéré.
+Actions réussies, ignorées et échouées d'un plan approuvé, avec la taille mise en quarantaine et l'espace libéré.
 _À éviter_ : journal, log
