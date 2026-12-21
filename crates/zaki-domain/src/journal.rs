@@ -1,0 +1,113 @@
+//! Enregistrements du journal d'une exécution : ce qui est écrit avant et après
+//! chaque déplacement. Le format sur disque appartient à l'infrastructure.
+
+use std::path::PathBuf;
+use std::time::SystemTime;
+
+use crate::{RuleId, TargetIdentity};
+
+/// Version du schéma du journal.
+pub const JOURNAL_SCHEMA: u32 = 1;
+
+/// En-tête : une fois, en tête du journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    /// Nom du dossier de l'exécution.
+    pub execution: String,
+    pub scanned_at: SystemTime,
+    pub approved_at: SystemTime,
+    pub schema: u32,
+}
+
+/// Élément prévu : écrit et synchronisé avant son déplacement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    /// Numéro de l'élément, et son nom dans le dossier des fichiers.
+    pub item: u64,
+    pub origin: PathBuf,
+    pub identity: TargetIdentity,
+    pub rule_id: RuleId,
+    pub rule_version: u32,
+}
+
+/// Pourquoi une action a été ignorée : la cible a changé, ce n'est pas un échec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IgnoreReason {
+    /// Identité différente, ou plus un fichier ordinaire.
+    Changed,
+    Vanished,
+    /// Désormais protégée, hors de la racine, ou derrière un lien.
+    Protected,
+    /// La règle ne la retient plus (âge, propriétaire, date).
+    NoLongerSelected,
+}
+
+/// Pourquoi une action a échoué sur une cible inchangée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    Locked,
+    PermissionDenied,
+    OtherVolume,
+    /// Emplacement de destination occupé.
+    Occupied,
+    /// Le système de fichiers ne sait pas renommer sans écraser.
+    Unsupported,
+    Io(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    Header(Header),
+    Planned(Planned),
+    Done {
+        item: u64,
+    },
+    /// Identité différente après le déplacement : remis à l'origine.
+    PutBack {
+        item: u64,
+    },
+    /// En quarantaine avec une autre identité que celle du scan : modifié.
+    KeptModified {
+        item: u64,
+        identity: TargetIdentity,
+    },
+    Ignored {
+        item: u64,
+        reason: IgnoreReason,
+    },
+    Failed {
+        item: u64,
+        reason: Failure,
+    },
+    /// Réconciliation : jamais déplacé.
+    NotExecuted {
+        item: u64,
+    },
+    /// Réconciliation : ni en quarantaine, ni à l'origine avec son identité.
+    Missing {
+        item: u64,
+    },
+    RestorePlanned {
+        item: u64,
+    },
+    /// Dossier recréé sous la racine pour une restauration.
+    DirCreated {
+        path: PathBuf,
+    },
+    Restored {
+        item: u64,
+    },
+    RestoreFailed {
+        item: u64,
+        reason: Failure,
+    },
+    /// Réconciliation : restauration prévue, jamais faite ; toujours en quarantaine.
+    RestoreNotExecuted {
+        item: u64,
+    },
+    /// Réconciliation : restauration prévue, ni à l'origine ni en quarantaine.
+    RestoreMissing {
+        item: u64,
+    },
+    Finished,
+}

@@ -128,7 +128,7 @@ Action non faite parce que la cible a changé depuis le scan (identité, protect
 _À éviter_ : action sautée, action échouée
 
 **Action échouée** :
-Action impossible sur une cible inchangée : verrouillage, droits, autre volume, emplacement occupé, erreur d'entrée-sortie.
+Action impossible sur une cible inchangée : verrouillage, droits, autre volume, emplacement occupé, système de fichiers incapable de renommer sans écraser, erreur d'entrée-sortie.
 _À éviter_ : erreur (seul), action ignorée
 
 **Restauration** :
