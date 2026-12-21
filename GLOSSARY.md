@@ -62,7 +62,7 @@ _À éviter_ : espace libéré (réservé à l'espace effectivement rendu après
 
 **Problème** :
 Fait anormal signalé pendant le scan sans l'arrêter : dossier illisible, fichier disparu, date dans le futur, racine refusée.
-_En code_ : `ScanIssue`
+_En code_ : `ScanIssue` ; `EvaluationIssue` pour un problème relevé en évaluant un candidat
 _À éviter_ : erreur (sauf quand le scan s'arrête), avertissement
 
 **Rapport de scan** :

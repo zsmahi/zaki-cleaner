@@ -122,15 +122,7 @@ fn fold_case(component: &OsStr) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Chemin de test absolu : `/home/z` sous Unix, `C:\home\z` sous Windows.
-    fn abs(path: &str) -> PathBuf {
-        if cfg!(windows) {
-            format!("C:{}", path.replace('/', "\\")).into()
-        } else {
-            path.into()
-        }
-    }
+    use crate::test_support::abs;
 
     fn sut() -> ProtectedPaths {
         ProtectedPaths::new(
