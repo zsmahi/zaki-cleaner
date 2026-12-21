@@ -220,3 +220,50 @@ fn unicode_forms_of_protected_folder() {
         listed[0].path
     );
 }
+
+/// Sonde lancée par `allowlist_ignores_temp_variables` dans un processus fils.
+#[test]
+#[ignore = "lancé par allowlist_ignores_temp_variables"]
+fn print_allowed_roots() {
+    use zaki_application::Environment;
+    let env = zaki_infra::SystemEnvironment::new();
+    let resolved = env.resolve(zaki_domain::RootVar::UserTemp).unwrap();
+    println!("RESOLVED={}", resolved.display());
+    for root in env.allowed_roots(zaki_domain::RootVar::UserTemp) {
+        println!("ROOT={}", root.display());
+    }
+}
+
+fn probe_lines(stdout: &[u8], prefix: &str) -> Vec<String> {
+    String::from_utf8_lossy(stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix(prefix).map(str::to_owned))
+        .collect()
+}
+
+/// La liste blanche ne suit pas `TEMP`, `TMP` ni `TMPDIR` ; la racine résolue, si.
+#[test]
+fn allowlist_ignores_temp_variables() {
+    use zaki_application::Environment;
+    let dir = tempfile::tempdir().unwrap();
+    let redirected = fs::canonicalize(dir.path()).unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["print_allowed_roots", "--exact", "--ignored", "--nocapture"])
+        .env("TEMP", &redirected)
+        .env("TMP", &redirected)
+        .env("TMPDIR", &redirected)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        probe_lines(&output.stdout, "RESOLVED="),
+        vec![redirected.display().to_string()]
+    );
+    let expected: Vec<String> = zaki_infra::SystemEnvironment::new()
+        .allowed_roots(zaki_domain::RootVar::UserTemp)
+        .iter()
+        .map(|root| root.display().to_string())
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(probe_lines(&output.stdout, "ROOT="), expected);
+}
