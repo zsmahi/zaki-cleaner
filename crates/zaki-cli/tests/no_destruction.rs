@@ -32,6 +32,11 @@ const FORBIDDEN_PREFIXES: &[&str] = &[
     "O_TRUNC",
     "TRUNCATE_EXISTING",
     "ftruncate",
+    "EndOfFile",
+    "AllocationInfo",
+    "RenameInformationEx",
+    "RenameInfoEx",
+    "SetFileInformationByHandle",
     "#[path",
     "include!",
 ];
@@ -53,6 +58,9 @@ const FORBIDDEN_FS_IMPORTS: &[&str] = &["write", "copy"];
 const FLAGGED_CALLS: &[(&str, &str)] = &[
     ("renameat2", "RENAME_NOREPLACE"),
     ("renameatx_np", "RENAME_EXCL"),
+    // ntdll : seul le renommage est permis (ni suppression, ni fin de fichier, ni classe en littéral).
+    ("NtSetInformationFile", "FileRenameInformation"),
+    ("ZwSetInformationFile", "FileRenameInformation"),
 ];
 
 struct Scan {
@@ -109,6 +117,25 @@ fn line_violation(line: &str, marked: bool) -> Option<String> {
     let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
     if compact.contains(".truncate(true)") {
         return Some(".truncate(true)".to_owned());
+    }
+    if compact.contains("Anonymous.Flags") {
+        return Some("Flags de l'union de renommage".to_owned());
+    }
+    // L'union de renommage ne s'initialise que par `ReplaceIfExists` : `Flags` peut remplacer.
+    for union in ["FILE_RENAME_INFO_0", "FILE_RENAME_INFORMATION_0"] {
+        for (start, _) in line.match_indices(union) {
+            let Some(body) = line[start + union.len()..].trim_start().strip_prefix('{') else {
+                continue; // import ou type, pas une initialisation
+            };
+            let field: String = body
+                .trim_start()
+                .chars()
+                .take_while(|c| is_ident(*c))
+                .collect();
+            if field != "ReplaceIfExists" {
+                return Some(format!("{union} initialisée par {field}"));
+            }
+        }
     }
     for (start, _) in line.match_indices("ReplaceIfExists") {
         let value: String = line[start + "ReplaceIfExists".len()..]
@@ -359,6 +386,24 @@ fn detector_catches_each_forbidden_call() {
         "use libc::unlinkat as forget;",
         "#[path = \"../elsewhere.rs\"] mod elsewhere;",
         "include!(\"../elsewhere.rs\");",
+        "NtDeleteFile(&attributes);",
+        "class = FileDispositionInformation;",
+        "class = FileDispositionInformationEx;",
+        "class = FileEndOfFileInformation;",
+        "class = FileEndOfFileInfo;",
+        "SetEndOfFile(handle);",
+        "class = FileAllocationInformation;",
+        "class = FileRenameInformationEx;",
+        "class = FileRenameInfoEx;",
+        "flags = FILE_RENAME_REPLACE_IF_EXISTS;",
+        "Anonymous: FILE_RENAME_INFORMATION_0 { Flags: 1 },",
+        "Anonymous: FILE_RENAME_INFO_0 { Flags: 1 },",
+        "NtSetInformationFile(h, &mut io, info, size, 65);",
+        "ZwSetInformationFile(h, &mut io, info, size, FileBasicInformation);",
+        "let set = NtSetInformationFile;",
+        "SetFileInformationByHandle(h, FileRenameInfo, info, size);",
+        "(*info).Anonymous.Flags = 1;",
+        "(*info).Anonymous.ReplaceIfExists = 1;",
     ];
     for sample in samples {
         let found = scan(sample).violations;
@@ -386,6 +431,15 @@ fn rename_noreplace() {
     unsafe { libc::renameatx_np(a, b, c, d, libc::RENAME_EXCL) };
     let info = FILE_RENAME_INFO { Anonymous: FILE_RENAME_INFO_0 { ReplaceIfExists: 0 } };
     let other = FILE_RENAME_INFO_0 { ReplaceIfExists: false };
+    (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: 0 };
+    let status = NtSetInformationFile(h, &mut io, info.cast(), size, FileRenameInformation);
+    let status = windows_sys::Wdk::Storage::FileSystem::NtSetInformationFile(
+        h,
+        &raw mut io,
+        info.cast(),
+        size,
+        FileRenameInformation,
+    );
     let journal = File::create_new(path)?;
     let message = "remove_file, fs::rename et set_len sont interdits";
     let template = include_str!("../rules/temp-user.toml");

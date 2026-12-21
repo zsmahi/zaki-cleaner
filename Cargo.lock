@@ -498,6 +498,7 @@ dependencies = [
  "libc",
  "tempfile",
  "walkdir",
+ "windows-sys 0.101.0",
  "zaki-application",
  "zaki-domain",
 ]

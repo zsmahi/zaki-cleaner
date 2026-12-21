@@ -1,11 +1,133 @@
-//! Seuls appels `unsafe` de Zaki Cleaner : des fonctions libc isolées et sûres.
+//! Seuls appels `unsafe` de Zaki Cleaner : des appels système isolés, une fonction
+//! par usage, un commentaire `SAFETY` par bloc.
+//!
+//! Couche basse des adaptateurs : ouverture de dossiers et de cibles sans suivre de
+//! lien, et renommage qui ne remplace jamais rien (plan v0.2, tâche 2).
+
+use std::ffi::OsStr;
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::Path;
+
+/// Refuse un nom qui n'est pas un seul composant : vide, `.`, `..`, séparateur, NUL
+/// (et, sous Windows, `\` ou `:`, qui désignerait un flux de données).
+fn one_component(name: &OsStr) -> io::Result<()> {
+    let bytes = name.as_encoded_bytes();
+    let separator =
+        |b: &u8| *b == b'/' || *b == 0 || (cfg!(windows) && (*b == b'\\' || *b == b':'));
+    if bytes.is_empty() || name == "." || name == ".." || bytes.iter().any(separator) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("nom invalide pour un renommage : {}", name.display()),
+        ));
+    }
+    Ok(())
+}
 
 /// UID effectif du processus.
+#[cfg(unix)]
 #[allow(unsafe_code)]
 pub fn effective_uid() -> u32 {
     // SAFETY: geteuid ne prend aucun argument, ne touche aucune mémoire de
     // l'appelant et réussit toujours (POSIX : « shall always be successful »).
     unsafe { libc::geteuid() }
+}
+
+/// Ouvre un dossier sans suivre de lien : un lien symbolique est refusé (`ELOOP`),
+/// tout autre type de fichier aussi (`ENOTDIR`).
+#[cfg(unix)]
+pub fn open_directory(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(unix)]
+fn c_name(name: &OsStr) -> io::Result<std::ffi::CString> {
+    use std::os::unix::ffi::OsStrExt;
+    one_component(name)?;
+    std::ffi::CString::new(name.as_bytes())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+}
+
+#[cfg(unix)]
+fn rename_result(rc: libc::c_int) -> io::Result<()> {
+    if rc == 0 {
+        return Ok(());
+    }
+    let errno = io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    Err(rename_error(errno))
+}
+
+/// Erreur d'un renommage sans écrasement, d'après `errno` : destination prise
+/// (`EEXIST`) donne `AlreadyExists`, autre volume (`EXDEV`) `CrossesDevices`. Un
+/// système de fichiers qui ne sait pas le faire (`EINVAL`, `ENOSYS`, `ENOTSUP`)
+/// donne `Unsupported` : nos noms sont validés et nos cibles sont des fichiers, un
+/// `EINVAL` n'a donc pas d'autre cause attendue. Jamais un succès.
+#[cfg(unix)]
+pub fn rename_error(errno: i32) -> io::Error {
+    let error = io::Error::from_raw_os_error(errno);
+    match errno {
+        libc::EINVAL | libc::ENOSYS | libc::ENOTSUP => io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("renommage sans écrasement non pris en charge : {error}"),
+        ),
+        _ => error,
+    }
+}
+
+/// Renomme `from` (dans le dossier ouvert `from_dir`) en `to` (dans `to_dir`), sans
+/// jamais remplacer : une destination prise donne `AlreadyExists`. Les deux noms
+/// sont relatifs aux descripteurs, pas aux chemins.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn rename_noreplace(
+    from_dir: &File,
+    from: &OsStr,
+    to_dir: &File,
+    to: &OsStr,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let (from, to) = (c_name(from)?, c_name(to)?);
+    // SAFETY: les deux descripteurs sont empruntés à des `File` vivants ; `from` et
+    // `to` sont des chaînes C terminées par NUL qui vivent jusqu'à la fin de l'appel.
+    let rc = unsafe {
+        libc::renameat2(
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    rename_result(rc)
+}
+
+/// Comme sous Linux, avec `renameatx_np` et `RENAME_EXCL`.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn rename_noreplace(
+    from_dir: &File,
+    from: &OsStr,
+    to_dir: &File,
+    to: &OsStr,
+) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let (from, to) = (c_name(from)?, c_name(to)?);
+    // SAFETY: les deux descripteurs sont empruntés à des `File` vivants ; `from` et
+    // `to` sont des chaînes C terminées par NUL qui vivent jusqu'à la fin de l'appel.
+    let rc = unsafe {
+        libc::renameatx_np(
+            from_dir.as_raw_fd(),
+            from.as_ptr(),
+            to_dir.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
+    rename_result(rc)
 }
 
 /// Dossier temporaire de l'utilisateur sous macOS (`_CS_DARWIN_USER_TEMP_DIR`).
@@ -46,4 +168,179 @@ pub fn darwin_user_temp_dir() -> std::io::Result<std::path::PathBuf> {
         return Err(Error::new(ErrorKind::NotFound, "confstr : chemin vide"));
     }
     Ok(OsString::from_vec(buffer).into())
+}
+
+/// Handle d'une cible ouverte pour être déplacée (Windows). Le type garantit son
+/// mode : ouvert par `open_for_move`, donc synchrone (sans `FILE_FLAG_OVERLAPPED`).
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct MoveHandle(File);
+
+#[cfg(windows)]
+impl MoveHandle {
+    pub fn as_file(&self) -> &File {
+        &self.0
+    }
+}
+
+/// Ouvre une cible pour la déplacer : le lien ou point d'analyse lui-même, jamais sa
+/// cible ; accès `DELETE` ; partage en lecture seule, donc personne ne peut écrire,
+/// renommer ni supprimer le fichier tant que le handle vit.
+#[cfg(windows)]
+pub fn open_for_move(path: &Path) -> io::Result<MoveHandle> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, SYNCHRONIZE,
+    };
+    OpenOptions::new()
+        .access_mode(DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .map(MoveHandle)
+}
+
+/// Ouvre un dossier sans suivre de point d'analyse, pour y créer ou y déplacer des
+/// fichiers. Sans partage en suppression : tant que le handle vit, le dossier ne
+/// peut être ni renommé ni remplacé. Une jonction ou un fichier est refusé.
+#[cfg(windows)]
+pub fn open_directory(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ADD_FILE, FILE_ADD_SUBDIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, SYNCHRONIZE,
+    };
+    let dir = OpenOptions::new()
+        .access_mode(
+            FILE_LIST_DIRECTORY
+                | FILE_ADD_FILE
+                | FILE_ADD_SUBDIRECTORY
+                | FILE_READ_ATTRIBUTES
+                | SYNCHRONIZE,
+        )
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let metadata = dir.metadata()?;
+    if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::NotADirectory,
+            format!("pas un dossier ordinaire : {}", path.display()),
+        ));
+    }
+    Ok(dir)
+}
+
+/// Renomme la cible `handle` en `to_name` dans le dossier ouvert `to_dir`, sans jamais
+/// remplacer : une destination prise donne `AlreadyExists`.
+///
+/// `NtSetInformationFile(FileRenameInformation)` avec `RootDirectory` = `to_dir` et un
+/// nom relatif. kernel32 (`FileRenameInfo`) refuse un `RootDirectory` non nul
+/// (erreur 87, constaté à la tâche 2 du plan v0.2).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn rename_handle_noreplace(
+    handle: &MoveHandle,
+    to_dir: &File,
+    to_name: &OsStr,
+) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Wdk::Storage::FileSystem::{FILE_RENAME_INFORMATION, FileRenameInformation};
+    use windows_sys::Win32::System::IO::{IO_STATUS_BLOCK, IO_STATUS_BLOCK_0};
+    one_component(to_name)?;
+    let name: Vec<u16> = to_name.encode_wide().collect();
+    let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "nom trop long");
+    let name_bytes = u32::try_from(name.len() * 2).map_err(|_| too_long())?;
+    let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+    let size = (offset + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFORMATION>());
+    let size_u32 = u32::try_from(size).map_err(|_| too_long())?;
+    // Tampon de u64 mis à zéro : aligné sur 8 octets, plus que ne l'exige la structure.
+    // L'union de tête (remplacement et drapeaux) n'est pas écrite : elle reste à zéro,
+    // donc « ne pas remplacer ».
+    let mut buffer = vec![0u64; size.div_ceil(8)];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    // SAFETY: `buffer` compte au moins `size` octets initialisés à zéro et alignés :
+    // la structure, puis le nom, qui commence à `offset` (dans la structure) et tient
+    // avec son NUL dans `size`. On écrit deux champs et le nom par le pointeur brut,
+    // sans créer de référence ; tout le reste du tampon reste à zéro.
+    unsafe {
+        (*info).RootDirectory = to_dir.as_raw_handle();
+        (*info).FileNameLength = name_bytes;
+        let target = std::ptr::addr_of_mut!((*info).FileName).cast::<u16>();
+        std::ptr::copy_nonoverlapping(name.as_ptr(), target, name.len());
+    }
+    let mut status_block = IO_STATUS_BLOCK {
+        Anonymous: IO_STATUS_BLOCK_0 { Status: 0 },
+        Information: 0,
+    };
+    // SAFETY: `handle` vient de `open_for_move`, donc synchrone : l'appel ne rend la
+    // main qu'une fois `status_block` écrit. `to_dir` est emprunté à un `File` vivant.
+    // `info` désigne `size_u32` octets initialisés, vivants jusqu'au retour.
+    let status = unsafe {
+        windows_sys::Wdk::Storage::FileSystem::NtSetInformationFile(
+            handle.as_file().as_raw_handle(),
+            &raw mut status_block,
+            info.cast(),
+            size_u32,
+            FileRenameInformation,
+        )
+    };
+    ntstatus_result(status)
+}
+
+/// Traduit un NTSTATUS : seul `STATUS_SUCCESS` (0) est un succès. Une collision
+/// donne `AlreadyExists`, un autre volume `CrossesDevices`, par le code Win32
+/// correspondant ; tout autre code, même informatif ou inconnu, est un échec.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn ntstatus_result(status: i32) -> io::Result<()> {
+    if status == 0 {
+        return Ok(());
+    }
+    // SAFETY: traduction sans pointeur, définie pour toute valeur ; la variante
+    // `NoTeb` n'écrit pas non plus le dernier statut du thread.
+    let code = unsafe { windows_sys::Wdk::Storage::FileSystem::RtlNtStatusToDosErrorNoTeb(status) };
+    match i32::try_from(code) {
+        Ok(code) if code != 0 => Err(io::Error::from_raw_os_error(code)),
+        _ => Err(io::Error::other(format!(
+            "NTSTATUS inattendu : {status:#x}"
+        ))),
+    }
+}
+
+/// Volume et identifiant 128 bits du fichier ouvert (`FileIdInfo`).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn file_id_info(file: &File) -> io::Result<(u64, u128)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_128, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = FILE_ID_INFO {
+        VolumeSerialNumber: 0,
+        FileId: FILE_ID_128 {
+            Identifier: [0; 16],
+        },
+    };
+    let size = u32::try_from(size_of::<FILE_ID_INFO>()).map_err(io::Error::other)?;
+    // SAFETY: le handle est emprunté à un `File` vivant ; `info` est une structure
+    // FILE_ID_INFO inscriptible de `size` octets, qui vit jusqu'à la fin de l'appel.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((
+        info.VolumeSerialNumber,
+        u128::from_le_bytes(info.FileId.Identifier),
+    ))
 }
