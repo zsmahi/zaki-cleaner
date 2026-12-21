@@ -1,0 +1,567 @@
+//! Rendu en français du rapport de scan, en texte ou en JSON.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+
+use zaki_application::{IssueKind, RuleError, ScanIssue, ScanReport};
+use zaki_domain::{EvaluationIssue, ProposedAction, RiskLevel, Rule};
+
+/// Exemples affichés au plus par type de problème.
+const EXAMPLES: usize = 3;
+const NOTICE: &str = "Simulation : rien n'a été modifié.";
+const LINKS_UNKNOWN: &str =
+    "Liens physiques non détectés sur ce système : l'estimation peut être trop haute.";
+
+pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
+    let mut out = String::new();
+    for rule in rules {
+        let (count, size) = rule_totals(report, rule);
+        let files = if count <= 1 { "fichier" } else { "fichiers" };
+        let _ = writeln!(
+            out,
+            "Règle {} (v{}) : {count} {files}, {} (estimation)",
+            rule.id.0,
+            rule.version,
+            format_size(size)
+        );
+        let _ = writeln!(
+            out,
+            "  risque {}, action proposée : {}",
+            risk_label(rule.risk),
+            action_label(rule.action)
+        );
+        let _ = writeln!(out, "  {}", rule.explanation);
+    }
+    let groups = issue_groups(&report.issues);
+    if !groups.is_empty() {
+        let _ = writeln!(out, "\nProblèmes :");
+    }
+    for (label, (count, examples)) in groups {
+        let _ = write!(out, "- {label} ({count})");
+        if !examples.is_empty() {
+            let more = if count > examples.len() { ", …" } else { "" };
+            let _ = write!(out, " : {}{more}", examples.join(", "));
+        }
+        out.push('\n');
+    }
+    if links_unknown(report) {
+        let _ = writeln!(out, "\n{LINKS_UNKNOWN}");
+    }
+    let _ = writeln!(out, "\n{NOTICE}");
+    out
+}
+
+/// Message français ; le texte d'origine de `toml` (en anglais) vient en détail.
+pub fn rule_error(error: &RuleError) -> String {
+    let reason = match error {
+        RuleError::Syntax(detail) => format!("fichier TOML illisible. Détail : {detail}"),
+        RuleError::UnsupportedSchema(version) => {
+            format!("version de schéma {version} non prise en charge (attendue : 1).")
+        }
+        RuleError::NoPlatform => "aucune plateforme dans « platforms ».".into(),
+        RuleError::EmptyField(field) => format!("le champ « {field} » est vide."),
+        RuleError::DuplicatePlatform => "plateforme en double dans « platforms ».".into(),
+        RuleError::ZeroMinAge => "« min_age_days » doit être supérieur à 0.".into(),
+    };
+    format!("Règle invalide : {reason}")
+}
+
+/// 1 si une racine a été écartée avant tout parcours, sinon 0 (même avec des problèmes).
+pub fn exit_code(report: &ScanReport) -> u8 {
+    u8::from(report.has_refused_root())
+}
+
+fn links_unknown(report: &ScanReport) -> bool {
+    report.findings.iter().any(|f| f.link_count.is_none())
+}
+
+/// Champs dans un ordre fixe, listes déjà triées par `scan` : sortie stable.
+#[derive(Serialize)]
+struct JsonReport<'a> {
+    simulation: bool,
+    refused_root: bool,
+    link_count_unknown: bool,
+    rules: Vec<JsonRule<'a>>,
+    findings: Vec<JsonFinding<'a>>,
+    issues: Vec<JsonIssue>,
+}
+
+#[derive(Serialize)]
+struct JsonRule<'a> {
+    id: &'a str,
+    version: u32,
+    risk: &'static str,
+    action: &'static str,
+    explanation: &'a str,
+    files: usize,
+    reclaimable_bytes: u64,
+}
+
+#[derive(Serialize)]
+struct JsonFinding<'a> {
+    rule_id: &'a str,
+    rule_version: u32,
+    path: String,
+    size: u64,
+    modified_unix_seconds: i64,
+    link_count: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct JsonIssue {
+    kind: &'static str,
+    path: Option<String>,
+    detail: Option<String>,
+}
+
+/// Les chemins passent en texte avec remplacement : un nom non Unicode ne fait
+/// échouer ni le rendu ni le JSON.
+pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
+    let document = JsonReport {
+        simulation: true,
+        refused_root: report.has_refused_root(),
+        link_count_unknown: links_unknown(report),
+        rules: rules
+            .iter()
+            .map(|rule| {
+                let (files, reclaimable_bytes) = rule_totals(report, rule);
+                JsonRule {
+                    id: &rule.id.0,
+                    version: rule.version,
+                    risk: risk_id(rule.risk),
+                    action: action_id(rule.action),
+                    explanation: &rule.explanation,
+                    files,
+                    reclaimable_bytes,
+                }
+            })
+            .collect(),
+        findings: report
+            .findings
+            .iter()
+            .map(|finding| JsonFinding {
+                rule_id: &finding.rule_id.0,
+                rule_version: finding.rule_version,
+                path: display_path(&finding.path),
+                size: finding.identity.size,
+                modified_unix_seconds: unix_seconds(finding.identity.modified),
+                link_count: finding.link_count,
+            })
+            .collect(),
+        issues: report
+            .issues
+            .iter()
+            .map(|issue| {
+                let (kind, detail) = issue_id(&issue.kind);
+                JsonIssue {
+                    kind,
+                    path: issue.path.as_deref().map(display_path),
+                    detail,
+                }
+            })
+            .collect(),
+    };
+    let mut out = serde_json::to_string_pretty(&document)?;
+    out.push('\n');
+    Ok(out)
+}
+
+/// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
+/// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return rest.to_owned();
+        }
+    }
+    text.into_owned()
+}
+
+/// Secondes depuis 1970, négatives avant ; saturées aux bornes de `i64`.
+fn unix_seconds(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => i64::try_from(before.duration().as_secs()).map_or(i64::MIN, |s| -s),
+    }
+}
+
+fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
+    match kind {
+        IssueKind::PermissionDenied => ("permission_denied", None),
+        IssueKind::Vanished => ("vanished", None),
+        IssueKind::RootNotAllowed => ("root_not_allowed", None),
+        IssueKind::ProtectedRoot => ("protected_root", None),
+        IssueKind::InvalidProtectedPath(entry) => {
+            ("invalid_protected_path", Some(display_path(&entry.0)))
+        }
+        IssueKind::UnresolvedRoot => ("unresolved_root", None),
+        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => ("future_timestamp", None),
+        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => ("protected_target", None),
+        IssueKind::Other(message) => ("other", Some(message.clone())),
+    }
+}
+
+fn risk_id(risk: RiskLevel) -> &'static str {
+    match risk {
+        RiskLevel::Low => "low",
+        RiskLevel::Medium => "medium",
+        RiskLevel::High => "high",
+    }
+}
+
+fn action_id(action: ProposedAction) -> &'static str {
+    match action {
+        ProposedAction::Delete => "delete",
+        ProposedAction::Quarantine => "quarantine",
+    }
+}
+
+/// Nombre de constats et taille récupérable de la règle.
+/// Limite : un fichier lié par deux règles compte zéro dans chacune (une seule règle en v0.1).
+fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
+    let only_rule = ScanReport {
+        findings: report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == rule.id)
+            .cloned()
+            .collect(),
+        issues: Vec::new(),
+    };
+    (only_rule.findings.len(), only_rule.reclaimable_size())
+}
+
+/// Problèmes regroupés par libellé (ordre stable) : `(compte, exemples)`.
+fn issue_groups(issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> {
+    let mut groups: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+    for issue in issues {
+        let group = groups.entry(issue_label(&issue.kind)).or_default();
+        group.0 += 1;
+        if let Some(path) = &issue.path
+            && group.1.len() < EXAMPLES
+        {
+            group.1.push(display_path(path));
+        }
+    }
+    groups
+}
+
+fn issue_label(kind: &IssueKind) -> String {
+    match kind {
+        IssueKind::PermissionDenied => "accès refusé".into(),
+        IssueKind::Vanished => "fichier disparu pendant le scan".into(),
+        IssueKind::RootNotAllowed => "racine non autorisée".into(),
+        IssueKind::ProtectedRoot => "racine protégée".into(),
+        IssueKind::InvalidProtectedPath(entry) => {
+            format!("liste protégée invalide : {}", display_path(&entry.0))
+        }
+        IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
+        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
+        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
+        IssueKind::Other(message) => format!("problème inattendu : {message}"),
+    }
+}
+
+fn risk_label(risk: RiskLevel) -> &'static str {
+    match risk {
+        RiskLevel::Low => "faible",
+        RiskLevel::Medium => "moyen",
+        RiskLevel::High => "élevé",
+    }
+}
+
+fn action_label(action: ProposedAction) -> &'static str {
+    match action {
+        ProposedAction::Delete => "suppression",
+        ProposedAction::Quarantine => "quarantaine",
+    }
+}
+
+/// Unités binaires, une décimale, virgule française.
+/// Limite : précision de `f64`, sans effet visible sous 8 Pio.
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["Kio", "Mio", "Gio", "Tio"];
+    if bytes < 1024 {
+        return format!("{bytes} o");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    // 1023,95 s'arrondirait en « 1024,0 » : on passe à l'unité suivante.
+    while value >= 1023.95 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{Duration, UNIX_EPOCH};
+    use zaki_application::{IssueKind, ScanIssue, ScanReport, builtin_rules};
+    use zaki_domain::{Finding, TargetIdentity};
+
+    fn finding(path: &str, file: u128, size: u64, link_count: Option<u64>) -> Finding {
+        let rule = &builtin_rules().unwrap()[0];
+        Finding {
+            rule_id: rule.id.clone(),
+            rule_version: rule.version,
+            path: PathBuf::from(path),
+            identity: TargetIdentity {
+                volume: 1,
+                file,
+                size,
+                modified: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            },
+            link_count,
+            risk: rule.risk,
+            action: rule.action,
+            explanation: rule.explanation.clone(),
+        }
+    }
+
+    fn issue(path: Option<&str>, kind: IssueKind) -> ScanIssue {
+        ScanIssue {
+            path: path.map(PathBuf::from),
+            kind,
+        }
+    }
+
+    #[test]
+    fn text_lists_rules_issues_and_simulation_notice() {
+        let report = ScanReport {
+            findings: vec![
+                finding("/t/a.tmp", 1, 1000, Some(1)),
+                finding("/t/b.tmp", 2, 2048, Some(1)),
+            ],
+            issues: vec![issue(Some("/t/locked"), IssueKind::PermissionDenied)],
+        };
+        let out = text(&report, &builtin_rules().unwrap());
+        let expected = [
+            "temp.user",
+            "2 fichiers",
+            "3,0 Kio (estimation)",
+            "risque faible",
+            "action proposée : quarantaine",
+            "Fichiers temporaires âgés d'au moins 7 jours.",
+            "accès refusé (1) : /t/locked",
+        ];
+        for part in expected {
+            assert!(out.contains(part), "« {part} » absent de :\n{out}");
+        }
+        assert!(
+            out.trim_end()
+                .ends_with("Simulation : rien n'a été modifié."),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn names_invalid_protected_entry() {
+        let entry = zaki_domain::InvalidProtectedPath(PathBuf::from("relatif"));
+        let report = ScanReport {
+            findings: vec![],
+            issues: vec![issue(None, IssueKind::InvalidProtectedPath(entry))],
+        };
+        let out = text(&report, &builtin_rules().unwrap());
+        assert!(out.contains("liste protégée invalide : relatif"), "{out}");
+        assert!(!out.contains("racine non autorisée"), "{out}");
+        assert_eq!(exit_code(&report), 1);
+    }
+
+    #[test]
+    fn names_unresolved_root() {
+        let report = ScanReport {
+            findings: vec![],
+            issues: vec![issue(Some("/absent"), IssueKind::UnresolvedRoot)],
+        };
+        let out = text(&report, &builtin_rules().unwrap());
+        assert!(
+            out.contains("dossier temporaire introuvable (1) : /absent"),
+            "{out}"
+        );
+        assert!(!out.contains("racine non autorisée"), "{out}");
+        assert_eq!(exit_code(&report), 1);
+    }
+
+    #[test]
+    fn groups_issues_by_kind() {
+        let issues = (0..10)
+            .map(|n| issue(Some(&format!("/t/{n}")), IssueKind::PermissionDenied))
+            .collect();
+        let report = ScanReport {
+            findings: vec![],
+            issues,
+        };
+        let out = text(&report, &builtin_rules().unwrap());
+        let lines: Vec<&str> = out.lines().filter(|l| l.contains("accès refusé")).collect();
+        assert_eq!(lines, vec!["- accès refusé (10) : /t/0, /t/1, /t/2, …"]);
+    }
+
+    #[test]
+    fn warns_when_link_count_unknown() {
+        let warning =
+            "Liens physiques non détectés sur ce système : l'estimation peut être trop haute.";
+        let known = ScanReport {
+            findings: vec![finding("/t/a.tmp", 1, 10, Some(1))],
+            issues: vec![],
+        };
+        assert!(!text(&known, &builtin_rules().unwrap()).contains(warning));
+        let unknown = ScanReport {
+            findings: vec![finding("/t/a.tmp", 1, 10, None)],
+            issues: vec![],
+        };
+        assert!(text(&unknown, &builtin_rules().unwrap()).contains(warning));
+    }
+
+    #[test]
+    fn explains_rule_errors_in_french() {
+        use zaki_application::RuleError;
+        let cases = [
+            (RuleError::UnsupportedSchema(9), "version de schéma 9"),
+            (RuleError::NoPlatform, "« platforms »"),
+            (RuleError::EmptyField("explanation"), "« explanation »"),
+            (RuleError::DuplicatePlatform, "« platforms »"),
+            (RuleError::ZeroMinAge, "« min_age_days »"),
+        ];
+        for (error, culprit) in cases {
+            let message = rule_error(&error);
+            assert!(message.starts_with("Règle invalide : "), "{message}");
+            assert!(message.contains(culprit), "{message}");
+        }
+        let syntax = rule_error(&RuleError::Syntax("expected `=`".into()));
+        assert!(
+            syntax.starts_with("Règle invalide : fichier TOML illisible."),
+            "{syntax}"
+        );
+        assert!(syntax.ends_with("Détail : expected `=`"), "{syntax}");
+    }
+
+    fn sample() -> ScanReport {
+        ScanReport {
+            findings: vec![
+                finding("/t/a.tmp", 1, 1000, Some(1)),
+                finding("/t/b.tmp", 2, 2048, None),
+            ],
+            issues: vec![issue(Some("/t/locked"), IssueKind::PermissionDenied)],
+        }
+    }
+
+    #[test]
+    fn json_is_deterministic() {
+        let rules = builtin_rules().unwrap();
+        let first = json(&sample(), &rules).unwrap();
+        assert_eq!(first, json(&sample(), &rules).unwrap());
+        let value: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(value["simulation"], true);
+        assert_eq!(value["rules"][0]["id"], "temp.user");
+        assert_eq!(value["rules"][0]["files"], 2);
+        assert_eq!(value["rules"][0]["reclaimable_bytes"], 3048);
+        assert_eq!(value["rules"][0]["risk"], "low");
+        assert_eq!(value["rules"][0]["action"], "quarantine");
+        assert_eq!(value["findings"][0]["path"], "/t/a.tmp");
+        assert_eq!(value["findings"][0]["modified_unix_seconds"], 1_700_000_000);
+        assert_eq!(value["findings"][1]["link_count"], serde_json::Value::Null);
+        assert_eq!(value["issues"][0]["kind"], "permission_denied");
+        assert_eq!(value["issues"][0]["path"], "/t/locked");
+        assert_eq!(value["link_count_unknown"], true);
+        assert_eq!(value["refused_root"], false);
+    }
+
+    #[test]
+    fn text_is_deterministic() {
+        let rules = builtin_rules().unwrap();
+        assert_eq!(text(&sample(), &rules), text(&sample(), &rules));
+    }
+
+    /// Fichier réel listé par `StdFileSystem`, dans le dossier `tempfile` du test.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_unicode_file_name_in_json() {
+        use std::os::unix::ffi::OsStrExt;
+        use zaki_application::FileSystem;
+        let dir = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"bad\xff.tmp");
+        std::fs::write(dir.path().join(name), b"x").unwrap();
+        let candidate = zaki_infra::StdFileSystem
+            .walk(dir.path())
+            .remove(0)
+            .unwrap();
+        let mut found = finding("", 1, 1, Some(1));
+        found.path = candidate.path.clone();
+        found.identity = candidate.identity;
+        let report = ScanReport {
+            findings: vec![found],
+            issues: vec![ScanIssue {
+                path: Some(candidate.path),
+                kind: IssueKind::Vanished,
+            }],
+        };
+        let rules = builtin_rules().unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&json(&report, &rules).unwrap()).unwrap();
+        let shown = value["findings"][0]["path"].as_str().unwrap();
+        assert!(shown.ends_with("bad\u{FFFD}.tmp"), "{shown}");
+        assert!(text(&report, &rules).contains("bad\u{FFFD}.tmp"));
+    }
+
+    #[test]
+    fn zero_and_one_are_singular() {
+        let rules = builtin_rules().unwrap();
+        assert!(text(&ScanReport::default(), &rules).contains(": 0 fichier,"));
+        let one = ScanReport {
+            findings: vec![finding("/t/a.tmp", 1, 10, Some(1))],
+            issues: vec![],
+        };
+        assert!(text(&one, &rules).contains(": 1 fichier,"));
+    }
+
+    /// Les chemins canonisés de Windows s'affichent sans le préfixe `\\?\`.
+    #[cfg(windows)]
+    #[test]
+    fn hides_verbatim_prefix() {
+        let report = ScanReport {
+            findings: vec![finding(r"\\?\C:\t\a.tmp", 1, 10, None)],
+            issues: vec![
+                issue(Some(r"\\?\C:\t\x"), IssueKind::PermissionDenied),
+                issue(Some(r"\\?\UNC\srv\share\y"), IssueKind::Vanished),
+            ],
+        };
+        let rules = builtin_rules().unwrap();
+        let out = text(&report, &rules);
+        assert!(out.contains(r"accès refusé (1) : C:\t\x"), "{out}");
+        assert!(
+            out.contains(r"pendant le scan (1) : \\srv\share\y"),
+            "{out}"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&json(&report, &rules).unwrap()).unwrap();
+        assert_eq!(value["findings"][0]["path"], r"C:\t\a.tmp");
+    }
+
+    #[test]
+    fn sizes_round_to_the_next_unit() {
+        assert_eq!(format_size(1023), "1023 o");
+        assert_eq!(format_size(1024), "1,0 Kio");
+        assert_eq!(format_size(1_048_575), "1,0 Mio");
+        assert_eq!(format_size(1_572_864), "1,5 Mio");
+    }
+
+    #[test]
+    fn issues_alone_keep_code_zero() {
+        let report = ScanReport {
+            findings: vec![],
+            issues: vec![issue(Some("/t/x"), IssueKind::PermissionDenied)],
+        };
+        assert_eq!(exit_code(&report), 0);
+    }
+}
