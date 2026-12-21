@@ -113,12 +113,89 @@ fn hard_links_share_identity() {
 fn reads_link_count() {
     let (_dir, tmp) = tree();
     fs::hard_link(tmp.join("keep.tmp"), tmp.join("twin.tmp")).unwrap();
-    let expected = if cfg!(unix) { Some(2) } else { None };
     let found = candidates(&tmp);
     assert_eq!(found.len(), 2);
     for candidate in found {
-        assert_eq!(candidate.link_count, expected);
+        assert_eq!(
+            candidate.link_count,
+            Some(2),
+            "{}",
+            candidate.path.display()
+        );
     }
+}
+
+/// Ce que l'exécution relira d'une cible : par le dossier parent ouvert sous Unix, par
+/// le handle de déplacement sous Windows.
+fn read_for_execution(path: &Path) -> std::io::Result<Candidate> {
+    #[cfg(unix)]
+    {
+        let parent = zaki_infra::sys::open_directory(path.parent().unwrap())?;
+        zaki_infra::identity::read_at(&parent, path.file_name().unwrap(), path)
+    }
+    #[cfg(windows)]
+    {
+        let file = zaki_infra::sys::open_for_move(path)?;
+        zaki_infra::identity::read_handle(file.as_file(), path)
+    }
+}
+
+/// Le scan et l'exécution lisent la même identité, nombre de liens et dates compris :
+/// sinon toutes les cibles seraient ignorées à l'exécution.
+#[test]
+fn scan_and_execution_read_same_identity() {
+    let (_dir, tmp) = tree();
+    fs::hard_link(tmp.join("keep.tmp"), tmp.join("twin.tmp")).unwrap();
+    fs::write(tmp.join("other.tmp"), b"other").unwrap();
+    let scanned = candidates(&tmp);
+    assert_eq!(scanned.len(), 3);
+    for candidate in scanned {
+        assert_eq!(read_for_execution(&candidate.path).unwrap(), candidate);
+    }
+}
+
+/// À l'exécution, un lien n'est jamais lu comme sa cible : il est refusé.
+#[test]
+fn execution_refuses_a_link_in_place_of_the_target() {
+    let (_dir, tmp) = tree();
+    let link = tmp.join("link.tmp");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.join("keep.tmp"), &link).unwrap();
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_file(tmp.join("keep.tmp"), &link) {
+        // ERROR_PRIVILEGE_NOT_HELD : poste sans mode développeur. La CI a le droit.
+        assert!(
+            error.raw_os_error() == Some(1314) && std::env::var_os("CI").is_none(),
+            "{error}"
+        );
+        eprintln!("ignoré : création de lien symbolique non permise sur ce poste");
+        return;
+    }
+    // Refus « pas un fichier ordinaire », pas un échec d'ouverture quelconque.
+    let error = read_for_execution(&link).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput, "{error}");
+    assert!(candidates(&tmp).iter().all(|c| c.path != link));
+}
+
+/// Windows : un fichier tenu ouvert sans partage reste lisible par le scan, qui ne
+/// demande que ses attributs. Constat de la tâche 3 du plan v0.2.
+#[cfg(windows)]
+#[test]
+fn identity_of_exclusively_open_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_dir, tmp) = tree();
+    let _holder = File::options()
+        .read(true)
+        .share_mode(0)
+        .open(tmp.join("keep.tmp"))
+        .unwrap();
+    let entries = StdFileSystem.walk(&tmp);
+    assert!(
+        entries
+            .iter()
+            .any(|e| matches!(e, Ok(c) if c.path == tmp.join("keep.tmp"))),
+        "{entries:?}"
+    );
 }
 
 #[test]

@@ -1,13 +1,13 @@
 //! Parcours du disque en lecture seule : aucun lien ni point d'analyse n'est traversé.
 
-use std::fs::Metadata;
 use std::io;
 use std::path::Path;
-use std::time::SystemTime;
 
 use walkdir::{DirEntry, WalkDir};
 use zaki_application::{FileSystem, IssueKind, ScanIssue};
-use zaki_domain::{Candidate, TargetIdentity};
+use zaki_domain::Candidate;
+
+use crate::identity;
 
 pub struct StdFileSystem;
 
@@ -28,24 +28,23 @@ impl FileSystem for StdFileSystem {
     }
 }
 
-/// Métadonnées de l'entrée walkdir, qui ne suivent pas les liens : jamais `fs::metadata`.
+/// Candidat lu par la même conversion que l'exécution (`identity`) : jamais
+/// `fs::metadata`, qui suivrait les liens.
 fn candidate(entry: &DirEntry) -> Result<Candidate, ScanIssue> {
     let path = entry.path();
     let io_issue = |error: io::Error| issue(Some(path), error.kind(), &error);
-    let metadata = entry.metadata().map_err(walk_issue)?;
-    let (volume, file) = identity(path, &metadata).map_err(io_issue)?;
-    Ok(Candidate {
-        path: path.to_path_buf(),
-        identity: TargetIdentity {
-            volume,
-            file,
-            size: metadata.len(),
-            modified: metadata.modified().map_err(io_issue)?,
-        },
-        changed: changed(&metadata).map_err(io_issue)?,
-        link_count: link_count(&metadata),
-        owned_by_user: owned_by_user(&metadata),
-    })
+    #[cfg(unix)]
+    {
+        let metadata = entry.metadata().map_err(walk_issue)?;
+        identity::candidate(path, &identity::RawStat::from_metadata(&metadata)).map_err(io_issue)
+    }
+    #[cfg(windows)]
+    {
+        // Appelé après le filtre des points d'analyse ; le handle s'ouvre de toute
+        // façon sur l'entrée elle-même, jamais sur la cible d'un lien.
+        let file = crate::sys::open_for_identity(path).map_err(io_issue)?;
+        identity::read_handle(&file, path).map_err(io_issue)
+    }
 }
 
 fn walk_issue(error: walkdir::Error) -> ScanIssue {
@@ -74,84 +73,10 @@ fn is_reparse_point(_entry: &DirEntry) -> bool {
 #[cfg(windows)]
 fn is_reparse_point(entry: &DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     // Métadonnées illisibles : un dossier est écarté (prudence), un fichier
     // reste, et `candidate` signalera le problème.
     entry.metadata().map_or(entry.file_type().is_dir(), |m| {
         m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
     })
-}
-
-#[cfg(unix)]
-fn identity(_path: &Path, metadata: &Metadata) -> io::Result<(u64, u128)> {
-    use std::os::unix::fs::MetadataExt;
-    Ok((metadata.dev(), u128::from(metadata.ino())))
-}
-
-/// Appelé après le filtre des points d'analyse.
-/// Limite : `get_file_id` ouvre le fichier en suivant les points d'analyse ; une
-/// course reste possible (voir Limites connues du plan, corrigé en v0.2).
-#[cfg(windows)]
-fn identity(path: &Path, _metadata: &Metadata) -> io::Result<(u64, u128)> {
-    use file_id::FileId;
-    Ok(match file_id::get_file_id(path)? {
-        FileId::HighRes {
-            volume_serial_number,
-            file_id,
-        } => (volume_serial_number, file_id),
-        FileId::LowRes {
-            volume_serial_number,
-            file_index,
-        } => (u64::from(volume_serial_number), u128::from(file_index)),
-        FileId::Inode {
-            device_id,
-            inode_number,
-        } => (device_id, u128::from(inode_number)),
-    })
-}
-
-/// Unix : `ctime`, mis à jour à l'extraction d'une archive.
-#[cfg(unix)]
-fn changed(metadata: &Metadata) -> io::Result<SystemTime> {
-    use std::os::unix::fs::MetadataExt;
-    use std::time::{Duration, UNIX_EPOCH};
-    let seconds = Duration::from_secs(metadata.ctime().unsigned_abs());
-    let base = if metadata.ctime() >= 0 {
-        UNIX_EPOCH.checked_add(seconds)
-    } else {
-        UNIX_EPOCH.checked_sub(seconds)
-    };
-    let nanos = Duration::from_nanos(u64::try_from(metadata.ctime_nsec()).unwrap_or(0));
-    base.and_then(|t| t.checked_add(nanos))
-        .ok_or_else(|| io::Error::other("ctime hors limites"))
-}
-
-/// Windows : date de création.
-#[cfg(windows)]
-fn changed(metadata: &Metadata) -> io::Result<SystemTime> {
-    metadata.created()
-}
-
-#[cfg(unix)]
-fn link_count(metadata: &Metadata) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
-    Some(metadata.nlink())
-}
-
-/// Limite : non lu sous Windows en v0.1 (API std instable).
-#[cfg(windows)]
-fn link_count(_metadata: &Metadata) -> Option<u64> {
-    None
-}
-
-#[cfg(unix)]
-fn owned_by_user(metadata: &Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    metadata.uid() == crate::sys::effective_uid()
-}
-
-/// Windows : le dossier temporaire est propre à l'utilisateur.
-#[cfg(windows)]
-fn owned_by_user(_metadata: &Metadata) -> bool {
-    true
 }

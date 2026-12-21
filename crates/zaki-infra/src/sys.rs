@@ -130,6 +130,34 @@ pub fn rename_noreplace(
     rename_result(rc)
 }
 
+/// `stat` de l'entrée `name` du dossier ouvert `dir`, sans suivre de lien
+/// (`AT_SYMLINK_NOFOLLOW`) : un lien est décrit lui-même, jamais sa cible.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn stat_at(dir: &File, name: &OsStr) -> io::Result<libc::stat> {
+    use std::os::fd::AsRawFd;
+    let name = c_name(name)?;
+    // Mis à zéro d'abord, comme la bibliothèque standard : le bourrage aussi.
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::zeroed();
+    // SAFETY: le descripteur est emprunté à un `File` vivant ; `name` est une chaîne
+    // C terminée par NUL ; `stat` est un emplacement inscriptible de la taille d'un
+    // `libc::stat`, déjà initialisé à zéro.
+    let rc = unsafe {
+        libc::fstatat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `stat` a été mis à zéro, une valeur valide pour cette structure C de
+    // nombres ; `fstatat` a rendu 0 et l'a rempli.
+    Ok(unsafe { stat.assume_init() })
+}
+
 /// Dossier temporaire de l'utilisateur sous macOS (`_CS_DARWIN_USER_TEMP_DIR`).
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
@@ -343,4 +371,47 @@ pub fn file_id_info(file: &File) -> io::Result<(u64, u128)> {
         info.VolumeSerialNumber,
         u128::from_le_bytes(info.FileId.Identifier),
     ))
+}
+
+/// Ouvre une entrée pour lire son identité, au scan : l'entrée elle-même, jamais la
+/// cible d'un lien ; attributs seulement ; partage complet, pour ne gêner personne
+/// et lire aussi un fichier tenu ouvert sans partage par un autre programme.
+#[cfg(windows)]
+pub fn open_for_identity(path: &Path) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
+/// Nombre de liens physiques du fichier ouvert (`FileStandardInfo`).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn link_count(file: &File) -> io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = FILE_STANDARD_INFO::default();
+    let size = u32::try_from(size_of::<FILE_STANDARD_INFO>()).map_err(io::Error::other)?;
+    // SAFETY: le handle est emprunté à un `File` vivant ; `info` est une structure
+    // FILE_STANDARD_INFO inscriptible de `size` octets, qui vit jusqu'à la fin de l'appel.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileStandardInfo,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.NumberOfLinks)
 }

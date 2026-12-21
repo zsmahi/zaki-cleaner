@@ -8,6 +8,9 @@
 
 mod env;
 mod fs;
+/// Lecture de l'identité, partagée par le scan et l'exécution. Publique pour les canaris.
+#[doc(hidden)]
+pub mod identity;
 /// Couche basse : appels système isolés. Publique pour les preuves de
 /// `tests/proofs.rs` et les canaris, cachée de la documentation : les autres
 /// crates n'ont pas à s'en servir.
