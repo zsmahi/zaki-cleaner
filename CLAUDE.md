@@ -15,7 +15,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Ne reprendre ni code ni définitions de BleachBit (GPL).
 
 ## Façon de travailler
-- Une tâche du plan à la fois : `tdd`, puis `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`, puis `code-review`, puis commit.
+- Une tâche du plan à la fois : `tdd`, puis `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, puis `code-review`, puis commit.
 - `domain-modeling` pour tenir le glossaire et les ADR ; `diagnosing-bugs` pour les bugs difficiles.
 - S'arrêter et demander avant : nouvelle dépendance, changement d'un invariant, fin d'une version.
 - Ne jamais annoncer qu'une tâche est finie sans montrer la sortie des commandes.
@@ -30,11 +30,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ### Issue tracker
 
-Tickets en markdown local sous `.scratch/<feature>/`. Voir `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Les cinq libellés par défaut (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). Voir `docs/agents/triage-labels.md`.
+Un seul suivi : les cases à cocher du plan de la version en cours (`docs/plans/`). Pas de `.scratch/` ni de libellés de tri. Voir `docs/agents/issue-tracker.md`.
 
 ### Domain docs
 

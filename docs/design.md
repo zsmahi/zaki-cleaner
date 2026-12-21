@@ -45,9 +45,9 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 
 1. Le scan ne modifie rien.
 2. Un plan approuvé n’autorise que les actions approuvées sur les cibles examinées. L’identité est revérifiée à l’exécution ; une cible changée est ignorée. Windows permet de supprimer par le handle vérifié. Linux et macOS suppriment par nom : on opère depuis le descripteur du dossier parent, on renomme en zone d’attente, puis on revérifie avant de supprimer.
-3. Les liens symboliques et jonctions ne sont jamais suivis.
-4. Les chemins protégés sont dans le code, contrôlés au chargement de la règle puis à l’exécution sur la cible réelle.
-5. Caches régénérables : suppression directe. Tout le reste : quarantaine restaurable. L’espace n’est libéré qu’à sa purge, et l’interface le dit.
+3. Les liens symboliques et jonctions ne sont jamais suivis, ni pour parcourir, ni pour lire l’identité, la taille ou la date d’une cible.
+4. Les racines et les chemins protégés sont dans le code. Une racine résolue n’est acceptée que si elle figure dans la liste blanche de son OS, par égalité exacte des chemins canonisés, et si la liste noire ne la refuse pas. La liste noire des cibles ignore la casse et normalise les préfixes Windows (`\\?\C:` et `C:`). Contrôle au scan, puis à l’exécution sur la cible réelle.
+5. Caches régénérables : suppression directe. Tout le reste : quarantaine restaurable. Les fichiers temporaires ne sont pas des caches régénérables (pièces jointes ouvertes, sauvegardes automatiques) : quarantaine. L’espace n’est libéré qu’à sa purge, et l’interface le dit.
 6. Les règles à risque sont décochées par défaut.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
 
@@ -57,9 +57,11 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 
 **Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, ou dans une zone par volume, avec chemin d’origine, identité et règle. Entre volumes : copie, vérification, puis suppression de l’original, avec un journal qui permet de reprendre après interruption.
 
-**Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones).
+**Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
-**Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées. La version du schéma est indépendante de celle de l’application.
+**Âge** : compté depuis la plus récente des dates de modification et de création (`ctime` sous Unix), pour qu’un fichier tout juste extrait d’une archive ne paraisse pas ancien.
+
+**Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées : une date dans le futur ou une cible protégée sous une racine acceptée produisent un problème, pas un silence. La version du schéma est indépendante de celle de l’application.
 
 **Exécution** : synchrone, sans Tokio. Parcours séquentiel d’abord ; Rayon si les mesures le justifient.
 
@@ -107,7 +109,7 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
 | **v1.0** | Installateurs, signature, anglais | Distribution reproductible et signée |
 
-**Tests** : unitaires sur le domaine, tests par propriétés sur les chemins protégés, intégration sur des arborescences temporaires, CI sur les trois OS.
+**Tests** : unitaires sur le domaine, tests par propriétés sur les chemins protégés, intégration sur des arborescences temporaires, CI sur les trois OS dès la première tâche. Aucune variable d’environnement ni option ne permet d’élargir la liste blanche, même pour les tests : ceux-ci injectent un `Environment` de test.
 
 **Open source (proposition)** : licence Apache-2.0 et règles rédigées indépendamment, avec leur source notée, sans copier le code ni les définitions de BleachBit, sous GPL. Chaque nouvelle règle passe par une revue et un test.
 
