@@ -52,6 +52,7 @@ impl ScanReport {
             .sum()
     }
 
+    /// Vrai si une racine a été écartée avant tout parcours : la CLI sort alors en code 1.
     pub fn has_refused_root(&self) -> bool {
         self.issues.iter().any(|issue| {
             matches!(
@@ -59,6 +60,7 @@ impl ScanReport {
                 IssueKind::RootNotAllowed
                     | IssueKind::ProtectedRoot
                     | IssueKind::InvalidProtectedPath(_)
+                    | IssueKind::UnresolvedRoot
             )
         })
     }
@@ -455,6 +457,7 @@ mod tests {
         env.unresolved = true;
         let report = scan(&[rule(Platform::Linux)], &env, &fs);
         assert_eq!(kinds(&report), vec![IssueKind::UnresolvedRoot]);
+        assert!(report.has_refused_root());
         assert_eq!(fs.calls.get(), 0);
     }
 }

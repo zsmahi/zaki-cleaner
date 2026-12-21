@@ -82,7 +82,7 @@ _En code_ : `ProtectedPaths`
 _À éviter_ : exclusions, dossiers interdits
 
 **Racine refusée** :
-Racine écartée avant tout parcours, parce qu'absente de la liste blanche, protégée, ou parce que la liste protégée est invalide.
+Racine écartée avant tout parcours, parce qu'introuvable, absente de la liste blanche ou protégée, ou parce que la liste protégée est invalide.
 _À éviter_ : racine invalide, racine bloquée
 
 ### Exécution (à partir de la v0.2)
