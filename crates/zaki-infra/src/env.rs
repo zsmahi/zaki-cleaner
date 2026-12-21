@@ -182,8 +182,26 @@ fn protected_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
         "/var/lib", "/var/log",
     ]);
     subtrees.extend(user_folders());
+    // Sans `user-dirs.dirs`, `dirs` ne connaît aucun dossier XDG : les noms par
+    // défaut sous le dossier personnel restent protégés, en plus des déclarés.
+    if let Some(home) = dirs::home_dir() {
+        subtrees.extend(DEFAULT_HOME_FOLDERS.iter().map(|name| home.join(name)));
+    }
     (exact, subtrees)
 }
+
+/// Dossiers personnels par défaut sous Linux (`xdg-user-dirs`, en anglais).
+#[cfg(all(unix, not(target_os = "macos")))]
+const DEFAULT_HOME_FOLDERS: [&str; 8] = [
+    "Documents",
+    "Desktop",
+    "Downloads",
+    "Pictures",
+    "Music",
+    "Videos",
+    "Public",
+    "Templates",
+];
 
 #[cfg(unix)]
 fn paths(list: &[&str]) -> Vec<PathBuf> {

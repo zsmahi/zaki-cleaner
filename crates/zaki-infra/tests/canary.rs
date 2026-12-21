@@ -344,3 +344,63 @@ fn allowlist_ignores_temp_variables() {
     assert!(!expected.is_empty());
     assert_eq!(probe_lines(&output.stdout, "ROOT="), expected);
 }
+
+/// Noms des dossiers personnels protégés par défaut sous Linux.
+#[cfg(target_os = "linux")]
+const HOME_FOLDERS: [&str; 8] = [
+    "Documents",
+    "Desktop",
+    "Downloads",
+    "Pictures",
+    "Music",
+    "Videos",
+    "Public",
+    "Templates",
+];
+
+/// Sonde lancée par `protects_default_home_folders_without_user_dirs`, dans un
+/// processus fils dont `HOME` est un dossier du test. Lecture des chemins seulement.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "sonde lancée par protects_default_home_folders_without_user_dirs"]
+fn print_home_protection() {
+    use zaki_application::Environment;
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let protected = zaki_infra::SystemEnvironment::new()
+        .protected_paths()
+        .unwrap();
+    for name in HOME_FOLDERS {
+        let folder = home.join(name);
+        if !protected.allows_root(&folder) && !protected.allows_target(&folder.join("a.txt")) {
+            println!("REFUSED={name}");
+        }
+    }
+    // Le dossier personnel reste exact : la quarantaine vit dessous.
+    let data = home.join(".local").join("share").join("x");
+    println!("DATA_ALLOWED={}", protected.allows_target(&data));
+}
+
+/// Linux sans `user-dirs.dirs` : les dossiers personnels par défaut restent protégés.
+#[cfg(target_os = "linux")]
+#[test]
+fn protects_default_home_folders_without_user_dirs() {
+    let home = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "print_home_protection",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", config.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        probe_lines(&output.stdout, "REFUSED="),
+        HOME_FOLDERS.to_vec()
+    );
+    assert_eq!(probe_lines(&output.stdout, "DATA_ALLOWED="), vec!["true"]);
+}
