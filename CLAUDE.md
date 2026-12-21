@@ -4,12 +4,18 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
-- `docs/plans/v0.1.md` : plan en cours.
+- `docs/plans/v0.2.md` : plan en cours.
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
-- v0.1 : aucune suppression, quarantaine ni élévation de privilèges.
+- v0.2 : aucun contenu n'est perdu. Ni suppression, ni purge, ni élévation de privilèges.
+  Un original ne quitte sa place que par un renommage sans écrasement vers la quarantaine,
+  sur le même volume ; une restauration n'écrase jamais rien. Aucun appel qui supprime,
+  remplace ou tronque un fichier, hors de la troncature du journal
+  (test `no_destructive_call_in_sources`).
 - Aucun test ne touche autre chose qu'un répertoire temporaire créé par le test.
+- Aucun test ne lance `zaki clean` ni `zaki restore` sur le vrai système, sauf l'essai de
+  bout en bout `.github/scripts/e2e-windows.ps1`, qui ne tourne que sur le runner Windows de la CI.
 - `zaki-domain` ne dépend que de la bibliothèque standard.
 - Pas de Tokio ni de Rayon sans besoin mesuré.
 - Ne reprendre ni code ni définitions de BleachBit (GPL).

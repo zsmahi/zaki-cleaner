@@ -2,6 +2,7 @@
 name = "zaki-infra"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 # Versions exactes, approuvées pour cette crate seulement.
