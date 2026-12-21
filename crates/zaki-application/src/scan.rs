@@ -1,0 +1,460 @@
+//! Cas d'usage Scanner : parcours en lecture seule, rien n'est modifié.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, evaluate};
+
+use crate::ports::{Environment, FileSystem};
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum IssueKind {
+    PermissionDenied,
+    Vanished,
+    RootNotAllowed,
+    ProtectedRoot,
+    InvalidProtectedPath(InvalidProtectedPath),
+    UnresolvedRoot,
+    Evaluation(EvaluationIssue),
+    Other(String),
+}
+
+/// Problème : signalé pendant le scan, sans l'arrêter.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScanIssue {
+    pub path: Option<PathBuf>,
+    pub kind: IssueKind,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    pub findings: Vec<Finding>,
+    pub issues: Vec<ScanIssue>,
+}
+
+impl ScanReport {
+    /// Estimation de l'espace qu'une action libérerait. Un fichier compte une
+    /// fois ; s'il a des liens physiques hors des chemins trouvés, il compte zéro.
+    pub fn reclaimable_size(&self) -> u64 {
+        let mut groups: BTreeMap<_, (u64, Option<u64>, BTreeSet<&Path>)> = BTreeMap::new();
+        for finding in &self.findings {
+            let identity = &finding.identity;
+            groups
+                .entry((identity.volume, identity.file))
+                .or_insert((identity.size, finding.link_count, BTreeSet::new()))
+                .2
+                .insert(&finding.path);
+        }
+        groups
+            .values()
+            .filter(|(_, links, paths)| links.is_none_or(|n| n <= paths.len() as u64))
+            .map(|(size, _, _)| size)
+            .sum()
+    }
+
+    pub fn has_refused_root(&self) -> bool {
+        self.issues.iter().any(|issue| {
+            matches!(
+                issue.kind,
+                IssueKind::RootNotAllowed
+                    | IssueKind::ProtectedRoot
+                    | IssueKind::InvalidProtectedPath(_)
+            )
+        })
+    }
+}
+
+pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanReport {
+    let mut report = ScanReport::default();
+    // Un seul instant pour tout le scan.
+    let now = env.now();
+    // Sans liste protégée valide, aucune racine n'est parcourue.
+    let protected = match env.protected_paths() {
+        Ok(protected) => protected,
+        Err(invalid) => {
+            report.issues.push(ScanIssue {
+                path: None,
+                kind: IssueKind::InvalidProtectedPath(invalid),
+            });
+            return report;
+        }
+    };
+    let platform = env.platform();
+    for rule in rules.iter().filter(|r| r.platforms.contains(&platform)) {
+        let root = match env.resolve(rule.root) {
+            Ok(root) => root,
+            Err(issue) => {
+                report.issues.push(issue);
+                continue;
+            }
+        };
+        // Égalité des chaînes : `Path ==` confondrait `C:` et `c:`, ou `/tmp/` et `/tmp`.
+        let allowed = env.allowed_roots(rule.root);
+        if !allowed.iter().any(|a| a.as_os_str() == root.as_os_str()) {
+            report.issues.push(ScanIssue {
+                path: Some(root),
+                kind: IssueKind::RootNotAllowed,
+            });
+            continue;
+        }
+        if !protected.allows_root(&root) {
+            report.issues.push(ScanIssue {
+                path: Some(root),
+                kind: IssueKind::ProtectedRoot,
+            });
+            continue;
+        }
+        for entry in fs.walk(&root) {
+            match entry {
+                Ok(candidate) => match evaluate(rule, &candidate, &protected, now) {
+                    Ok(Some(finding)) => report.findings.push(finding),
+                    Ok(None) => {}
+                    Err(issue) => report.issues.push(ScanIssue {
+                        path: Some(candidate.path),
+                        kind: IssueKind::Evaluation(issue),
+                    }),
+                },
+                Err(issue) => report.issues.push(issue),
+            }
+        }
+    }
+    // Ordre total : (rule_id, path), puis l'identité si un chemin revient.
+    report
+        .findings
+        .sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+    // Ordre (path, kind) : indépendant de l'ordre du parcours.
+    report.issues.sort();
+    report
+}
+
+fn sort_key(f: &Finding) -> impl Ord + '_ {
+    let id = &f.identity;
+    (
+        &f.rule_id.0,
+        &f.path,
+        id.volume,
+        id.file,
+        id.size,
+        id.modified,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::time::{Duration, SystemTime};
+    use zaki_domain::{
+        Candidate, Platform, ProposedAction, ProtectedPaths, RiskLevel, RootVar, RuleId,
+        TargetIdentity,
+    };
+
+    const DAY: u64 = 24 * 60 * 60;
+
+    /// Chemin de test absolu : `/tmp` sous Unix, `C:\tmp` sous Windows.
+    fn abs(path: &str) -> PathBuf {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\")).into()
+        } else {
+            path.into()
+        }
+    }
+
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+    }
+
+    fn rule(platform: Platform) -> Rule {
+        Rule {
+            id: RuleId("temp.user".into()),
+            version: 1,
+            platforms: vec![platform],
+            root: RootVar::UserTemp,
+            min_age: Duration::from_secs(7 * DAY),
+            risk: RiskLevel::Low,
+            action: ProposedAction::Quarantine,
+            explanation: "Fichiers temporaires âgés d'au moins 7 jours.".into(),
+        }
+    }
+
+    struct FakeEnv {
+        root: PathBuf,
+        allowed: Vec<PathBuf>,
+        protected_exact: Vec<PathBuf>,
+        unresolved: bool,
+    }
+
+    impl Environment for FakeEnv {
+        fn platform(&self) -> Platform {
+            Platform::Linux
+        }
+        fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
+            if self.unresolved {
+                return Err(ScanIssue {
+                    path: None,
+                    kind: IssueKind::UnresolvedRoot,
+                });
+            }
+            Ok(self.root.clone())
+        }
+        fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
+            self.allowed.clone()
+        }
+        fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+            ProtectedPaths::new(self.protected_exact.clone(), vec![abs("/home/z/Documents")])
+        }
+        fn now(&self) -> SystemTime {
+            now()
+        }
+    }
+
+    /// Racine résolue `root`, liste blanche `allowed`, chemins protégés usuels.
+    fn env(root: &str, allowed: &[&str]) -> FakeEnv {
+        FakeEnv {
+            root: abs(root),
+            allowed: allowed.iter().map(|p| abs(p)).collect(),
+            protected_exact: vec![abs("/"), abs("/home/z")],
+            unresolved: false,
+        }
+    }
+
+    /// Compte ses appels : un parcours interdit doit rester à zéro.
+    #[derive(Default)]
+    struct FakeFs {
+        entries: Vec<Result<Candidate, ScanIssue>>,
+        calls: Cell<usize>,
+    }
+
+    impl FileSystem for FakeFs {
+        fn walk(&self, _root: &Path) -> Vec<Result<Candidate, ScanIssue>> {
+            self.calls.set(self.calls.get() + 1);
+            self.entries.clone()
+        }
+    }
+
+    fn file(path: &str, days_ago: u64, file_id: u128, link_count: Option<u64>) -> Candidate {
+        let date = now() - Duration::from_secs(days_ago * DAY);
+        Candidate {
+            path: abs(path),
+            identity: TargetIdentity {
+                volume: 1,
+                file: file_id,
+                size: 10,
+                modified: date,
+            },
+            changed: date,
+            link_count,
+            owned_by_user: true,
+        }
+    }
+
+    fn kinds(report: &ScanReport) -> Vec<IssueKind> {
+        report.issues.iter().map(|i| i.kind.clone()).collect()
+    }
+
+    #[test]
+    fn unlisted_root_is_refused_and_not_walked() {
+        let fs = FakeFs::default();
+        let report = scan(
+            &[rule(Platform::Linux)],
+            &env("/data/photos", &["/tmp"]),
+            &fs,
+        );
+        assert_eq!(kinds(&report), vec![IssueKind::RootNotAllowed]);
+        assert!(report.has_refused_root());
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[test]
+    fn root_match_is_exact() {
+        let fs = FakeFs::default();
+        let report = scan(&[rule(Platform::Linux)], &env("/TMP", &["/tmp"]), &fs);
+        assert_eq!(kinds(&report), vec![IssueKind::RootNotAllowed]);
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[test]
+    fn protected_root_is_refused_and_not_walked() {
+        let fs = FakeFs::default();
+        let report = scan(
+            &[rule(Platform::Linux)],
+            &env("/home/z", &["/tmp", "/home/z"]),
+            &fs,
+        );
+        assert_eq!(kinds(&report), vec![IssueKind::ProtectedRoot]);
+        assert!(report.has_refused_root());
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[test]
+    fn invalid_protected_list_refuses_scan() {
+        let fs = FakeFs::default();
+        let mut env = env("/tmp", &["/tmp"]);
+        env.protected_exact.push(PathBuf::from("home/z"));
+        let report = scan(&[rule(Platform::Linux)], &env, &fs);
+        assert_eq!(
+            kinds(&report),
+            vec![IssueKind::InvalidProtectedPath(InvalidProtectedPath(
+                "home/z".into()
+            ))]
+        );
+        assert!(report.has_refused_root());
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[test]
+    fn findings_are_sorted() {
+        let fs = FakeFs {
+            entries: vec![
+                Ok(file("/tmp/b", 8, 2, Some(1))),
+                Ok(file("/tmp/a", 8, 1, Some(1))),
+            ],
+            ..FakeFs::default()
+        };
+        let report = scan(&[rule(Platform::Linux)], &env("/tmp", &["/tmp"]), &fs);
+        let paths: Vec<_> = report.findings.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(paths, vec![abs("/tmp/a"), abs("/tmp/b")]);
+        assert_eq!(fs.calls.get(), 1);
+    }
+
+    #[test]
+    fn issue_does_not_stop_scan() {
+        let denied = ScanIssue {
+            path: Some(abs("/tmp/locked")),
+            kind: IssueKind::PermissionDenied,
+        };
+        let fs = FakeFs {
+            entries: vec![Err(denied), Ok(file("/tmp/a", 8, 1, Some(1)))],
+            ..FakeFs::default()
+        };
+        let report = scan(&[rule(Platform::Linux)], &env("/tmp", &["/tmp"]), &fs);
+        assert_eq!(kinds(&report), vec![IssueKind::PermissionDenied]);
+        assert_eq!(report.findings.len(), 1);
+    }
+
+    #[test]
+    fn evaluation_issue_is_reported() {
+        let mut future = file("/tmp/future", 8, 1, Some(1));
+        future.identity.modified = now() + Duration::from_secs(DAY);
+        let fs = FakeFs {
+            entries: vec![Ok(future), Ok(file("/tmp/a", 8, 2, Some(1)))],
+            ..FakeFs::default()
+        };
+        let report = scan(&[rule(Platform::Linux)], &env("/tmp", &["/tmp"]), &fs);
+        assert_eq!(
+            report.issues,
+            vec![ScanIssue {
+                path: Some(abs("/tmp/future")),
+                kind: IssueKind::Evaluation(EvaluationIssue::FutureTimestamp),
+            }]
+        );
+        assert_eq!(report.findings.len(), 1);
+    }
+
+    #[test]
+    fn report_order_does_not_depend_on_walk_order() {
+        let issue = |name: &str| {
+            Err(ScanIssue {
+                path: Some(abs(name)),
+                kind: IssueKind::Vanished,
+            })
+        };
+        let entries = vec![
+            issue("/tmp/y"),
+            Ok(file("/tmp/b", 8, 2, Some(1))),
+            Ok(file("/tmp/c", 8, 4, Some(1))),
+            issue("/tmp/x"),
+            Ok(file("/tmp/a", 8, 1, Some(1))),
+            Ok(file("/tmp/c", 8, 3, Some(1))),
+        ];
+        let reversed = entries.iter().rev().cloned().collect();
+        let env = env("/tmp", &["/tmp"]);
+        let rules = [rule(Platform::Linux)];
+        let first = scan(
+            &rules,
+            &env,
+            &FakeFs {
+                entries,
+                ..FakeFs::default()
+            },
+        );
+        let second = scan(
+            &rules,
+            &env,
+            &FakeFs {
+                entries: reversed,
+                ..FakeFs::default()
+            },
+        );
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn skips_rules_for_other_platforms() {
+        let fs = FakeFs {
+            entries: vec![Ok(file("/tmp/a", 8, 1, Some(1)))],
+            ..FakeFs::default()
+        };
+        let report = scan(&[rule(Platform::Windows)], &env("/tmp", &["/tmp"]), &fs);
+        assert_eq!(report, ScanReport::default());
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    fn report_of(files: Vec<Candidate>) -> ScanReport {
+        let fs = FakeFs {
+            entries: files.into_iter().map(Ok).collect(),
+            ..FakeFs::default()
+        };
+        scan(&[rule(Platform::Linux)], &env("/tmp", &["/tmp"]), &fs)
+    }
+
+    #[test]
+    fn unknown_link_count_is_counted() {
+        let report = report_of(vec![file("/tmp/a", 8, 1, None)]);
+        assert_eq!(report.reclaimable_size(), 10);
+    }
+
+    #[test]
+    fn hard_links_counted_once() {
+        let report = report_of(vec![
+            file("/tmp/a", 8, 1, Some(2)),
+            file("/tmp/b", 8, 1, Some(2)),
+        ]);
+        assert_eq!(report.reclaimable_size(), 10);
+    }
+
+    #[test]
+    fn hard_link_outside_scan_is_not_reclaimable() {
+        let report = report_of(vec![file("/tmp/a", 8, 1, Some(2))]);
+        assert_eq!(report.reclaimable_size(), 0);
+    }
+
+    #[test]
+    fn root_match_is_exact_for_trailing_separator() {
+        let fs = FakeFs::default();
+        let report = scan(&[rule(Platform::Linux)], &env("/tmp/", &["/tmp"]), &fs);
+        assert_eq!(kinds(&report), vec![IssueKind::RootNotAllowed]);
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn root_match_is_exact_for_drive_letter() {
+        let fs = FakeFs::default();
+        let mut env = env("/tmp", &["/tmp"]);
+        env.root = PathBuf::from(r"c:\tmp");
+        let report = scan(&[rule(Platform::Linux)], &env, &fs);
+        assert_eq!(kinds(&report), vec![IssueKind::RootNotAllowed]);
+        assert_eq!(fs.calls.get(), 0);
+    }
+
+    #[test]
+    fn unresolved_root_is_reported_and_not_walked() {
+        let fs = FakeFs::default();
+        let mut env = env("/tmp", &["/tmp"]);
+        env.unresolved = true;
+        let report = scan(&[rule(Platform::Linux)], &env, &fs);
+        assert_eq!(kinds(&report), vec![IssueKind::UnresolvedRoot]);
+        assert_eq!(fs.calls.get(), 0);
+    }
+}

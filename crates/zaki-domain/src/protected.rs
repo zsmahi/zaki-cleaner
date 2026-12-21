@@ -15,7 +15,7 @@ pub struct ProtectedPaths {
 type Key = Vec<OsString>;
 
 /// Entrée de la liste protégée qui ne peut pas être comparée de façon sûre.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InvalidProtectedPath(pub PathBuf);
 
 impl fmt::Display for InvalidProtectedPath {

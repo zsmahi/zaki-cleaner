@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use crate::{Candidate, Finding, ProtectedPaths, Rule};
 
 /// Fait anormal relevé en évaluant un candidat : signalé, jamais ignoré.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EvaluationIssue {
     FutureTimestamp,
     ProtectedTarget,
