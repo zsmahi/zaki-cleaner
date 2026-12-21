@@ -6,11 +6,13 @@
 #![deny(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod crc32;
 mod env;
 mod fs;
 /// Lecture de l'identité, partagée par le scan et l'exécution. Publique pour les canaris.
 #[doc(hidden)]
 pub mod identity;
+mod journal_file;
 /// Couche basse : appels système isolés. Publique pour les preuves de
 /// `tests/proofs.rs` et les canaris, cachée de la documentation : les autres
 /// crates n'ont pas à s'en servir.
@@ -19,3 +21,4 @@ pub mod sys;
 
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
+pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};

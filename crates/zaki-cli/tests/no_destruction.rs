@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Seule exception autorisée, sur une ligne `set_len` (tâche 7 du plan v0.2).
 const MARKER: &str = "// zaki: destruction autorisée (troncature du journal)";
 /// Nombre de marqueurs attendus dans l'arbre : 0 avant la tâche 7, 1 ensuite.
-const EXPECTED_MARKERS: usize = 0;
+const EXPECTED_MARKERS: usize = 1;
 
 /// Interdits partout, même suivis d'autres lettres (`remove_dir_all`, `unlinkat`).
 const FORBIDDEN_PREFIXES: &[&str] = &[
