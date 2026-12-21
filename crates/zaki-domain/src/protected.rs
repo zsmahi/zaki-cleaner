@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Chemins que Zaki Cleaner ne doit jamais toucher.
@@ -13,28 +14,36 @@ pub struct ProtectedPaths {
 /// Chemin découpé en composants comparables.
 type Key = Vec<OsString>;
 
+/// Entrée de la liste protégée qui ne peut pas être comparée de façon sûre.
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidProtectedPath(pub PathBuf);
+
+impl fmt::Display for InvalidProtectedPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "chemin protégé invalide : {}", self.0.display())
+    }
+}
+
+impl std::error::Error for InvalidProtectedPath {}
+
 impl ProtectedPaths {
-    /// # Panics
-    /// Si une entrée est relative ou contient `.` ou `..` : l'ignorer ferait perdre
-    /// une protection en silence. L'appelant valide d'abord les chemins venant de
-    /// l'environnement (variables, dossier personnel).
-    pub fn new(exact: Vec<PathBuf>, subtrees: Vec<PathBuf>) -> Self {
-        let keys = |paths: Vec<PathBuf>| -> Vec<Key> {
+    /// Refuse toute la liste si une entrée n'est pas comparable (relative, `.` ou `..`) :
+    /// l'ignorer ferait perdre une protection en silence.
+    pub fn new(exact: Vec<PathBuf>, subtrees: Vec<PathBuf>) -> Result<Self, InvalidProtectedPath> {
+        let keys = |paths: Vec<PathBuf>| -> Result<Vec<Key>, InvalidProtectedPath> {
             paths
-                .iter()
-                .map(|p| {
-                    key(p).unwrap_or_else(|| panic!("chemin protégé invalide : {}", p.display()))
-                })
+                .into_iter()
+                .map(|p| key(&p).ok_or(InvalidProtectedPath(p)))
                 .collect()
         };
-        Self {
-            exact: keys(exact),
-            subtrees: keys(subtrees),
-        }
+        Ok(Self {
+            exact: keys(exact)?,
+            subtrees: keys(subtrees)?,
+        })
     }
 
     /// Une racine est refusée si elle est protégée, sous un sous-arbre protégé,
-    /// ou ancêtre d'un chemin protégé. Un chemin relatif ou contenant `..` est refusé.
+    /// ou ancêtre d'un chemin protégé. Un chemin non comparable est refusé (voir `key`).
     pub fn allows_root(&self, root: &Path) -> bool {
         let Some(root) = key(root) else { return false };
         let protects_from_above = self.subtrees.iter().any(|s| root.starts_with(s));
@@ -47,7 +56,7 @@ impl ProtectedPaths {
     }
 
     /// Une cible est refusée si elle est protégée ou sous un sous-arbre protégé.
-    /// Un chemin relatif ou contenant `..` est refusé.
+    /// Un chemin non comparable est refusé (voir `key`).
     pub fn allows_target(&self, target: &Path) -> bool {
         let Some(target) = key(target) else {
             return false;
@@ -59,41 +68,46 @@ impl ProtectedPaths {
 }
 
 /// Insensible à la casse sur tous les OS : protéger trop n'est jamais dangereux.
-/// `None` pour un chemin sans racine (`has_root`, pour que les tests tournent aussi
-/// sous Windows) ou contenant `.` ou `..`.
 ///
-/// Limite : sous Windows, `\Users\z` (racine sans lecteur) n'est comparé à aucune entrée
-/// lettrée ; les appelants passent des chemins canonisés, qui ont toujours un lecteur.
+/// `None` (donc refusé) pour un chemin qu'on ne sait pas comparer de façon sûre :
+/// sans racine, contenant `.` ou `..`, ou, sous Windows, sans lecteur ni partage UNC
+/// (`\Users\z` dépend du lecteur courant ; `\\?\Volume{…}` et `\\.\` n'ont pas de forme lettrée).
 fn key(path: &Path) -> Option<Key> {
-    if !path.has_root() {
+    let mut components = path.components();
+    let has_prefix = matches!(components.next(), Some(Component::Prefix(_)));
+    if (cfg!(windows) && !has_prefix) || !path.has_root() {
         return None;
     }
-    path.components()
+    let mut key: Key = path
+        .components()
         .map(|c| match c {
             // `.` n'est gardé par Path::components qu'après `\\?\`, où Windows ne le résout pas.
             Component::ParentDir | Component::CurDir => None,
-            Component::Prefix(p) => Some(prefix_key(p.kind(), c.as_os_str())),
+            Component::Prefix(p) => prefix_key(p.kind()),
             _ => Some(fold_case(c.as_os_str())),
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    // `\\?\C:` et `\\srv\share` ont une racine implicite : l'écrire comme celle de `C:\`.
+    if has_prefix && components.next() != Some(Component::RootDir) {
+        key.insert(1, fold_case(Component::RootDir.as_os_str()));
+    }
+    Some(key)
 }
 
 /// `\\?\C:` et `C:` (ou `\\?\UNC\srv\share` et `\\srv\share`) désignent le même volume.
-fn prefix_key(kind: Prefix, raw: &OsStr) -> OsString {
+fn prefix_key(kind: Prefix) -> Option<OsString> {
     match kind {
         Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
-            format!("{}:", d.to_ascii_lowercase() as char).into()
+            Some(format!("{}:", d.to_ascii_lowercase() as char).into())
         }
         Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
             let mut key = OsString::from(r"\\");
             key.push(fold_case(server));
             key.push(r"\");
             key.push(fold_case(share));
-            key
+            Some(key)
         }
-        // Limite : `\\?\Volume{…}` et `\\.\` restent distincts de leur forme lettrée ;
-        // canonicalize ne les produit pas pour un dossier temporaire.
-        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => fold_case(raw),
+        Prefix::Verbatim(_) | Prefix::DeviceNS(_) => None,
     }
 }
 
@@ -110,11 +124,21 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    /// Chemin de test absolu : `/home/z` sous Unix, `C:\home\z` sous Windows.
+    fn abs(path: &str) -> PathBuf {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\")).into()
+        } else {
+            path.into()
+        }
+    }
+
     fn sut() -> ProtectedPaths {
         ProtectedPaths::new(
-            vec!["/".into(), "/home/z".into()],
-            vec!["/home/z/Documents".into()],
+            vec![abs("/"), abs("/home/z")],
+            vec![abs("/home/z/Documents")],
         )
+        .unwrap()
     }
 
     #[test]
@@ -127,28 +151,31 @@ mod tests {
             "/home/z/Documents",
             "/home/z/Documents/tmp",
         ] {
-            assert!(!p.allows_root(Path::new(root)), "{root}");
+            assert!(!p.allows_root(&abs(root)), "{root}");
         }
-        assert!(p.allows_root(Path::new("/home/z/.cache/tmp")));
+        assert!(p.allows_root(&abs("/home/z/.cache/tmp")));
     }
 
     #[test]
     fn ignores_case() {
-        assert!(!sut().allows_target(Path::new("/home/z/DOCUMENTS/a.txt")));
-        assert!(!sut().allows_root(Path::new("/HOME/Z")));
+        assert!(!sut().allows_target(&abs("/home/z/DOCUMENTS/a.txt")));
+        assert!(!sut().allows_root(&abs("/HOME/Z")));
     }
 
     #[test]
     fn compares_whole_components() {
-        assert!(sut().allows_target(Path::new("/home/z/Documents2/a")));
+        assert!(sut().allows_target(&abs("/home/z/Documents2/a")));
     }
 
     #[test]
     fn refuses_relative_and_parent_paths() {
         let p = sut();
-        for path in ["home/z/.cache/tmp", "/home/z/.cache/../Documents/a"] {
-            assert!(!p.allows_root(Path::new(path)), "{path}");
-            assert!(!p.allows_target(Path::new(path)), "{path}");
+        for path in [
+            PathBuf::from("home/z/.cache/tmp"),
+            abs("/home/z/.cache/../Documents/a"),
+        ] {
+            assert!(!p.allows_root(&path), "{}", path.display());
+            assert!(!p.allows_target(&path), "{}", path.display());
         }
     }
 
@@ -158,15 +185,42 @@ mod tests {
         let p = ProtectedPaths::new(
             vec![r"C:\Users\z".into()],
             vec![r"C:\Users\z\Documents".into()],
-        );
+        )
+        .unwrap();
         assert!(!p.allows_target(Path::new(r"\\?\C:\Users\z\Documents\a.txt")));
         assert!(!p.allows_root(Path::new(r"\\?\c:\users\z")));
     }
 
     #[cfg(windows)]
     #[test]
+    fn requires_drive_or_unc_on_windows() {
+        let p = ProtectedPaths::new(vec![], vec![r"C:\Users\z\Documents".into()]).unwrap();
+        for path in [
+            r"\Users\z\Documents\a.txt",
+            r"\\?\Volume{0b1c2d3e-0000-0000-0000-000000000000}\Users\z\Documents\a.txt",
+            r"\\.\C:\Users\z\Documents\a.txt",
+            r"C:Users\z\Documents\a.txt",
+        ] {
+            assert!(!p.allows_target(Path::new(path)), "{path}");
+            assert!(!p.allows_root(Path::new(path)), "{path}");
+        }
+        assert!(ProtectedPaths::new(vec![r"\Users\z".into()], vec![]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn implicit_root_matches_explicit_root() {
+        // `\\?\C:` et `\\srv\share` n'ont pas de composant racine, `C:\` et `\\srv\share\` si.
+        let p = ProtectedPaths::new(vec![r"C:\".into(), r"\\srv\share\".into()], vec![]).unwrap();
+        for path in [r"\\?\C:", r"\\srv\share", r"\\?\UNC\srv\share"] {
+            assert!(!p.allows_target(Path::new(path)), "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn normalizes_unc_prefixes() {
-        let p = ProtectedPaths::new(vec![], vec![r"\\srv\share\Documents".into()]);
+        let p = ProtectedPaths::new(vec![], vec![r"\\srv\share\Documents".into()]).unwrap();
         assert!(!p.allows_target(Path::new(r"\\?\UNC\SRV\share\Documents\a.txt")));
     }
 
@@ -174,13 +228,15 @@ mod tests {
     #[test]
     fn refuses_current_dir_in_verbatim_path() {
         // Après `\\?\`, Path::components garde `.` au lieu de l'ignorer.
-        let p = ProtectedPaths::new(vec![], vec![r"C:\Users\z\Documents".into()]);
+        let p = ProtectedPaths::new(vec![], vec![r"C:\Users\z\Documents".into()]).unwrap();
         assert!(!p.allows_target(Path::new(r"\\?\C:\Users\z\.\Documents\a.txt")));
     }
 
     #[test]
-    #[should_panic(expected = "chemin protégé invalide")]
-    fn rejects_relative_protected_entry() {
-        ProtectedPaths::new(vec!["home/z".into()], vec![]);
+    fn rejects_invalid_protected_entry() {
+        let Err(err) = ProtectedPaths::new(vec!["home/z".into()], vec![]) else {
+            panic!("une entrée relative doit être refusée");
+        };
+        assert_eq!(err.to_string(), "chemin protégé invalide : home/z");
     }
 }

@@ -2,4 +2,4 @@
 
 mod protected;
 
-pub use protected::ProtectedPaths;
+pub use protected::{InvalidProtectedPath, ProtectedPaths};
