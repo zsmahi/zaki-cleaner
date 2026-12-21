@@ -13,6 +13,10 @@ pub enum RuleError {
     Syntax(String),
     UnsupportedSchema(u32),
     NoPlatform,
+    /// Champ vide ou fait d'espaces.
+    EmptyField(&'static str),
+    DuplicatePlatform,
+    ZeroMinAge,
 }
 
 /// Règles livrées avec le binaire ; aucun fichier externe n'est lu en v0.1.
@@ -30,10 +34,22 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
     if dto.platforms.is_empty() {
         return Err(RuleError::NoPlatform);
     }
+    for (name, value) in [("id", &dto.id), ("explanation", &dto.explanation)] {
+        if value.trim().is_empty() {
+            return Err(RuleError::EmptyField(name));
+        }
+    }
+    if dto.min_age_days == 0 {
+        return Err(RuleError::ZeroMinAge);
+    }
+    let platforms: Vec<Platform> = dto.platforms.into_iter().map(Into::into).collect();
+    if (1..platforms.len()).any(|i| platforms[..i].contains(&platforms[i])) {
+        return Err(RuleError::DuplicatePlatform);
+    }
     Ok(Rule {
         id: RuleId(dto.id),
         version: dto.version,
-        platforms: dto.platforms.into_iter().map(Into::into).collect(),
+        platforms,
         root: dto.root.into(),
         min_age: Duration::from_secs(u64::from(dto.min_age_days) * 24 * 60 * 60),
         risk: dto.risk.into(),
@@ -193,5 +209,32 @@ mod tests {
             parse_rule(&src),
             Err(RuleError::UnsupportedSchema(2))
         ));
+    }
+
+    #[test]
+    fn rejects_empty_id() {
+        let src = VALID.replace("id = \"temp.user\"", "id = \"  \"");
+        assert_eq!(parse_rule(&src), Err(RuleError::EmptyField("id")));
+    }
+
+    #[test]
+    fn rejects_empty_explanation() {
+        let src = VALID.replace("Fichiers temporaires âgés d'au moins 7 jours.", " \\t ");
+        assert_eq!(parse_rule(&src), Err(RuleError::EmptyField("explanation")));
+    }
+
+    #[test]
+    fn rejects_duplicate_platform() {
+        let src = VALID.replace(
+            r#"["windows", "macos", "linux"]"#,
+            r#"["linux", "windows", "linux"]"#,
+        );
+        assert_eq!(parse_rule(&src), Err(RuleError::DuplicatePlatform));
+    }
+
+    #[test]
+    fn rejects_zero_min_age() {
+        let src = VALID.replace("min_age_days = 7", "min_age_days = 0");
+        assert_eq!(parse_rule(&src), Err(RuleError::ZeroMinAge));
     }
 }
