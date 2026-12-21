@@ -14,6 +14,12 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Pas de Tokio ni de Rayon sans besoin mesuré.
 - Ne reprendre ni code ni définitions de BleachBit (GPL).
 
+## Toolchain
+- Rust est installé dans `D:\rust`. Ne pas lancer `rustup default stable` ni réinstaller.
+- Avant toute commande `cargo` : `RUSTUP_HOME=D:\rust\rustup`, `CARGO_HOME=D:\rust\cargo`, et `D:\rust\cargo\bin` en tête du `PATH`.
+  - Bash : `export RUSTUP_HOME='D:\rust\rustup' CARGO_HOME='D:\rust\cargo' PATH="/d/rust/cargo/bin:$PATH"`
+  - PowerShell : `$env:RUSTUP_HOME='D:\rust\rustup'; $env:CARGO_HOME='D:\rust\cargo'; $env:PATH="D:\rust\cargo\bin;$env:PATH"`
+
 ## Façon de travailler
 - Une tâche du plan à la fois : `tdd`, puis `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, puis `code-review`, puis commit.
 - `domain-modeling` pour tenir le glossaire et les ADR ; `diagnosing-bugs` pour les bugs difficiles.
