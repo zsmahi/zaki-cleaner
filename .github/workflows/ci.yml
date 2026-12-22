@@ -27,7 +27,7 @@ jobs:
         run: cargo test -p zaki-infra --lib roots_table -- --nocapture
       # Seule exception à « aucun test sur le vrai système » : le vrai binaire sur le
       # vrai %TEMP% d'un runner jetable. Le script refuse de tourner ailleurs.
-      - name: Essai de bout en bout (clean et restore sur le runner Windows)
+      - name: Essai de bout en bout (clean, restore et purge sur le runner Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
