@@ -219,6 +219,31 @@ fn modified_element_is_restored_and_reported() {
     assert_eq!(disk.borrow().origin[&abs("/tmp/a.tmp")], identity(8));
 }
 
+/// Retiré à la main, un substitut conservé n'est plus un problème : code 0.
+#[test]
+fn removed_substitute_is_no_longer_a_problem() {
+    let log = Log::default();
+    let stored = finished(&THREE[..1]);
+    stored.records.borrow_mut().pop(); // Finished
+    stored.records.borrow_mut().extend([
+        planned(1, "/tmp/c.tmp", 3),
+        Record::KeptSubstitute { item: 1 },
+        Record::Finished,
+    ]);
+    let (quarantine, disk) = bench(&log, stored);
+    disk.borrow_mut().substitutes.insert(1);
+    let env = FakeEnv { now: now() };
+    let report = restore("1", Some(&[1]), &env, &&quarantine).unwrap();
+    let kept = RestoreResult::NotRestorable(ElementStatus::KeptSubstitute);
+    assert_eq!(report.items[0].result, kept);
+    assert!(report.has_failure());
+
+    disk.borrow_mut().substitutes.remove(&1);
+    let report = restore("1", Some(&[1]), &env, &&quarantine).unwrap();
+    assert_eq!(report.items[0].result, RestoreResult::SubstituteRemoved);
+    assert!(!report.has_failure());
+}
+
 #[test]
 fn quarantine_source_not_a_file_is_refused() {
     let log = Log::default();
@@ -262,7 +287,8 @@ fn named_and_unnamed_selection() {
         Record::KeptSubstitute { item: 3 },
         Record::Finished,
     ]);
-    let (quarantine, _) = bench(&log, stored);
+    let (quarantine, disk) = bench(&log, stored);
+    disk.borrow_mut().substitutes.insert(3);
 
     assert_eq!(
         run(&quarantine, Some(&[1, 9, 7])).unwrap_err(),

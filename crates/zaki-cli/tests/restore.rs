@@ -27,7 +27,7 @@ fn quarantine_lists_executions_and_states() {
     assert_eq!(bench.answer("oui\n").0, 0);
     let (code, output) = listing(&bench);
     assert_eq!(code, 0, "{output}");
-    assert!(output.starts_with("Exécution 1 :\n"), "{output}");
+    assert!(output.starts_with("Exécution 1 : "), "{output}");
     assert_eq!(output.matches(": en quarantaine (").count(), 2, "{output}");
     let files = zaki_cli::render::display_path(&bench.env.quarantine().join("1").join("files"));
     assert!(output.contains(&files), "{output}");

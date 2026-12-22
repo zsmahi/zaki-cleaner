@@ -23,6 +23,20 @@ pub struct Header {
     pub schema: u32,
 }
 
+impl Header {
+    /// Jours entiers écoulés depuis l'approbation ; `None` si sa date est incohérente :
+    /// future, antérieure au scan ou à 1970.
+    pub fn days_in_quarantine(&self, now: SystemTime) -> Option<u64> {
+        const DAY: u64 = 24 * 60 * 60;
+        self.approved_at.duration_since(self.scanned_at).ok()?;
+        self.approved_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()?;
+        let elapsed = now.duration_since(self.approved_at).ok()?;
+        Some(elapsed.as_secs() / DAY)
+    }
+}
+
 /// Élément prévu : écrit et synchronisé avant son déplacement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Planned {
@@ -181,6 +195,60 @@ impl Record {
             | Record::DirCreated { .. }
             | Record::Finished
             | Record::SchemaRaised => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    /// Scanné, puis approuvé une heure après, 1000 jours après 1970.
+    fn header() -> (Header, SystemTime) {
+        let approved_at = SystemTime::UNIX_EPOCH + DAY * 1000;
+        let header = Header {
+            execution: "1".into(),
+            scanned_at: approved_at - HOUR,
+            approved_at,
+            schema: JOURNAL_SCHEMA,
+        };
+        (header, approved_at)
+    }
+
+    #[test]
+    fn duration_in_whole_days() {
+        let (header, approved) = header();
+        for (elapsed, days) in [
+            (Duration::ZERO, 0),
+            (DAY - HOUR, 0),
+            (DAY, 1),
+            (DAY * 3 - HOUR, 2),
+            (DAY * 400, 400),
+        ] {
+            assert_eq!(header.days_in_quarantine(approved + elapsed), Some(days));
+        }
+    }
+
+    #[test]
+    fn duration_is_unknown_when_date_is_incoherent() {
+        let (header, approved) = header();
+        let now = approved + DAY;
+        let with = |scanned_at, approved_at| Header {
+            scanned_at,
+            approved_at,
+            ..header.clone()
+        };
+        let before_1970 = SystemTime::UNIX_EPOCH - DAY;
+        for (case, header) in [
+            ("future", with(approved, now + HOUR)),
+            ("antérieure au scan", with(approved + HOUR, approved)),
+            ("antérieure à 1970", with(before_1970 - HOUR, before_1970)),
+        ] {
+            assert_eq!(header.days_in_quarantine(now), None, "{case}");
         }
     }
 }

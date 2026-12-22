@@ -4,12 +4,14 @@
 use std::fmt::Write;
 
 use zaki_application::{
-    Environment, ExecutionRefused, ListedElement, Quarantine, RestoreResult, list, restore,
+    EntryKind, Environment, ExecutionRefused, ListedElement, Quarantine, RestoreResult, list,
+    restore,
 };
 use zaki_domain::ElementStatus;
 
 use crate::render::{
-    display_path, failure, format_size, reconciled, say, stopped_line, substitute, unavailable,
+    disk_space, display_path, duration, failure, format_size, reconciled, say, stopped_line,
+    substitute, unavailable,
 };
 
 /// Les exécutions et l'état de leurs éléments. Code 0, 1 (refus) ou 3.
@@ -22,35 +24,66 @@ pub fn quarantine(
         Ok(listing) => listing,
         Err(error) => return say(output, &format!("{}\n", unavailable(&error)), 1),
     };
-    let mut text = reconciled(&listing.reconciled);
+    let mut text = reconciled(&listing.reconciled, quarantine);
     if listing.executions.is_empty() {
         text.push_str("La quarantaine est vide.\n");
     }
     for execution in &listing.executions {
+        let occupied = &execution.occupied;
+        let since = match execution.days {
+            Some(_) => format!("{} en quarantaine", duration(execution.days)),
+            None => duration(None),
+        };
+        let _ = writeln!(
+            text,
+            "Exécution {} : {since}, {}",
+            execution.name,
+            disk_space(occupied.bytes, occupied.at_least)
+        );
         match &execution.elements {
             Err(reason) => {
-                let _ = writeln!(text, "Exécution {} : ILLISIBLE, {reason}", execution.name);
+                let folder = display_path(&execution.folder);
+                let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
             }
             Ok(elements) => {
-                let _ = writeln!(text, "Exécution {} :", execution.name);
                 for element in elements {
-                    let _ = writeln!(text, "  {}", listed(element));
+                    let _ = writeln!(text, "  {}", listed(element, quarantine));
                 }
             }
         }
+        for path in &occupied.linked {
+            let path = display_path(path);
+            let _ = writeln!(text, "  Non compté, autre lien physique : {path}");
+        }
+        for path in &execution.unexpected {
+            let path = display_path(path);
+            let _ = writeln!(text, "  INATTENDU, jamais purgé par l'outil : {path}");
+        }
+    }
+    if !listing.executions.is_empty() {
+        let (bytes, at_least) = listing.total_occupied();
+        let _ = writeln!(text, "Total : {}", disk_space(bytes, at_least));
     }
     say(output, &text, if listing.has_failure() { 3 } else { 0 })
 }
 
-fn listed(element: &ListedElement) -> String {
+fn listed(element: &ListedElement, quarantine: &impl Quarantine) -> String {
     let planned = &element.state.planned;
     let place = display_path(&element.in_quarantine);
     let status = match &element.state.status {
-        ElementStatus::InQuarantine { .. } => format!("en quarantaine ({place})"),
+        // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
+        ElementStatus::InQuarantine { .. } => match quarantine.kind_of(&element.in_quarantine) {
+            EntryKind::File => format!("en quarantaine ({place})"),
+            EntryKind::Nothing => format!("INTROUVABLE en quarantaine ({place})"),
+            kind => substitute(&element.in_quarantine, kind),
+        },
         ElementStatus::NotMoved => "resté à sa place".into(),
         ElementStatus::Restored => "restauré".into(),
         ElementStatus::Missing => "INTROUVABLE".into(),
-        ElementStatus::KeptSubstitute => substitute(&element.in_quarantine),
+        ElementStatus::KeptSubstitute => {
+            let kind = quarantine.kind_of(&element.in_quarantine);
+            substitute(&element.in_quarantine, kind)
+        }
         ElementStatus::Pending
         | ElementStatus::RestorePending { .. }
         | ElementStatus::PurgePending { .. } => "en attente de réconciliation".into(),
@@ -58,7 +91,7 @@ fn listed(element: &ListedElement) -> String {
         ElementStatus::Purged { found_gone: true } => "purgé, constaté après un arrêt".into(),
     };
     format!(
-        "{}  {}  {}  : {status}",
+        "{}  {}  taille {}  : {status}",
         planned.item,
         display_path(&planned.origin),
         format_size(planned.identity.size)
@@ -78,7 +111,7 @@ pub fn run(
         Ok(report) => report,
         Err(refused) => return say(output, &format!("{}\n", refusal(&refused)), 1),
     };
-    let mut text = reconciled(&report.reconciled);
+    let mut text = reconciled(&report.reconciled, quarantine);
     let _ = writeln!(text, "Exécution {execution} :");
     for item in &report.items {
         let _ = writeln!(
@@ -86,7 +119,7 @@ pub fn run(
             "  {}  {} : {}",
             item.item,
             display_path(&item.origin),
-            result(&item.result, &item.in_quarantine)
+            result(&item.result, &item.in_quarantine, quarantine)
         );
     }
     if let Some(stopped) = &report.stopped {
@@ -110,7 +143,11 @@ fn refusal(refused: &ExecutionRefused) -> String {
     }
 }
 
-fn result(result: &RestoreResult, in_quarantine: &std::path::Path) -> String {
+fn result(
+    result: &RestoreResult,
+    in_quarantine: &std::path::Path,
+    quarantine: &impl Quarantine,
+) -> String {
     match result {
         RestoreResult::Restored { modified: false } => "restauré".into(),
         RestoreResult::Restored { modified: true } => {
@@ -128,7 +165,10 @@ fn result(result: &RestoreResult, in_quarantine: &std::path::Path) -> String {
             )
         }
         RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),
-        RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => substitute(in_quarantine),
+        RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
+            substitute(in_quarantine, quarantine.kind_of(in_quarantine))
+        }
+        RestoreResult::SubstituteRemoved => "substitut retiré".into(),
         RestoreResult::NotRestorable(ElementStatus::Missing) => "INTROUVABLE".into(),
         RestoreResult::NotRestorable(
             ElementStatus::Pending

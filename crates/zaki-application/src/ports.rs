@@ -130,6 +130,32 @@ pub enum Inspected {
     NotAFile,
 }
 
+/// Type d'une entrée du disque, sans suivre de lien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Nothing,
+    File,
+    Directory,
+    /// Windows : lien symbolique vers un dossier, ou jonction.
+    DirectoryLink,
+    /// Tout autre lien ; sous Unix, tout lien.
+    FileLink,
+    Other,
+    Unreadable,
+}
+
+/// Une entrée du dossier des fichiers d'une exécution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundEntry {
+    pub path: PathBuf,
+    /// Son numéro, si son nom en est un.
+    pub item: Option<u64>,
+    pub kind: EntryKind,
+    /// Pour un fichier ; `None` : illisible.
+    pub links: Option<u64>,
+    pub allocated: Option<u64>,
+}
+
 /// Journal d'une exécution, en ajout seul : chaque ajout est synchronisé avant de
 /// rendre la main. Une erreur arrête tout.
 pub trait Journal {
@@ -158,6 +184,8 @@ pub trait Quarantine {
     /// Crée `dir` s'il manque (privé) et le vérifie, puis prend son verrou
     /// exclusif, libéré quand la valeur rendue est abandonnée.
     fn lock(&self, dir: &Path) -> Result<Self::Locked, QuarantineUnavailable>;
+    /// Ce que montre `path` maintenant, sans suivre de lien : pour l'affichage seul.
+    fn kind_of(&self, path: &Path) -> EntryKind;
 }
 
 /// Quarantaine verrouillée : le seul accès à ses exécutions.
@@ -166,6 +194,9 @@ pub trait LockedQuarantine {
     type Journal: Journal;
     /// Noms des exécutions, de la plus ancienne à la plus récente.
     fn executions(&self) -> io::Result<Vec<String>>;
+    /// Tout ce que contient le dossier des fichiers, attendu ou non, même si le journal
+    /// est illisible. Une erreur : le dossier n'a pas pu être vérifié ou lu.
+    fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>>;
     /// Exécution existante : journal ouvert en ajout (sa queue invalide sera
     /// tronquée avant tout ajout), ses enregistrements, son dossier des fichiers.
     /// Erreur : l'exécution est illisible.

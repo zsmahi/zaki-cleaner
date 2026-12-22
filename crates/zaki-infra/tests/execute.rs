@@ -549,6 +549,9 @@ struct PausingLocked(zaki_infra::LockedFsQuarantine);
 struct PausingJournal(zaki_infra::JournalFile);
 
 impl zaki_application::Quarantine for Pausing {
+    fn kind_of(&self, path: &Path) -> zaki_application::EntryKind {
+        zaki_infra::FsQuarantine.kind_of(path)
+    }
     type Locked = PausingLocked;
     fn volume(&self, dir: &Path) -> std::io::Result<u64> {
         FsQuarantine.volume(dir)
@@ -572,6 +575,9 @@ fn pausing(
 }
 
 impl zaki_application::LockedQuarantine for PausingLocked {
+    fn contents(&self, name: &str) -> std::io::Result<Vec<zaki_application::FoundEntry>> {
+        self.0.contents(name)
+    }
     type Store = FsQuarantineStore;
     type Journal = PausingJournal;
     fn executions(&self) -> std::io::Result<Vec<String>> {

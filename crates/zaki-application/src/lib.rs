@@ -13,14 +13,14 @@ mod rules;
 mod scan;
 
 pub use command::{
-    CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Reconciled,
+    CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Occupied, Reconciled,
     ReconciledItem, clean, list, quarantine_volume,
 };
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
 pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
-    Environment, Execution, FileSystem, Inspected, Journal, LockedQuarantine, Outcome, Quarantine,
-    QuarantineStore, QuarantineUnavailable, RootCheck,
+    EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
+    LockedQuarantine, Outcome, Quarantine, QuarantineStore, QuarantineUnavailable, RootCheck,
 };
 pub use purge::{
     ExcludedItem, NotPurgeable, PreparedPurge, PurgeReport, PurgeResult, PurgedItem, prepare_purge,

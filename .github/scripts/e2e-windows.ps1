@@ -110,7 +110,7 @@ Test-Expectation ($clean.Code -eq 0) 'oui | zaki clean sort en code 0'
 foreach ($relative in $names) {
     Test-Expectation (-not (Test-Path -LiteralPath (Join-Path $tree.Dir $relative))) "$relative a quitté sa place"
 }
-Test-Expectation ($clean.Text -match "Espace libéré : 0 octet\.") 'le rapport dit que rien n''est libéré'
+Test-Expectation ($clean.Text -match "Espace libéré : 0 octet ") 'le rapport dit que rien n''est libéré'
 Test-Expectation ($clean.Text -match "(?m)^Dossier de l'exécution : (.+)$") 'le rapport donne le dossier de l''exécution'
 $folder = $Matches[1].Trim()
 $inQuarantine = @(Get-ChildItem -LiteralPath (Join-Path $folder 'files') -File |

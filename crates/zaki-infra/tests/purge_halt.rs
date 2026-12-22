@@ -7,8 +7,9 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use zaki_application::{
-    Execution, Inspected, Journal, LockedQuarantine, Outcome, PurgeReport, PurgeResult, PurgedItem,
-    Quarantine, QuarantineStore, QuarantineUnavailable, RootCheck, prepare_purge, purge,
+    EntryKind, Execution, FoundEntry, Inspected, Journal, LockedQuarantine, Outcome, PurgeReport,
+    PurgeResult, PurgedItem, Quarantine, QuarantineStore, QuarantineUnavailable, RootCheck,
+    prepare_purge, purge,
 };
 use zaki_domain::{Candidate, Failure, Record, Seen, Shown, TargetIdentity};
 use zaki_infra::{
@@ -82,6 +83,9 @@ impl Quarantine for Halting {
     fn lock(&self, dir: &Path) -> Result<HaltingLocked, QuarantineUnavailable> {
         Ok(HaltingLocked(FsQuarantine.lock(dir)?, *self))
     }
+    fn kind_of(&self, path: &Path) -> EntryKind {
+        FsQuarantine.kind_of(path)
+    }
 }
 
 type HaltingExecution = Execution<HaltingJournal, HaltingStore>;
@@ -102,6 +106,9 @@ impl LockedQuarantine for HaltingLocked {
     type Journal = HaltingJournal;
     fn executions(&self) -> io::Result<Vec<String>> {
         self.0.executions()
+    }
+    fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
+        self.0.contents(name)
     }
     fn open(&self, name: &str) -> Result<HaltingExecution, String> {
         self.0.open(name).map(|execution| self.wrap(execution))

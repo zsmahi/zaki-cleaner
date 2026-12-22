@@ -77,6 +77,9 @@ impl<'a> Quarantine for &'a FakeQuarantine {
         self.note(format!("lock {}", dir.display()));
         self.lock.clone().map(|()| FakeLocked(self))
     }
+    fn kind_of(&self, _path: &Path) -> EntryKind {
+        EntryKind::Unreadable
+    }
 }
 
 impl LockedQuarantine for FakeLocked<'_> {
@@ -86,6 +89,9 @@ impl LockedQuarantine for FakeLocked<'_> {
     fn executions(&self) -> io::Result<Vec<String>> {
         self.0.note("executions");
         Ok(self.0.executions.borrow().keys().cloned().collect())
+    }
+    fn contents(&self, _name: &str) -> io::Result<Vec<FoundEntry>> {
+        Err(io::Error::other("non simulé"))
     }
     fn open(&self, name: &str) -> Result<Execution<FakeJournal, FakeStore>, String> {
         self.0.note(format!("open {name}"));
@@ -436,4 +442,44 @@ fn list_locks_reconciles_then_reads() {
     assert!(elements[0].state.can_restore(), "{elements:?}");
     assert_eq!(elements[0].in_quarantine, abs("/q/1/files/0"));
     assert_eq!(listing.executions[1].header, Some(header()));
+}
+
+fn found(name: &str, kind: EntryKind, links: Option<u64>, allocated: Option<u64>) -> FoundEntry {
+    FoundEntry {
+        path: abs("/q/1/files").join(name),
+        item: name.parse().ok(),
+        kind,
+        links,
+        allocated,
+    }
+}
+
+/// Seuls les fichiers à un seul lien comptent ; une place illisible donne un minimum.
+#[test]
+fn occupied_counts_only_single_link_files() {
+    let file = EntryKind::File;
+    let mut contents = vec![
+        found("0", file, Some(1), Some(4096)),
+        found("1", file, Some(1), Some(8192)),
+        found("2", file, Some(2), Some(1 << 20)),
+        found("3", EntryKind::Directory, None, None),
+        found("4", EntryKind::FileLink, None, None),
+    ];
+    let all = occupied(Some(&contents));
+    assert_eq!((all.bytes, all.at_least), (12288, false));
+    assert_eq!(all.linked, [abs("/q/1/files/2")]);
+
+    for unreadable in [
+        found("5", file, Some(1), None),
+        found("5", file, None, Some(1)),
+        found("5", EntryKind::Unreadable, None, None),
+    ] {
+        contents.push(unreadable);
+        let all = occupied(Some(&contents));
+        assert_eq!((all.bytes, all.at_least), (12288, true), "{contents:?}");
+        contents.pop();
+    }
+    // Dossier non vérifié ou illisible : rien n'est connu.
+    let nothing = occupied(None);
+    assert_eq!((nothing.bytes, nothing.at_least), (0, true));
 }

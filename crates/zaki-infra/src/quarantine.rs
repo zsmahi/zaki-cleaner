@@ -5,7 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zaki_application::{Execution, LockedQuarantine, Quarantine, QuarantineUnavailable};
+use zaki_application::{
+    EntryKind, Execution, FoundEntry, LockedQuarantine, Quarantine, QuarantineUnavailable,
+};
 
 use crate::destroy::VerifiedFiles;
 use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
@@ -50,6 +52,14 @@ impl Quarantine for FsQuarantine {
             _lock: lock,
         })
     }
+
+    fn kind_of(&self, path: &Path) -> EntryKind {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => kind(&metadata),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => EntryKind::Nothing,
+            Err(_) => EntryKind::Unreadable,
+        }
+    }
 }
 
 impl LockedFsQuarantine {
@@ -87,6 +97,36 @@ impl LockedQuarantine for LockedFsQuarantine {
         }
         numbers.sort_unstable();
         Ok(numbers.into_iter().map(|n| n.to_string()).collect())
+    }
+
+    fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
+        let files = self.verified_files(name)?;
+        let mut found = Vec::new();
+        for entry in fs::read_dir(files.path())? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = FsQuarantine.kind_of(&path);
+            let (links, allocated) = match kind {
+                EntryKind::Nothing => continue, // parti pendant la lecture
+                EntryKind::File => links_and_allocated(&files, &path),
+                _ => (None, None),
+            };
+            let item = entry.file_name().to_str().and_then(|name| {
+                let item: u64 = name.parse().ok()?;
+                (item.to_string() == name).then_some(item)
+            });
+            found.push(FoundEntry {
+                path,
+                item,
+                kind,
+                links,
+                allocated,
+            });
+        }
+        // Ce qui a été lu par son chemin vient bien du dossier vérifié.
+        files.still_in_place()?;
+        found.sort_by(|a, b| (a.item, &a.path).cmp(&(b.item, &b.path)));
+        Ok(found)
     }
 
     fn open(&self, name: &str) -> Result<Execution<JournalFile, FsQuarantineStore>, String> {
@@ -129,6 +169,58 @@ impl LockedQuarantine for LockedFsQuarantine {
             store,
         })
     }
+}
+
+#[cfg(unix)]
+fn kind(metadata: &fs::Metadata) -> EntryKind {
+    let kind = metadata.file_type();
+    if kind.is_symlink() {
+        EntryKind::FileLink
+    } else if kind.is_dir() {
+        EntryKind::Directory
+    } else if kind.is_file() {
+        EntryKind::File
+    } else {
+        EntryKind::Other
+    }
+}
+
+/// Un point d'analyse qui n'est ni un lien ni une jonction est « autre ».
+#[cfg(windows)]
+fn kind(metadata: &fs::Metadata) -> EntryKind {
+    use std::os::windows::fs::FileTypeExt;
+    let kind = metadata.file_type();
+    if kind.is_symlink_dir() {
+        EntryKind::DirectoryLink
+    } else if kind.is_symlink_file() {
+        EntryKind::FileLink
+    } else if crate::store::is_link(metadata) {
+        EntryKind::Other
+    } else if kind.is_dir() {
+        EntryKind::Directory
+    } else {
+        EntryKind::File
+    }
+}
+
+/// Liens physiques et place sur le disque d'un fichier de `files` ; `None` : illisible.
+#[cfg(unix)]
+fn links_and_allocated(files: &VerifiedFiles, path: &Path) -> (Option<u64>, Option<u64>) {
+    let stat = path
+        .file_name()
+        .and_then(|name| sys::stat_at(files.dir(), name).ok());
+    #[allow(clippy::unnecessary_cast)] // type de `st_nlink` différent selon l'OS
+    let links = stat.as_ref().map(|stat| stat.st_nlink as u64);
+    (links, stat.as_ref().map(sys::allocated_size))
+}
+
+#[cfg(windows)]
+fn links_and_allocated(_: &VerifiedFiles, path: &Path) -> (Option<u64>, Option<u64>) {
+    let Ok(file) = sys::open_for_identity(path) else {
+        return (None, None);
+    };
+    let links = sys::link_count(&file).ok().map(u64::from);
+    (links, sys::allocated_size(&file).ok())
 }
 
 /// Un numéro d'exécution : chiffres seulement, sans zéro en tête, non nul.

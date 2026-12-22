@@ -81,7 +81,7 @@ pub fn confirm_and_clean(
     for entry in entries {
         let _ = writeln!(
             text,
-            "  {}  {}  ({})",
+            "  {}  taille {}  ({})",
             display_path(&entry.path),
             format_size(entry.identity.size),
             entry.rule_id.0
@@ -89,7 +89,7 @@ pub fn confirm_and_clean(
     }
     let _ = write!(
         text,
-        "{} fichier{}, {}. Rien n'est supprimé.\n\
+        "{} fichier{}, taille {}. Rien n'est supprimé.\n\
          Tapez « oui » pour mettre ces fichiers en quarantaine : ",
         entries.len(),
         if entries.len() > 1 { "s" } else { "" },
@@ -108,19 +108,24 @@ pub fn confirm_and_clean(
     match clean(plan.approve(), rules, env, quarantine, scanned_at) {
         Err(error) => say(output, &format!("{}\n", unavailable(&error)), 1),
         Ok(cleaned) => {
-            let mut text = reconciled(&cleaned.reconciled);
+            let mut text = reconciled(&cleaned.reconciled, quarantine);
             if let Some(name) = &cleaned.execution {
                 let _ = writeln!(text, "Exécution {name} :");
             }
             for (path, result) in &cleaned.report.items {
-                let _ = writeln!(text, "  {} : {}", display_path(path), item(result));
+                let _ = writeln!(
+                    text,
+                    "  {} : {}",
+                    display_path(path),
+                    item(result, quarantine)
+                );
             }
             if let Some(stopped) = &cleaned.report.stopped {
                 text.push_str(&stopped_line(stopped));
             }
             let _ = writeln!(
                 text,
-                "Mis en quarantaine : {}. Espace libéré : {}.",
+                "Mis en quarantaine : taille {}. Espace libéré : {} de place sur le disque.",
                 format_size(cleaned.report.quarantined_bytes),
                 freed(cleaned.report.freed_bytes)
             );
@@ -176,7 +181,7 @@ fn refusal(reason: &PlanRefusal) -> String {
     }
 }
 
-fn item(result: &ItemResult) -> String {
+fn item(result: &ItemResult, quarantine: &impl Quarantine) -> String {
     match result {
         ItemResult::Done => "mis en quarantaine".into(),
         ItemResult::Ignored(reason) => format!("ignoré, {}", ignore_reason(*reason)),
@@ -186,7 +191,9 @@ fn item(result: &ItemResult) -> String {
         }
         ItemResult::Failed(reason) => format!("ÉCHEC, {}", failure(reason)),
         ItemResult::Missing => "INTROUVABLE".into(),
-        ItemResult::KeptSubstitute { in_quarantine } => substitute(in_quarantine),
+        ItemResult::KeptSubstitute { in_quarantine } => {
+            substitute(in_quarantine, quarantine.kind_of(in_quarantine))
+        }
         ItemResult::Undecided => "déplacé, non confirmé : en attente de réconciliation".into(),
         ItemResult::NotStarted => "non traité".into(),
     }

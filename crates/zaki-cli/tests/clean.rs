@@ -46,7 +46,7 @@ fn shows_every_file_before_confirmation() {
         let line = lines.iter().find(|line| line.contains(path)).unwrap();
         assert!(line.contains(size) && line.contains("temp."), "{line}");
     }
-    assert!(output.contains("2 fichiers, 30 o."), "{output}");
+    assert!(output.contains("2 fichiers, taille 30 o."), "{output}");
     let question = output.find("Tapez « oui »").unwrap();
     assert!(output.find("a.tmp").unwrap() < question);
 }
@@ -222,7 +222,7 @@ fn other_volume_section() {
     assert!(section.starts_with(&format!("  {elsewhere}\n")), "{output}");
     assert_eq!(displayed(&output).len(), 1);
     assert!(!displayed(&output)[0].contains("ailleurs"));
-    assert!(output.contains("1 fichier, 10 o."), "{output}");
+    assert!(output.contains("1 fichier, taille 10 o."), "{output}");
 }
 
 #[test]
@@ -320,7 +320,7 @@ fn report_says_nothing_freed() {
         "{output}"
     );
     assert!(
-        output.contains("Mis en quarantaine : 30 o. Espace libéré : 0 octet."),
+        output.contains("Mis en quarantaine : taille 30 o. Espace libéré : 0 octet de place"),
         "{output}"
     );
     assert!(output.contains("zaki restore 1"), "{output}");

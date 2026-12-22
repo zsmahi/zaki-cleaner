@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use zaki_application::{
-    IssueKind, QuarantineRefused, QuarantineUnavailable, ReconcileError, Reconciled, RuleError,
-    ScanIssue, ScanReport,
+    EntryKind, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable, ReconcileError,
+    Reconciled, RuleError, ScanIssue, ScanReport,
 };
 use zaki_domain::{
     EvaluationIssue, Failure, IgnoreReason, ProposedAction, Record, RiskLevel, Rule,
@@ -319,10 +319,76 @@ pub fn say(output: &mut dyn std::io::Write, text: &str, code: u8) -> u8 {
     code
 }
 
-/// Un substitut conservé : jamais restauré par l'outil, à traiter à la main.
-pub fn substitute(in_quarantine: &Path) -> String {
+/// Commande qui retire le lien seul, jamais sa cible, et échoue sur un dossier plein.
+/// `None` : dossier, type inconnu, ou chemin qui ne s'écrit pas fidèlement.
+pub fn removal_command(path: &Path, kind: EntryKind) -> Option<String> {
+    let link = matches!(kind, EntryKind::DirectoryLink | EntryKind::FileLink);
+    let faithful = path.to_str()?.chars().all(|c| !c.is_control());
+    if !link || !faithful {
+        return None;
+    }
+    let path = display_path(path);
+    if cfg!(windows) {
+        // PowerShell ferme aussi une chaîne sur les apostrophes typographiques ; chacune
+        // s'échappe en se doublant.
+        let mut quoted = String::new();
+        for c in path.chars() {
+            quoted.push(c);
+            if matches!(c, '\'' | '\u{2018}'..='\u{201B}') {
+                quoted.push(c);
+            }
+        }
+        let class = match kind {
+            EntryKind::DirectoryLink => "Directory",
+            _ => "File",
+        };
+        Some(format!("[IO.{class}]::Delete('{quoted}')"))
+    } else {
+        Some(format!("unlink '{}'", path.replace('\'', r"'\''")))
+    }
+}
+
+/// « moins d'un jour », « 3 jours » ou « durée inconnue ».
+pub fn duration(days: Option<u64>) -> String {
+    match days {
+        None => "durée inconnue".into(),
+        Some(0) => "moins d'un jour".into(),
+        Some(1) => "1 jour".into(),
+        Some(days) => format!("{days} jours"),
+    }
+}
+
+/// « place sur le disque 8,0 Kio », ou « au moins » si une place est inconnue.
+pub fn disk_space(bytes: u64, at_least: bool) -> String {
+    let at_least = if at_least { "au moins " } else { "" };
+    format!("place sur le disque {at_least}{}", format_size(bytes))
+}
+
+/// Un substitut conservé : jamais restauré ni purgé par l'outil. Ce que c'est d'après
+/// le disque, son chemin en quarantaine, et comment le retirer à la main. Même texte
+/// pour toutes les commandes.
+pub fn substitute(in_quarantine: &Path, kind: EntryKind) -> String {
+    let what = match kind {
+        EntryKind::Nothing => return "substitut retiré".into(),
+        EntryKind::File => "fichier ordinaire",
+        EntryKind::Directory => "dossier",
+        EntryKind::DirectoryLink => "lien vers un dossier ou jonction",
+        EntryKind::FileLink if cfg!(windows) => "lien vers un fichier",
+        EntryKind::FileLink => "lien",
+        EntryKind::Other | EntryKind::Unreadable => "type inconnu",
+    };
+    let advice = match (removal_command(in_quarantine, kind), kind) {
+        (Some(command), _) if cfg!(windows) => {
+            format!("Pour retirer le lien seul, dans PowerShell : {command}")
+        }
+        (Some(command), _) => format!("Pour retirer le lien seul : {command}"),
+        (None, EntryKind::Directory) => {
+            "Ouvrez-le et vérifiez son contenu avant de le supprimer".into()
+        }
+        (None, _) => "À vérifier à la main".into(),
+    };
     format!(
-        "SUBSTITUT CONSERVÉ en quarantaine : {}, à traiter à la main",
+        "SUBSTITUT CONSERVÉ, {what} : {}. {advice}",
         display_path(in_quarantine)
     )
 }
@@ -392,7 +458,7 @@ pub fn unavailable(error: &QuarantineUnavailable) -> String {
 
 /// Ce que la réconciliation a ajouté, exécution par exécution ; les problèmes en
 /// évidence, avec les deux chemins. Rien si elle n'a rien ajouté.
-pub fn reconciled(all: &[Reconciled]) -> String {
+pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
     let mut out = String::new();
     for execution in all {
         match &execution.outcome {
@@ -405,9 +471,10 @@ pub fn reconciled(all: &[Reconciled]) -> String {
                         "  {} : {}",
                         display_path(&item.origin),
                         if item.not_a_file {
-                            substitute(&item.in_quarantine)
+                            let kind = quarantine.kind_of(&item.in_quarantine);
+                            substitute(&item.in_quarantine, kind)
                         } else {
-                            reconciled_record(&item.record, &item.in_quarantine)
+                            reconciled_record(&item.record, &item.in_quarantine, quarantine)
                         }
                     );
                 }
@@ -426,14 +493,20 @@ pub fn reconciled(all: &[Reconciled]) -> String {
 }
 
 /// Exhaustif : un nouvel enregistrement ne s'affiche pas sans libellé français.
-fn reconciled_record(record: &Record, in_quarantine: &Path) -> String {
+fn reconciled_record(
+    record: &Record,
+    in_quarantine: &Path,
+    quarantine: &impl Quarantine,
+) -> String {
     let place = display_path(in_quarantine);
     match record {
         Record::Done { .. } => format!("en quarantaine ({place})"),
         Record::KeptModified { .. } => format!("en quarantaine, modifié ({place})"),
         Record::NotExecuted { .. } => "resté à sa place".into(),
         Record::Missing { .. } | Record::RestoreMissing { .. } => "INTROUVABLE".into(),
-        Record::KeptSubstitute { .. } => substitute(in_quarantine),
+        Record::KeptSubstitute { .. } => {
+            substitute(in_quarantine, quarantine.kind_of(in_quarantine))
+        }
         Record::Restored { .. } => "restauré".into(),
         Record::RestoreNotExecuted { .. } | Record::PurgeNotExecuted { .. } => {
             format!("toujours en quarantaine ({place})")

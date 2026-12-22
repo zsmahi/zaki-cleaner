@@ -29,6 +29,8 @@ pub enum RestoreResult {
     Missing,
     /// Pas en quarantaine : resté à l'origine, introuvable, ou substitut conservé.
     NotRestorable(ElementStatus),
+    /// Substitut conservé, absent du disque : réglé.
+    SubstituteRemoved,
     /// Commencé, puis tout s'est arrêté : la prochaine commande le réconcilie.
     Interrupted,
     /// Pas traité : tout s'était arrêté.
@@ -63,7 +65,9 @@ impl RestoreReport {
         self.stopped.is_some()
             || self.reconciled.iter().any(Reconciled::needs_attention)
             || self.items.iter().any(|item| match &item.result {
-                RestoreResult::Restored { .. } | RestoreResult::AlreadyRestored => false,
+                RestoreResult::Restored { .. }
+                | RestoreResult::AlreadyRestored
+                | RestoreResult::SubstituteRemoved => false,
                 RestoreResult::NotRestorable(
                     ElementStatus::Missing | ElementStatus::KeptSubstitute,
                 ) => true,
@@ -110,6 +114,14 @@ pub fn restore<Q: Quarantine>(
                         restore_one(planned, identity, env, &opened.store, &mut opened.journal);
                     report.stopped = stop.map(|error| error.to_string());
                     result
+                }
+                ElementStatus::KeptSubstitute
+                    if matches!(
+                        opened.store.seen_in_quarantine(planned.item),
+                        Ok(Seen::Nothing)
+                    ) =>
+                {
+                    RestoreResult::SubstituteRemoved
                 }
                 other => RestoreResult::NotRestorable(other.clone()),
             }

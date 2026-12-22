@@ -118,6 +118,10 @@ impl VerifiedFiles {
         &self.files.dir
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.files.path
+    }
+
     pub(crate) fn element_path(&self, item: u64) -> PathBuf {
         self.files.path.join(item.to_string())
     }
