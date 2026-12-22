@@ -149,3 +149,19 @@ pub fn assert_labelled(output: &str) {
     }
     assert!(figures > 0, "aucun chiffre :\n{output}");
 }
+
+/// Un nom que tous les systèmes acceptent, plein de caractères invisibles : sens
+/// d'écriture (U+202E, U+2066 à U+2069), espace sans largeur, trait d'union
+/// conditionnel, remplissage coréen, sélecteur de variante et « tag ».
+pub const HIDDEN: &str =
+    "a\u{202e}b\u{2066}\u{2067}\u{2068}\u{2069}c\u{200b}d\u{ad}e\u{3164}f\u{fe0f}g\u{e0041}.tmp";
+/// Le même, tel qu'il doit être affiché.
+pub const SHOWN: &str =
+    r"a\u{202e}b\u{2066}\u{2067}\u{2068}\u{2069}c\u{200b}d\u{ad}e\u{3164}f\u{fe0f}g\u{e0041}.tmp";
+
+/// Le nom est cité, et la sortie n'a plus aucun caractère invisible.
+pub fn assert_all_visible(output: &str) {
+    assert!(output.contains(SHOWN), "{output:?}");
+    let hidden = |c: char| (!c.is_ascii() && HIDDEN.contains(c)) || (c.is_control() && c != '\n');
+    assert!(!output.contains(hidden), "{output:?}");
+}

@@ -121,7 +121,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ### Codes de sortie
 
-0 : succès, même avec des cibles ignorées. 1 : refus (racine, liste protégée, quarantaine invalide ou verrouillée, plan refusé, règle invalide). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé, ou le journal n’a pas pu être écrit. 4 : abandon à la confirmation.
+0 : succès, même avec des cibles ignorées. 1 : refus (racine, liste protégée, quarantaine invalide ou verrouillée, plan refusé, règle invalide). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé, ou le journal n’a pas pu être écrit. 4 : abandon à la confirmation. `zaki quarantine`, qui ne fait que lister, a sa propre règle (voir plus bas).
 
 ## Purge (v0.2.1)
 
@@ -182,7 +182,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 - Pour chaque élément : `purge prévue` avec l'identité affichée et synchronisation du journal, dossiers vérifiés, relecture et comparaison, journal vérifié, destruction, synchronisation de `files` (Unix), absence constatée, puis l'issue et synchronisation.
 - Après une purge ignorée, échouée ou non exécutée, l'élément reste en quarantaine, restaurable et purgeable de nouveau, avec une nouvelle confirmation.
 - Avant chaque destruction, le journal du disque doit être celui qui est ouvert (même volume, même identifiant, un seul lien) et avoir la longueur écrite. Effacé, déplacé, remplacé, raccourci ou rallongé par un autre programme, il ne garderait pas la bonne trace : tout s'arrête, code 3. Il est vérifié encore après chaque issue écrite. Aucune commande n'ajoute à un journal dont la longueur a changé depuis son ouverture.
-- Tout ce qui est affiché se voit : les caractères invisibles d'un nom ou d'un message (contrôle, sens d'écriture) sont écrits `\u{…}`. Un nom ne peut ni effacer sa ligne ni en forger une avant « purger ». Aucune commande n'est proposée pour un tel chemin.
+- Tout ce qui est affiché se voit : dans toutes les listes de toutes les commandes, les caractères invisibles d'un nom ou d'un message (contrôle, sens d'écriture, sans largeur, et tout ce qu'Unicode dit ignorable à l'affichage) sont écrits `\u{…}`. `zaki scan --json` les écrit `\uXXXX`, relus à l'identique. Un nom ne peut ni effacer sa ligne ni en forger une avant « purger ». Aucune commande n'est proposée pour un tel chemin.
 - Un élément en échec n'arrête pas les autres. Si le journal ne s'écrit plus, plus rien n'est détruit. Si `files` ne se synchronise pas, ou si l'élément est encore visible après sa destruction, aucune issue n'est écrite et tout s'arrête (code 3) : la réconciliation lira le disque.
 - Après un arrêt, la purge n'est jamais reprise (ADR 0002). La réconciliation ne détruit rien et ajoute :
 
@@ -208,6 +208,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 - Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À la fin : le total de la taille occupée.
 - La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien.
+- Codes de sortie. 0 : la liste est donnée, même si elle montre un problème déjà noté au journal (introuvable, substitut conservé), ou un élément disparu ou remplacé depuis sa mise en quarantaine. 3 : la réconciliation faite par cette commande découvre un problème (un élément introuvable ou un substitut conservé ; une fois noté, il ne donne plus que 0) ou en rencontre un (exécution illisible ou non réconciliée ; code 3 tant que cela dure). 1 : quarantaine invalide ou verrouillée. 2 : usage.
 
 ### Codes de sortie de `zaki purge`
 

@@ -161,7 +161,18 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
             })
             .collect(),
     };
-    let mut out = serde_json::to_string_pretty(&document)?;
+    // Hors ASCII et DEL ne se trouvent que dans les chaînes : échappés à la façon de
+    // JSON, les caractères cachés se voient à l'écran et se relisent à l'identique.
+    let mut out = String::new();
+    for c in serde_json::to_string_pretty(&document)?.chars() {
+        if hidden(c) && c != '\n' {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
     out.push('\n');
     Ok(out)
 }
@@ -177,16 +188,26 @@ pub fn display_path(path: &Path) -> String {
 pub fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for c in text.chars() {
-        let hidden = c.is_control()
-            || matches!(c, '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
-        if hidden {
+        if hidden(c) {
             shown.extend(c.escape_unicode());
         } else {
             shown.push(c);
         }
     }
     shown
+}
+
+/// Contrôle, fin de ligne, ou caractère qu'Unicode dit ignorable à l'affichage
+/// (`Default_Ignorable_Code_Point` : sens d'écriture, sans largeur, remplissage,
+/// sélecteurs de variante, « tags ») ; de même les marques d'annotation.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+            | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
 /// Comme `display_path`, sans rien échapper : JSON, qui a son propre échappement.
@@ -299,7 +320,7 @@ fn issue_label(kind: &IssueKind) -> String {
         IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
         IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
-        IssueKind::Other(message) => format!("problème inattendu : {message}"),
+        IssueKind::Other(message) => format!("problème inattendu : {}", visible(message)),
     }
 }
 

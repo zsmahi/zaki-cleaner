@@ -118,6 +118,14 @@ fn unexpected_file_in_files_is_reported() {
 
 /// L'exécution 1 a un dossier à la place de l'élément 0, dont l'issue est `outcome`.
 fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
+    let place = with_journal(bench, &[outcome, Record::Finished]);
+    fs::create_dir(&place).unwrap();
+    place
+}
+
+/// Journal de l'exécution 1 : l'élément 0 prévu, puis `end`. Rend sa place en
+/// quarantaine, vide.
+fn with_journal(bench: &Bench, end: &[Record]) -> PathBuf {
     let root = bench.env.quarantine();
     let mut builder = fs::DirBuilder::new();
     // Un dossier ouvert au groupe ferait refuser la quarantaine.
@@ -126,7 +134,7 @@ fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
     builder.recursive(true).create(&root).unwrap();
     let mut journal = JournalFile::create(&root.join("1")).unwrap();
     let now = SystemTime::now();
-    for record in [
+    let start = [
         Record::Header(Header {
             execution: "1".into(),
             scanned_at: now,
@@ -145,14 +153,71 @@ fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
             rule_id: RuleId("temp.user".into()),
             rule_version: 1,
         }),
-        outcome,
-        Record::Finished,
-    ] {
-        journal.append(&record).unwrap();
+    ];
+    for record in start.iter().chain(end) {
+        journal.append(record).unwrap();
     }
-    let place = files(bench, "1").join("0");
-    fs::create_dir(&place).unwrap();
-    place
+    files(bench, "1").join("0")
+}
+
+/// Déjà noté au journal : la liste l'affiche, code 0, autant de fois qu'on la demande.
+#[test]
+fn already_noted_problem_gives_code_zero() {
+    let missing = bench(&[]);
+    with_journal(&missing, &[Record::Missing { item: 0 }, Record::Finished]);
+    let substitute = bench(&[]);
+    with_directory(&substitute, Record::KeptSubstitute { item: 0 });
+    for (bench, words) in [(missing, "INTROUVABLE"), (substitute, "SUBSTITUT CONSERVÉ")] {
+        for _ in 0..2 {
+            let (code, output) = listing(&bench);
+            assert!(line(&output, "  0  ").contains(words), "{output}");
+            assert_eq!(code, 0, "{output}");
+        }
+    }
+}
+
+/// Découvert par la réconciliation : code 3 cette fois-là, puis c'est noté, code 0.
+#[test]
+fn problem_found_by_reconciliation_gives_code_three_once() {
+    let missing = bench(&[]);
+    with_journal(&missing, &[]);
+    let substitute = bench(&[]);
+    fs::create_dir(with_journal(&substitute, &[])).unwrap();
+    for (bench, words) in [(missing, "INTROUVABLE"), (substitute, "SUBSTITUT CONSERVÉ")] {
+        let (code, output) = listing(&bench);
+        assert!(output.contains("Exécution 1 réconciliée"), "{output}");
+        assert!(output.contains(words), "{output}");
+        assert_eq!(code, 3, "{output}");
+        let (code, output) = listing(&bench);
+        assert!(output.contains(words), "{output}");
+        assert_eq!(code, 0, "{output}");
+    }
+}
+
+/// Rencontré : l'exécution ne peut pas être réconciliée. Code 3 tant que cela dure.
+#[test]
+fn problem_met_by_reconciliation_gives_code_three_each_time() {
+    let bench = bench(&TWO);
+    assert_eq!(bench.answer("oui\n").0, 0);
+    let journal = bench.env.quarantine().join("1").join("journal");
+    fs::write(journal, "faux\nfaux\n").unwrap();
+    for _ in 0..2 {
+        let (code, output) = listing(&bench);
+        assert!(output.contains("non réconciliée"), "{output}");
+        assert_eq!(code, 3, "{output}");
+    }
+}
+
+/// Élément noté en quarantaine, mais disparu du disque depuis : la réconciliation n'a
+/// rien à trancher. Affiché, code 0.
+#[test]
+fn element_gone_since_is_shown_with_code_zero() {
+    let bench = bench(&TWO);
+    assert_eq!(bench.answer("oui\n").0, 0);
+    fs::rename(files(&bench, "1").join("0"), bench.base.join("ailleurs")).unwrap();
+    let (code, output) = listing(&bench);
+    assert!(line(&output, "  0  ").contains("INTROUVABLE"), "{output}");
+    assert_eq!(code, 0, "{output}");
 }
 
 #[test]

@@ -225,6 +225,21 @@ fn other_volume_section() {
     assert!(output.contains("1 fichier, taille 10 o."), "{output}");
 }
 
+/// Les deux listes que les règles intégrées ne produisent pas.
+#[test]
+fn hidden_name_is_visible_in_other_volume_and_refusal() {
+    let bench = bench(&TWO);
+    let hidden = bench.base.join(support::HIDDEN);
+    let prepared = Prepared {
+        plan: CleaningPlan::new(vec![finding(hidden.clone(), 1, ProposedAction::Delete)]),
+        other_volume: vec![finding(hidden, 2, ProposedAction::Quarantine)],
+    };
+    let (code, output) = decide(&bench, prepared, "non\n");
+    assert_eq!(code, 1, "{output:?}");
+    support::assert_all_visible(&output);
+    assert_eq!(output.matches(support::SHOWN).count(), 2, "{output:?}");
+}
+
 #[test]
 fn empty_plan_exits_zero_without_question() {
     let bench = bench(&[]);
