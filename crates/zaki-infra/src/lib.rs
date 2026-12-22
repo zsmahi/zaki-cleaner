@@ -25,4 +25,4 @@ pub use fs::StdFileSystem;
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
 #[cfg(unix)]
 pub use store::check_store_metadata;
-pub use store::prepare_store;
+pub use store::{FsQuarantineStore, Moved, OpenTarget, prepare_store};

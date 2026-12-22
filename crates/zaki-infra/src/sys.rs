@@ -44,6 +44,44 @@ pub fn open_directory(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
+/// Ouvre le sous-dossier `name` du dossier ouvert `dir`, sans suivre de lien : un
+/// lien donne `ELOOP` (ou `ENOTDIR`), tout autre type de fichier `ENOTDIR`.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn open_dir_at(dir: &File, name: &OsStr) -> io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let name = c_name(name)?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: `dir` est emprunté à un `File` vivant ; `name` est une chaîne C terminée
+    // par NUL qui vit jusqu'à la fin de l'appel ; sans `O_CREAT`, pas de mode à passer.
+    let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` vient d'être ouvert par openat et n'appartient à personne d'autre.
+    Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+}
+
+/// Chemin réel du fichier ou dossier ouvert (`F_GETPATH`), firmlinks compris comme
+/// `realpath` : `/Users`, pas `/System/Volumes/Data/Users`.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn fd_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStringExt;
+    let size = usize::try_from(libc::PATH_MAX).map_err(io::Error::other)?;
+    let mut buffer = vec![0u8; size];
+    // SAFETY: le descripteur est emprunté à un `File` vivant ; F_GETPATH écrit au
+    // plus MAXPATHLEN (= PATH_MAX) octets, NUL compris, dans `buffer`, qui les a.
+    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
+    if rc == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+    buffer.truncate(end);
+    Ok(std::ffi::OsString::from_vec(buffer).into())
+}
+
 #[cfg(unix)]
 fn c_name(name: &OsStr) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
@@ -414,4 +452,40 @@ pub fn link_count(file: &File) -> io::Result<u32> {
         return Err(io::Error::last_os_error());
     }
     Ok(info.NumberOfLinks)
+}
+
+/// Chemin réel du fichier ou dossier ouvert (`GetFinalPathNameByHandleW`), forme
+/// `\\?\C:\…` : jonctions résolues, points et espaces finaux déjà retirés.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn final_path(file: &File) -> io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+    let mut buffer = vec![0u16; 512];
+    loop {
+        let capacity = u32::try_from(buffer.len()).map_err(io::Error::other)?;
+        // SAFETY: le handle est emprunté à un `File` vivant ; `buffer` est inscriptible
+        // sur `capacity` unités, et l'appel n'en écrit jamais plus.
+        let needed = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                capacity,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        };
+        let needed = usize::try_from(needed).map_err(io::Error::other)?;
+        if needed == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // Réussite : longueur sans le NUL. Tampon trop court : taille nécessaire, NUL compris.
+        if needed < buffer.len() {
+            buffer.truncate(needed);
+            return Ok(std::ffi::OsString::from_wide(&buffer).into());
+        }
+        buffer.resize(needed, 0);
+    }
 }

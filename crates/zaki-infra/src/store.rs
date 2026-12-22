@@ -1,9 +1,14 @@
 //! Dossier de la quarantaine sur disque : créé privé, refusé s'il ne l'est pas.
 
-use std::fs;
-use std::path::Path;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
 
-use zaki_application::QuarantineRefused;
+use zaki_application::{Outcome, QuarantineRefused, QuarantineStore, RootCheck};
+use zaki_domain::{Candidate, Failure, IgnoreReason, TargetIdentity, is_within};
+
+use crate::{identity, sys};
 
 /// Prépare la quarantaine validée : son dossier parent puis elle, un niveau à la
 /// fois, chacun créé s'il manque (Unix : 0700) puis vérifié avant de descendre :
@@ -80,6 +85,258 @@ fn is_link(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+/// Dossier des fichiers d'une exécution, tenu ouvert pour toute sa durée (Windows :
+/// sans partage en suppression, il ne peut être ni renommé ni remplacé).
+#[derive(Debug)]
+pub struct FsQuarantineStore {
+    files: File,
+    files_path: PathBuf,
+    volume: u64,
+}
+
+/// Cible ouverte. Unix : son dossier parent, atteint sans suivre de lien, et son
+/// nom. Windows : le handle de la cible (`DELETE`, partage en lecture seule) et son
+/// dossier parent réel, pour une éventuelle remise en place.
+#[derive(Debug)]
+pub struct OpenTarget {
+    parent: File,
+    name: OsString,
+    path: PathBuf,
+    #[cfg(windows)]
+    handle: sys::MoveHandle,
+}
+
+/// Élément déplacé : de quoi le remettre en place.
+#[derive(Debug)]
+pub struct Moved {
+    parent: File,
+    name: OsString,
+    #[cfg(unix)]
+    item: OsString,
+    #[cfg(windows)]
+    handle: sys::MoveHandle,
+}
+
+impl FsQuarantineStore {
+    pub fn open(files_path: &Path) -> io::Result<Self> {
+        let files = sys::open_directory(files_path)?;
+        let volume = volume_of(&files)?;
+        Ok(Self {
+            files,
+            files_path: files_path.into(),
+            volume,
+        })
+    }
+
+    /// Pour les tests : un autre volume que le vrai.
+    #[doc(hidden)]
+    pub fn with_volume(mut self, volume: u64) -> Self {
+        self.volume = volume;
+        self
+    }
+}
+
+impl QuarantineStore for FsQuarantineStore {
+    type Target = OpenTarget;
+    type Moved = Moved;
+
+    fn volume(&self) -> u64 {
+        self.volume
+    }
+
+    #[cfg(unix)]
+    fn open_target(&self, path: &Path, check: &RootCheck) -> Result<OpenTarget, Outcome> {
+        use std::path::Component;
+        allowed(path, check)?;
+        let relative = path.strip_prefix(&check.root).map_err(|_| protected())?;
+        let mut names = relative
+            .components()
+            .map(|component| match component {
+                Component::Normal(name) => Ok(name),
+                _ => Err(changed()),
+            })
+            .collect::<Result<Vec<&std::ffi::OsStr>, Outcome>>()?;
+        let name = names.pop().ok_or_else(protected)?;
+        let mut parent = sys::open_directory(&check.root).map_err(outcome)?;
+        for directory in names {
+            parent = sys::open_dir_at(&parent, directory).map_err(outcome)?;
+        }
+        // Le nom final aussi : une cible disparue est ignorée dès l'ouverture.
+        sys::stat_at(&parent, name).map_err(outcome)?;
+        #[cfg(target_os = "macos")]
+        allowed(&sys::fd_path(&parent).map_err(outcome)?.join(name), check)?;
+        Ok(OpenTarget {
+            parent,
+            name: name.into(),
+            path: path.into(),
+        })
+    }
+
+    #[cfg(windows)]
+    fn open_target(&self, path: &Path, check: &RootCheck) -> Result<OpenTarget, Outcome> {
+        allowed(path, check)?;
+        let handle = sys::open_for_move(path).map_err(outcome)?;
+        let real = sys::final_path(handle.as_file()).map_err(outcome)?;
+        allowed(&real, check)?;
+        let (Some(parent_path), Some(name)) = (real.parent(), real.file_name()) else {
+            return Err(protected());
+        };
+        let parent = sys::open_directory(parent_path).map_err(outcome)?;
+        // Le dossier ouvert est bien celui de la cible, qui n'a pas bougé entre-temps.
+        if sys::final_path(&parent).map_err(outcome)? != parent_path
+            || sys::final_path(handle.as_file()).map_err(outcome)? != real
+        {
+            return Err(changed());
+        }
+        Ok(OpenTarget {
+            parent,
+            name: name.into(),
+            path: path.into(),
+            handle,
+        })
+    }
+
+    fn reread(&self, target: &OpenTarget) -> Result<Candidate, Outcome> {
+        #[cfg(unix)]
+        let candidate = identity::read_at(&target.parent, &target.name, &target.path);
+        #[cfg(windows)]
+        let candidate = identity::read_handle(target.handle.as_file(), &target.path);
+        candidate.map_err(outcome)
+    }
+
+    fn move_in(&self, target: OpenTarget, item: u64) -> Result<Moved, Outcome> {
+        if self.reread(&target)?.identity.volume != self.volume {
+            return Err(Outcome::Failed(Failure::OtherVolume));
+        }
+        let item = OsString::from(item.to_string());
+        #[cfg(unix)]
+        let result = sys::rename_noreplace(&target.parent, &target.name, &self.files, &item);
+        #[cfg(windows)]
+        let result = sys::rename_handle_noreplace(&target.handle, &self.files, &item);
+        // Disparue juste avant : ignorée ; toute autre erreur est un échec explicite.
+        result.map_err(|error| match outcome(error) {
+            Outcome::Ignored(IgnoreReason::Vanished) => Outcome::Ignored(IgnoreReason::Vanished),
+            other => explicit(other),
+        })?;
+        Ok(Moved {
+            parent: target.parent,
+            name: target.name,
+            #[cfg(unix)]
+            item,
+            #[cfg(windows)]
+            handle: target.handle,
+        })
+    }
+
+    fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>> {
+        let name = OsString::from(item.to_string());
+        let path = self.files_path.join(&name);
+        #[cfg(unix)]
+        let candidate = identity::read_at(&self.files, &name, &path);
+        #[cfg(windows)]
+        let candidate =
+            sys::open_for_identity(&path).and_then(|file| identity::read_handle(&file, &path));
+        match candidate {
+            Ok(candidate) => Ok(Some(candidate.identity)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Unix : ce qui porte le numéro revient à sa place. Windows : notre handle,
+    /// que personne n'a pu remplacer puisqu'il refuse le partage en suppression.
+    fn move_back(&self, moved: Moved) -> Result<(), Outcome> {
+        #[cfg(unix)]
+        let result = sys::rename_noreplace(&self.files, &moved.item, &moved.parent, &moved.name);
+        #[cfg(windows)]
+        let result = sys::rename_handle_noreplace(&moved.handle, &moved.parent, &moved.name);
+        // L'élément est en quarantaine : jamais « ignoré ».
+        result.map_err(|error| explicit(outcome(error)))
+    }
+
+    fn sync_dirs(&self, moved: &Moved) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            moved.parent.sync_all()?;
+            self.files.sync_all()?;
+        }
+        #[cfg(windows)]
+        let _ = moved;
+        Ok(())
+    }
+}
+
+/// Sous la racine (sans l'être) et hors des chemins protégés ; sinon ignorée.
+fn allowed(path: &Path, check: &RootCheck) -> Result<(), Outcome> {
+    let under_root =
+        is_within(path, &check.root) == Some(true) && is_within(&check.root, path) == Some(false);
+    if under_root && check.protected.allows_target(path) {
+        Ok(())
+    } else {
+        Err(protected())
+    }
+}
+
+/// Une raison « ignorée » rendue par un renommage devient un échec explicite :
+/// passé l'ouverture, la cible n'a plus de raison d'être ignorée.
+fn explicit(outcome: Outcome) -> Outcome {
+    match outcome {
+        Outcome::Ignored(reason) => {
+            Outcome::Failed(Failure::Io(format!("renommage impossible ({reason:?})")))
+        }
+        failed => failed,
+    }
+}
+
+fn protected() -> Outcome {
+    Outcome::Ignored(IgnoreReason::Protected)
+}
+
+fn changed() -> Outcome {
+    Outcome::Ignored(IgnoreReason::Changed)
+}
+
+/// Erreur système en issue : disparue ou changée, la cible est ignorée ; verrou,
+/// droits, autre volume, place prise : échec explicite.
+fn outcome(error: io::Error) -> Outcome {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+        let locked = [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].map(|code| code as i32);
+        if error
+            .raw_os_error()
+            .is_some_and(|code| locked.contains(&code))
+        {
+            return Outcome::Failed(Failure::Locked);
+        }
+    }
+    // Unix : un lien là où un dossier était attendu (`O_NOFOLLOW`).
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ELOOP) {
+        return changed();
+    }
+    match error.kind() {
+        io::ErrorKind::NotFound => Outcome::Ignored(IgnoreReason::Vanished),
+        io::ErrorKind::InvalidInput | io::ErrorKind::NotADirectory => changed(),
+        io::ErrorKind::PermissionDenied => Outcome::Failed(Failure::PermissionDenied),
+        io::ErrorKind::CrossesDevices => Outcome::Failed(Failure::OtherVolume),
+        io::ErrorKind::AlreadyExists => Outcome::Failed(Failure::Occupied),
+        io::ErrorKind::Unsupported => Outcome::Failed(Failure::Unsupported),
+        _ => Outcome::Failed(Failure::Io(error.to_string())),
+    }
+}
+
+#[cfg(unix)]
+fn volume_of(dir: &File) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(dir.metadata()?.dev())
+}
+
+#[cfg(windows)]
+fn volume_of(dir: &File) -> io::Result<u64> {
+    Ok(sys::file_id_info(dir)?.0)
 }
 
 #[cfg(test)]
