@@ -127,9 +127,13 @@ mod tests {
     #[test]
     fn file_in_place_of_store_is_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let quarantine = base(&dir).join("quarantine");
+        let quarantine = base(&dir).join("app").join("quarantine");
+        prepare_store(&base(&dir).join("app").join("other")).unwrap();
         fs::write(&quarantine, b"x").unwrap();
-        assert!(prepare_store(&quarantine).is_err());
+        assert_eq!(
+            prepare_store(&quarantine),
+            Err(QuarantineRefused::NotADirectory(quarantine.clone()))
+        );
         assert_eq!(fs::read(&quarantine).unwrap(), b"x");
     }
 
@@ -185,7 +189,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let elsewhere = base(&dir).join("elsewhere");
         fs::create_dir(&elsewhere).unwrap();
-        let quarantine = base(&dir).join("quarantine");
+        // Parent créé par nous : son contrôle passe, celui du lien est seul en jeu.
+        let quarantine = base(&dir).join("app").join("quarantine");
+        prepare_store(&base(&dir).join("app").join("other")).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &quarantine).unwrap();
         assert_eq!(
             prepare_store(&quarantine),
