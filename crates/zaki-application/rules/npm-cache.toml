@@ -1,0 +1,12 @@
+# Dossier : npm/cli, workspaces/config/lib/definitions/definitions.js (`cache`, `_cacache`).
+# Reconstruction : cacache vérifie chaque lecture et retélécharge ce qui manque.
+schema_version = 2
+id = "npm.cache"
+version = 1
+platforms = ["windows"]
+root = "npm_cache"
+min_age_days = 7
+risk = "low"
+action = "quarantine"
+explanation = "Paquets gardés par npm depuis au moins 7 jours. npm les retélécharge au besoin ; hors ligne, une installation peut échouer."
+used_by = ["node.exe"]

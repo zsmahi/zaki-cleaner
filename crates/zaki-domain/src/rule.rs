@@ -80,4 +80,6 @@ pub struct Rule {
     pub risk: RiskLevel,
     pub action: ProposedAction,
     pub explanation: String,
+    /// Noms des processus qui se servent peut-être de la racine ; vide : aucun connu.
+    pub used_by: Vec<String>,
 }

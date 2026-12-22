@@ -1,0 +1,13 @@
+# Dossier : microsoft/vscode, environmentService.ts (`extensionsDownloadLocation`).
+# Reconstruction : VS Code télécharge le paquet s'il ne le trouve pas. Les extensions
+# installées sont ailleurs (`.vscode\extensions`).
+schema_version = 2
+id = "vscode.vsix"
+version = 1
+platforms = ["windows"]
+root = "vscode_vsix"
+min_age_days = 7
+risk = "low"
+action = "quarantine"
+explanation = "Paquets d'extensions téléchargés par VS Code depuis au moins 7 jours, hors extensions installées. VS Code les retélécharge au besoin ; hors ligne, une installation peut échouer."
+used_by = ["Code.exe"]

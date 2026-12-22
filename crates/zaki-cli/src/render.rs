@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use zaki_application::{
     EntryKind, ExecutionRefused, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable,
-    ReconcileError, Reconciled, RuleError, ScanIssue, ScanReport,
+    ReconcileError, Reconciled, RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
 use zaki_domain::{
     EvaluationIssue, Failure, IgnoreReason, ProposedAction, Record, RiskLevel, Rule,
@@ -23,7 +23,9 @@ const LINKS_UNKNOWN: &str =
 
 pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
     let mut out = String::new();
-    for rule in rules {
+    // Une règle écartée n'a rien examiné : jamais « 0 fichier », voir plus bas.
+    let examined = |rule: &&Rule| !report.skipped.iter().any(|s| s.rule_id == rule.id);
+    for rule in rules.iter().filter(examined) {
         let (count, size) = rule_totals(report, rule);
         let files = if count <= 1 { "fichier" } else { "fichiers" };
         let _ = writeln!(
@@ -41,6 +43,9 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
         );
         let _ = writeln!(out, "  {}", rule.explanation);
     }
+    if !report.skipped.is_empty() {
+        let _ = write!(out, "\n{}", skipped_lines(&report.skipped));
+    }
     if !report.issues.is_empty() {
         let _ = write!(out, "\nProblèmes :\n{}", issue_lines(&report.issues));
     }
@@ -56,12 +61,13 @@ pub fn rule_error(error: &RuleError) -> String {
     let reason = match error {
         RuleError::Syntax(detail) => format!("fichier TOML illisible. Détail : {detail}"),
         RuleError::UnsupportedSchema(version) => {
-            format!("version de schéma {version} non prise en charge (attendue : 1).")
+            format!("version de schéma {version} non prise en charge (attendues : 1 et 2).")
         }
         RuleError::NoPlatform => "aucune plateforme dans « platforms ».".into(),
         RuleError::EmptyField(field) => format!("le champ « {field} » est vide."),
         RuleError::DuplicatePlatform => "plateforme en double dans « platforms ».".into(),
         RuleError::ZeroMinAge => "« min_age_days » doit être supérieur à 0.".into(),
+        RuleError::MissingUsedBy => "« used_by » manque.".into(),
     };
     format!("Règle invalide : {reason}")
 }
@@ -82,8 +88,18 @@ struct JsonReport<'a> {
     refused_root: bool,
     link_count_unknown: bool,
     rules: Vec<JsonRule<'a>>,
+    skipped: Vec<JsonSkipped<'a>>,
     findings: Vec<JsonFinding<'a>>,
     issues: Vec<JsonIssue>,
+}
+
+#[derive(Serialize)]
+struct JsonSkipped<'a> {
+    rule_id: &'a str,
+    reason: &'static str,
+    path: Option<String>,
+    variable: Option<&'static str>,
+    detail: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -133,6 +149,25 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     explanation: &rule.explanation,
                     files,
                     reclaimable_bytes,
+                }
+            })
+            .collect(),
+        skipped: report
+            .skipped
+            .iter()
+            .map(|rule| {
+                let (reason, variable, detail) = match &rule.reason {
+                    SkipReason::Absent => ("absent", None, None),
+                    SkipReason::Moved { variable } => ("moved", Some(*variable), None),
+                    SkipReason::NotAFolder => ("not_a_folder", None, None),
+                    SkipReason::Unreadable(error) => ("unreadable", None, Some(error.as_str())),
+                };
+                JsonSkipped {
+                    rule_id: &rule.rule_id.0,
+                    reason,
+                    path: rule.path.as_deref().map(plain_path),
+                    variable,
+                    detail,
                 }
             })
             .collect(),
@@ -265,7 +300,7 @@ fn action_id(action: ProposedAction) -> &'static str {
 }
 
 /// Nombre de constats et taille récupérable de la règle.
-/// Limite : un fichier lié par deux règles compte zéro dans chacune (une seule règle en v0.1).
+/// Limite : un fichier lié par deux règles compte zéro dans chacune (les racines ne se recouvrent pas).
 fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
     let only_rule = ScanReport {
         findings: report
@@ -278,6 +313,27 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
         skipped: Vec::new(),
     };
     (only_rule.findings.len(), only_rule.reclaimable_size())
+}
+
+/// Une ligne par règle écartée. Même rendu pour `zaki scan` et `zaki clean`.
+pub fn skipped_lines(skipped: &[SkippedRule]) -> String {
+    let mut out = String::from("Règles écartées :\n");
+    for rule in skipped {
+        let path = rule.path.as_deref().map(display_path).unwrap_or_default();
+        let reason = match &rule.reason {
+            SkipReason::Absent if path.is_empty() => "cache absent".into(),
+            SkipReason::Absent => format!("cache absent : {path}"),
+            SkipReason::Moved { variable } => format!("déplacé par {variable} vers {path}"),
+            SkipReason::NotAFolder => {
+                format!("lien, jonction ou fichier à la place d'un dossier : {path}")
+            }
+            SkipReason::Unreadable(error) => {
+                format!("dossier illisible ({}) : {path}", visible(error))
+            }
+        };
+        let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);
+    }
+    out
 }
 
 /// Une ligne par sorte de problème : libellé, compte et premiers exemples. Même

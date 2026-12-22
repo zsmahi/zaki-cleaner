@@ -55,8 +55,8 @@ pub fn validate_quarantine_dir(env: &impl Environment) -> Result<PathBuf, Quaran
         }
         let resolved = match env.resolve(var) {
             Ok(resolved) => resolved,
-            // Cache absent ou déplacé : son dossier attendu vient d'être comparé. Une
-            // exécution ne dépend pas des outils installés.
+            // Cache absent, déplacé ou illisible : son dossier attendu, s'il est connu,
+            // vient d'être comparé. Une exécution ne dépend pas des outils installés.
             Err(issue) if matches!(issue.kind, IssueKind::Skipped(_)) => continue,
             Err(_) => return Err(QuarantineRefused::Unresolved),
         };

@@ -5,8 +5,15 @@ use std::time::Duration;
 use serde::Deserialize;
 use zaki_domain::{Platform, ProposedAction, RiskLevel, RootVar, Rule, RuleId};
 
-const SCHEMA_VERSION: u32 = 1;
-const BUILTIN: [&str; 1] = [include_str!("../rules/temp-user.toml")];
+/// Schéma 2 : `used_by` obligatoire. Schéma 1 : ce champ n'existe pas.
+const SCHEMA_VERSIONS: [u32; 2] = [1, 2];
+const BUILTIN: [&str; 5] = [
+    include_str!("../rules/temp-user.toml"),
+    include_str!("../rules/npm-cache.toml"),
+    include_str!("../rules/nuget-http.toml"),
+    include_str!("../rules/vscode-vsix.toml"),
+    include_str!("../rules/pip-http.toml"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleError {
@@ -17,6 +24,8 @@ pub enum RuleError {
     EmptyField(&'static str),
     DuplicatePlatform,
     ZeroMinAge,
+    /// Schéma 2 sans `used_by`.
+    MissingUsedBy,
 }
 
 /// Règles livrées avec le binaire ; aucun fichier externe n'est lu en v0.1.
@@ -24,10 +33,17 @@ pub fn builtin_rules() -> Result<Vec<Rule>, RuleError> {
     BUILTIN.into_iter().map(parse_rule).collect()
 }
 
+/// Règles livrées pour `platform`, dans le même ordre.
+pub fn rules_for(platform: Platform) -> Result<Vec<Rule>, RuleError> {
+    let mut rules = builtin_rules()?;
+    rules.retain(|rule| rule.platforms.contains(&platform));
+    Ok(rules)
+}
+
 pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
     // La version se lit seule d'abord : un schéma futur peut avoir d'autres champs.
     let probe: SchemaProbe = toml::from_str(source).map_err(syntax)?;
-    if probe.schema_version != SCHEMA_VERSION {
+    if !SCHEMA_VERSIONS.contains(&probe.schema_version) {
         return Err(RuleError::UnsupportedSchema(probe.schema_version));
     }
     let dto: RuleDto = toml::from_str(source).map_err(syntax)?;
@@ -46,6 +62,19 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
     if (1..platforms.len()).any(|i| platforms[..i].contains(&platforms[i])) {
         return Err(RuleError::DuplicatePlatform);
     }
+    let used_by = match (dto.schema_version, dto.used_by) {
+        (1, None) => Vec::new(),
+        (1, Some(_)) => {
+            return Err(RuleError::Syntax(
+                "« used_by » demande « schema_version = 2 »".into(),
+            ));
+        }
+        (_, None) => return Err(RuleError::MissingUsedBy),
+        (_, Some(names)) if names.is_empty() || names.iter().any(|n| n.trim().is_empty()) => {
+            return Err(RuleError::EmptyField("used_by"));
+        }
+        (_, Some(names)) => names,
+    };
     Ok(Rule {
         id: RuleId(dto.id),
         version: dto.version,
@@ -55,6 +84,7 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
         risk: dto.risk.into(),
         action: dto.action.into(),
         explanation: dto.explanation,
+        used_by,
     })
 }
 
@@ -72,10 +102,6 @@ struct SchemaProbe {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RuleDto {
-    #[expect(
-        dead_code,
-        reason = "lu par SchemaProbe ; déclaré pour deny_unknown_fields"
-    )]
     schema_version: u32,
     id: String,
     version: u32,
@@ -85,6 +111,7 @@ struct RuleDto {
     risk: RiskDto,
     action: ActionDto,
     explanation: String,
+    used_by: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -99,6 +126,10 @@ enum PlatformDto {
 #[serde(rename_all = "snake_case")]
 enum RootDto {
     UserTemp,
+    NpmCache,
+    NugetHttp,
+    VscodeVsix,
+    PipHttp,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +161,10 @@ impl From<RootDto> for RootVar {
     fn from(dto: RootDto) -> Self {
         match dto {
             RootDto::UserTemp => Self::UserTemp,
+            RootDto::NpmCache => Self::NpmCache,
+            RootDto::NugetHttp => Self::NugetHttp,
+            RootDto::VscodeVsix => Self::VscodeVsix,
+            RootDto::PipHttp => Self::PipHttp,
         }
     }
 }
@@ -186,11 +221,111 @@ mod tests {
 
     #[test]
     fn rejects_future_schema() {
-        let src = VALID.replace("schema_version = 1", "schema_version = 2");
+        let src = VALID.replace("schema_version = 1", "schema_version = 3");
         assert!(matches!(
             parse_rule(&src),
-            Err(RuleError::UnsupportedSchema(2))
+            Err(RuleError::UnsupportedSchema(3))
         ));
+    }
+
+    const CACHES: [(&str, RootVar); 4] = [
+        ("npm.cache", RootVar::NpmCache),
+        ("nuget.http", RootVar::NugetHttp),
+        ("vscode.vsix", RootVar::VscodeVsix),
+        ("pip.http", RootVar::PipHttp),
+    ];
+
+    #[test]
+    fn cache_rules_are_low_risk_quarantine_windows_only() {
+        let rules = builtin_rules().unwrap();
+        assert_eq!(rules.len(), 1 + CACHES.len());
+        for (id, root) in CACHES {
+            let rule = rules.iter().find(|rule| rule.id.0 == id).unwrap();
+            assert_eq!(rule.root, root);
+            assert_eq!(rule.version, 1);
+            assert_eq!(rule.platforms, [Platform::Windows]);
+            assert_eq!(rule.min_age, Duration::from_secs(7 * 24 * 60 * 60));
+            assert_eq!(rule.risk, RiskLevel::Low);
+            assert_eq!(rule.action, ProposedAction::Quarantine);
+            // Hors ligne, une installation peut échouer : la règle le dit.
+            assert!(rule.explanation.contains("ors ligne"), "{id}");
+        }
+    }
+
+    /// Un nom de règle contient un point : jamais confondu avec un numéro d'élément
+    /// ni avec un mot de la ligne de commande.
+    #[test]
+    fn rule_ids_are_unique_and_have_a_dot() {
+        let mut ids: Vec<_> = builtin_rules()
+            .unwrap()
+            .into_iter()
+            .map(|r| r.id.0)
+            .collect();
+        assert!(ids.iter().all(|id| id.contains('.')));
+        let count = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
+    }
+
+    #[test]
+    fn rules_for_keeps_only_the_platform() {
+        let ids = |platform| -> Vec<String> {
+            let rules = rules_for(platform).unwrap();
+            rules.into_iter().map(|rule| rule.id.0).collect()
+        };
+        assert_eq!(ids(Platform::Linux), ["temp.user"]);
+        assert_eq!(ids(Platform::MacOs), ["temp.user"]);
+        assert_eq!(ids(Platform::Windows).len(), 5);
+    }
+
+    /// Processus du plan (section 3).
+    #[test]
+    fn cache_rules_name_their_tools() {
+        let rules = builtin_rules().unwrap();
+        let used_by = |id: &str| -> Vec<String> {
+            rules
+                .iter()
+                .find(|rule| rule.id.0 == id)
+                .unwrap()
+                .used_by
+                .clone()
+        };
+        assert_eq!(used_by("temp.user"), Vec::<String>::new());
+        assert_eq!(used_by("npm.cache"), ["node.exe"]);
+        assert_eq!(
+            used_by("nuget.http"),
+            ["devenv.exe", "MSBuild.exe", "dotnet.exe", "nuget.exe"]
+        );
+        assert_eq!(used_by("vscode.vsix"), ["Code.exe"]);
+        assert_eq!(
+            used_by("pip.http"),
+            ["pip.exe", "python.exe", "pythonw.exe", "py.exe"]
+        );
+    }
+
+    #[test]
+    fn schema_2_requires_used_by() {
+        let schema_2 = VALID.replace("schema_version = 1", "schema_version = 2");
+        assert_eq!(parse_rule(&schema_2), Err(RuleError::MissingUsedBy));
+        let with = |list: &str| parse_rule(&format!("{schema_2}\nused_by = {list}"));
+        assert_eq!(with(r#"["a.exe"]"#).unwrap().used_by, ["a.exe"]);
+        assert_eq!(with("[]"), Err(RuleError::EmptyField("used_by")));
+        assert_eq!(
+            with(r#"["a.exe", " "]"#),
+            Err(RuleError::EmptyField("used_by"))
+        );
+        // Schéma 1 : le champ n'existe pas.
+        let schema_1 = format!("{VALID}\nused_by = [\"a.exe\"]");
+        assert!(matches!(parse_rule(&schema_1), Err(RuleError::Syntax(_))));
+    }
+
+    #[test]
+    fn unknown_field_is_refused() {
+        for source in BUILTIN {
+            let source = format!("{source}\nroot_path = 'C:\\'");
+            assert!(matches!(parse_rule(&source), Err(RuleError::Syntax(_))));
+        }
     }
 
     #[test]
@@ -203,11 +338,11 @@ mod tests {
     fn reports_future_schema_before_its_new_fields() {
         let src = format!(
             "{}\nnew_field = 1",
-            VALID.replace("schema_version = 1", "schema_version = 2")
+            VALID.replace("schema_version = 1", "schema_version = 3")
         );
         assert!(matches!(
             parse_rule(&src),
-            Err(RuleError::UnsupportedSchema(2))
+            Err(RuleError::UnsupportedSchema(3))
         ));
     }
 

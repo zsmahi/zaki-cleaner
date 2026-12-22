@@ -73,7 +73,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 ### Plan et approbation
 
-- Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire.
+- Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire. `zaki clean <règle>…` (v0.2.2) n’applique que les règles nommées ; sans nom, toutes celles du système. Un seul nom inconnu refuse tout, avant le scan.
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
 - Seule la réponse exacte `oui` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
 - Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
@@ -121,7 +121,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ### Codes de sortie
 
-0 : succès, même avec des cibles ignorées. 1 : refus (racine, liste protégée, quarantaine invalide ou verrouillée, plan refusé, règle invalide). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé, ou le journal n’a pas pu être écrit. 4 : abandon à la confirmation. `zaki quarantine`, qui ne fait que lister, a sa propre règle (voir plus bas).
+0 : succès, même avec des cibles ignorées. 1 : refus (racine, liste protégée, quarantaine invalide ou verrouillée, plan refusé, règle invalide ou inconnue (`zaki clean <règle>`, v0.2.2)). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé, ou le journal n’a pas pu être écrit. 4 : abandon à la confirmation. `zaki quarantine`, qui ne fait que lister, a sa propre règle (voir plus bas).
 
 ## Purge (v0.2.1)
 

@@ -6,34 +6,55 @@ use std::io::BufRead;
 use std::time::SystemTime;
 
 use zaki_application::{
-    Environment, FileSystem, ItemResult, PrepareError, Prepared, Quarantine, builtin_rules, clean,
-    prepare, quarantine_volume, scan,
+    Environment, FileSystem, ItemResult, PrepareError, Prepared, Quarantine, clean, prepare,
+    quarantine_volume, rules_for, scan,
 };
 use zaki_domain::{PlanRefusal, Rule};
 
 use crate::render::{
     approved, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
-    rule_error, say, stopped_line, substitute, unavailable,
+    rule_error, say, skipped_lines, stopped_line, substitute, unavailable, visible,
 };
 
+/// Applique les règles nommées, ou toutes celles du système si `names` est vide.
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
 pub fn run(
+    names: &[String],
     env: &impl Environment,
     fs: &impl FileSystem,
     quarantine: &impl Quarantine,
     input: &mut dyn BufRead,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    let rules = match builtin_rules() {
+    let mut rules = match rules_for(env.platform()) {
         Ok(rules) => rules,
         Err(error) => return say(output, &format!("{}\n", rule_error(&error)), 1),
     };
+    // Une seule inconnue refuse tout : jamais un nettoyage différent de la demande.
+    if let Some(unknown) = names
+        .iter()
+        .find(|name| !rules.iter().any(|rule| rule.id.0 == **name))
+    {
+        let known: Vec<&str> = rules.iter().map(|rule| rule.id.0.as_str()).collect();
+        let text = format!(
+            "Règle inconnue sur ce système : {}. Règles : {}.\n",
+            visible(unknown),
+            known.join(", ")
+        );
+        return say(output, &text, 1);
+    }
+    if !names.is_empty() {
+        rules.retain(|rule| names.contains(&rule.id.0));
+    }
     let scanned_at = env.now();
     let report = scan(&rules, env, fs);
     if !report.issues.is_empty() {
         // Rien n'est écarté en silence : détail avant la question, comme `zaki scan`.
         let text = format!("Problèmes au scan :\n{}", issue_lines(&report.issues));
         say(output, &text, 0);
+    }
+    if !report.skipped.is_empty() {
+        say(output, &skipped_lines(&report.skipped), 0);
     }
     let volume = match quarantine_volume(env, quarantine) {
         Ok(volume) => volume,

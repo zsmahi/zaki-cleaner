@@ -1,0 +1,13 @@
+# Dossier : pypa/pip, _internal/cli/index_command.py (`http-v2`). Le dossier voisin
+# `wheels` n'est pas pris : ses paquets, compilés sur place, peuvent ne plus se refaire.
+# Reconstruction : pip refait la requête.
+schema_version = 2
+id = "pip.http"
+version = 1
+platforms = ["windows"]
+root = "pip_http"
+min_age_days = 7
+risk = "low"
+action = "quarantine"
+explanation = "Téléchargements gardés par pip depuis au moins 7 jours. pip les refait au besoin ; hors ligne, une installation peut échouer."
+used_by = ["pip.exe", "python.exe", "pythonw.exe", "py.exe"]

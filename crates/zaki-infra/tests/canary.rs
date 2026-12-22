@@ -416,10 +416,50 @@ fn quarantine_is_protected_subtree() {
     assert!(!protected.allows_target(&quarantine.join("1").join("files").join("0")));
 }
 
+/// Sous Windows, refuse de lire les vrais caches hors du runner jetable, même avec
+/// `--include-ignored`.
+fn assert_disposable() {
+    let is = |name: &str, expected: &str| std::env::var(name).is_ok_and(|value| value == expected);
+    let runner = is("GITHUB_ACTIONS", "true") && is("RUNNER_ENVIRONMENT", "github-hosted");
+    assert!(
+        cfg!(not(windows)) || runner,
+        "refusé : lirait les vrais caches de cette machine"
+    );
+}
+
+/// Les racines réelles des quatre caches, sur le runner seulement. Rien n'y est listé.
+#[cfg(windows)]
+#[test]
+#[ignore = "lit les vrais caches : runner de la CI seulement"]
+fn real_cache_roots_are_the_fixed_folders() {
+    use zaki_application::Environment;
+    use zaki_domain::RootVar;
+    assert_disposable();
+    let env = zaki_infra::SystemEnvironment::new();
+    for (var, end) in [
+        (RootVar::NpmCache, r"\appdata\local\npm-cache\_cacache"),
+        (RootVar::NugetHttp, r"\appdata\local\nuget\v3-cache"),
+        (
+            RootVar::VscodeVsix,
+            r"\appdata\roaming\code\cachedextensionvsixs",
+        ),
+        (RootVar::PipHttp, r"\appdata\local\pip\cache\http-v2"),
+    ] {
+        let roots = env.allowed_roots(var);
+        println!("{var:?} : {roots:?}, {:?}", env.resolve(var));
+        let [root] = &roots[..] else {
+            panic!("{var:?} : {roots:?}");
+        };
+        let root = root.to_str().unwrap().to_lowercase();
+        assert!(root.ends_with(end), "{root}");
+    }
+}
+
 /// L'emplacement réel de la quarantaine passe le contrôle sur cette machine.
 #[test]
 #[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn real_quarantine_location_is_valid() {
+    assert_disposable();
     let env = zaki_infra::SystemEnvironment::new();
     let quarantine = zaki_application::validate_quarantine_dir(&env).unwrap();
     println!("quarantaine : {}", quarantine.display());

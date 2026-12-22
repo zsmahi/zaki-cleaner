@@ -10,9 +10,21 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// Le vrai binaire. Sous Windows, refuse de se lancer hors du runner jetable, même
+/// avec `--include-ignored`.
+fn zaki() -> Command {
+    let is = |name: &str, expected: &str| std::env::var(name).is_ok_and(|value| value == expected);
+    let runner = is("GITHUB_ACTIONS", "true") && is("RUNNER_ENVIRONMENT", "github-hosted");
+    assert!(
+        cfg!(not(windows)) || runner,
+        "refusé : lirait les vrais caches de cette machine"
+    );
+    Command::new(env!("CARGO_BIN_EXE_zaki"))
+}
+
 /// `zaki` avec `TMP`, `TEMP` et `TMPDIR` redirigés vers `temp`.
 fn zaki_in(temp: &Path, args: &[OsString]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zaki"))
+    zaki()
         .args(args)
         .env("TMP", temp)
         .env("TEMP", temp)
@@ -158,10 +170,7 @@ fn scan_changes_nothing() {
     let before = snapshot(dir.path());
     let mut listed = Vec::new();
     for list in [&["scan"][..], &["scan", "--json"], &["scan", "--json"]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_zaki"))
-            .args(list)
-            .output()
-            .unwrap();
+        let output = zaki().args(list).output().unwrap();
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(snapshot(dir.path()), before);
         if list.len() == 2 {
@@ -182,7 +191,7 @@ fn refuses_single_redirected_variable() {
     old_tree(dir.path());
     let before = snapshot(dir.path());
     let variable = if cfg!(windows) { "TMP" } else { "TMPDIR" };
-    let output = Command::new(env!("CARGO_BIN_EXE_zaki"))
+    let output = zaki()
         .arg("scan")
         .env(variable, dir.path())
         .output()

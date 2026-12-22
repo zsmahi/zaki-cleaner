@@ -73,6 +73,7 @@ mod tests {
             risk: RiskLevel::Low,
             action: ProposedAction::Quarantine,
             explanation: "Fichiers temporaires âgés d'au moins 7 jours.".into(),
+            used_by: Vec::new(),
         }
     }
 

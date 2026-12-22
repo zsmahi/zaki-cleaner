@@ -5,8 +5,8 @@ d'un runner GitHub jetable. Seule exception à la règle « aucun test sur le vr
 système » (CLAUDE.md) : il refuse de tourner ailleurs. Ce n'est pas un test
 `cargo` ; rien ne le lance en local.
 
-Étapes : témoins antidatés dans %TEMP%, relevés, `zaki scan`, `oui | zaki clean`,
-`zaki quarantine`, `zaki restore`, comparaison aux relevés, puis `non | zaki clean`
+Étapes : témoins antidatés dans %TEMP%, relevés, `zaki scan`, `oui | zaki clean temp.user`,
+`zaki quarantine`, `zaki restore`, comparaison aux relevés, puis `non | zaki clean temp.user`
 sur un nouveau témoin. Ensuite la purge : nouveaux témoins mis en quarantaine, abandon,
 un élément, puis le reste ; et `files` remplacé par une jonction vers un dossier témoin
 hors de %TEMP%, qui ne doit jamais changer.
@@ -107,7 +107,7 @@ foreach ($relative in $names) {
 }
 
 # 4. Nettoyage approuvé : les témoins quittent leur place pour la quarantaine.
-$clean = Invoke-Zaki @('clean') 'oui'
+$clean = Invoke-Zaki @('clean', 'temp.user') 'oui'
 Test-Expectation ($clean.Code -eq 0) 'oui | zaki clean sort en code 0'
 foreach ($relative in $names) {
     Test-Expectation (-not (Test-Path -LiteralPath (Join-Path $tree.Dir $relative))) "$relative a quitté sa place"
@@ -144,7 +144,7 @@ foreach ($relative in $names) {
 $refused = New-WitnessTree @('c.tmp')
 $path = Join-Path $refused.Dir 'c.tmp'
 $witness = Get-Witness $path
-$abandon = Invoke-Zaki @('clean') 'non'
+$abandon = Invoke-Zaki @('clean', 'temp.user') 'non'
 Test-Expectation ($abandon.Code -eq 4) 'non | zaki clean sort en code 4'
 $after = Get-Witness $path
 foreach ($field in 'Hash', 'Length', 'Created', 'Modified') {
@@ -175,7 +175,7 @@ function New-Quarantined([string[]] $Names) {
     $tree = New-WitnessTree $Names
     $hashes = @{}
     foreach ($name in $Names) { $hashes[$name] = Get-Witness (Join-Path $tree.Dir $name) }
-    $clean = Invoke-Zaki @('clean') 'oui'
+    $clean = Invoke-Zaki @('clean', 'temp.user') 'oui'
     Test-Expectation ($clean.Code -eq 0) 'oui | zaki clean sort en code 0'
     Test-Expectation ($clean.Text -match "(?m)^Dossier de l'exécution : (.+)$") 'dossier de l''exécution donné'
     $folder = $Matches[1].Trim()

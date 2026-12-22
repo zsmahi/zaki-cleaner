@@ -41,6 +41,7 @@ pub(crate) fn rule(version: u32, min_age: Duration) -> Rule {
         risk: RiskLevel::Low,
         action: ProposedAction::Quarantine,
         explanation: "Fichiers temporaires.".into(),
+        used_by: Vec::new(),
     }
 }
 

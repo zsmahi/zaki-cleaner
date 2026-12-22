@@ -29,7 +29,7 @@ jobs:
         run: |
           cargo test -p zaki-cli --test cli -- --include-ignored
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test -p zaki-infra --test canary real_quarantine_location_is_valid -- --include-ignored --nocapture
+          cargo test -p zaki-infra --test canary -- --include-ignored --nocapture
       - name: Racines autorisées et dossiers protégés de la machine
         run: cargo test -p zaki-infra --lib roots_table -- --nocapture
       # Seule exception à « aucun test sur le vrai système » : le vrai binaire sur le

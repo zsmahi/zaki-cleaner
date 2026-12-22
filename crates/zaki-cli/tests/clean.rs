@@ -246,7 +246,11 @@ fn empty_plan_exits_zero_without_question() {
     let bench = bench(&[]);
     let (code, output) = bench.answer("oui\n");
     assert_eq!(code, 0, "{output}");
-    assert_eq!(output, "Rien à mettre en quarantaine.\n");
+    assert!(
+        output.ends_with("Rien à mettre en quarantaine.\n"),
+        "{output}"
+    );
+    assert!(!output.contains("Tapez"), "{output}");
     assert!(!bench.env.quarantine().exists());
 }
 

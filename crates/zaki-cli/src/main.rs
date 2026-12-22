@@ -8,28 +8,32 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-use zaki_application::{builtin_rules, scan};
+use zaki_application::{Environment, rules_for, scan};
 use zaki_cli::{clean, purge, render, restore};
 use zaki_infra::{FsQuarantine, StdFileSystem, SystemEnvironment};
 
 const USAGE: &str = "Usage : zaki scan [--json]
-        zaki clean
+        zaki clean [<règle>…]
         zaki quarantine
         zaki restore <exécution> [<élément>…]
         zaki purge <exécution> [<élément>…]
   scan        liste ce qu'un nettoyage proposerait, sans rien modifier
   --json      sortie JSON
-  clean       met en quarantaine ce que le scan propose, après la réponse « oui »
+  clean       met en quarantaine ce que le scan propose, après la réponse « oui » ;
+              toutes les règles, ou celles nommées (par exemple npm.cache)
   quarantine  liste les exécutions, leur durée, leur place sur le disque et
               l'état de leurs éléments
   restore     remet à leur place les éléments d'une exécution, tous ou ceux nommés
   purge       détruit DÉFINITIVEMENT des fichiers en quarantaine, tous ceux d'une
               exécution ou ceux nommés, après la réponse « purger »
+Un cache déplacé par une variable d'environnement est écarté et signalé. Un cache
+déplacé par .npmrc, pip.ini ou une option de VS Code n'est pas vu : seul son ancien
+dossier par défaut est examiné.
 ";
 
 enum Command {
     Scan { json: bool },
-    Clean,
+    Clean { rules: Vec<String> },
     Quarantine,
     Restore { execution: String, items: Vec<u64> },
     Purge { execution: String, items: Vec<u64> },
@@ -49,7 +53,13 @@ fn parse(args: &[OsString]) -> Option<Command> {
     match args.as_slice() {
         ["scan"] => Some(Command::Scan { json: false }),
         ["scan", "--json"] => Some(Command::Scan { json: true }),
-        ["clean"] => Some(Command::Clean),
+        // Un nom de règle contient un point : ni une option, ni un mot de réponse.
+        ["clean", rules @ ..] => rules
+            .iter()
+            .all(|rule| rule.contains('.') && !rule.starts_with('-'))
+            .then(|| Command::Clean {
+                rules: rules.iter().map(|&rule| rule.into()).collect(),
+            }),
         ["quarantine"] => Some(Command::Quarantine),
         [command @ ("restore" | "purge"), execution, items @ ..] => {
             number(execution)?;
@@ -79,7 +89,8 @@ fn main() -> ExitCode {
     let mut stdout = std::io::stdout().lock();
     let code = match command {
         Command::Scan { json } => return scan_command(json),
-        Command::Clean => clean::run(
+        Command::Clean { rules } => clean::run(
+            &rules,
             &env,
             &StdFileSystem,
             &FsQuarantine,
@@ -104,14 +115,15 @@ fn main() -> ExitCode {
 }
 
 fn scan_command(json: bool) -> ExitCode {
-    let rules = match builtin_rules() {
+    let env = SystemEnvironment::new();
+    let rules = match rules_for(env.platform()) {
         Ok(rules) => rules,
         Err(error) => {
             complain(&format!("{}\n", render::rule_error(&error)));
             return ExitCode::from(1);
         }
     };
-    let report = scan(&rules, &SystemEnvironment::new(), &StdFileSystem);
+    let report = scan(&rules, &env, &StdFileSystem);
     let output = if json {
         match render::json(&report, &rules) {
             Ok(output) => output,
@@ -147,7 +159,8 @@ mod tests {
         let args: Vec<OsString> = list.iter().map(OsString::from).collect();
         parse(&args).map(|command| match command {
             Command::Scan { json } => format!("scan {json}"),
-            Command::Clean => "clean".into(),
+            Command::Clean { rules } if rules.is_empty() => "clean".into(),
+            Command::Clean { rules } => format!("clean {rules:?}"),
             Command::Quarantine => "quarantine".into(),
             Command::Restore { execution, items } => format!("restore {execution} {items:?}"),
             Command::Purge { execution, items } => format!("purge {execution} {items:?}"),
@@ -159,6 +172,10 @@ mod tests {
     #[test]
     fn arguments_are_exact() {
         assert_eq!(parsed(&["clean"]).as_deref(), Some("clean"));
+        assert_eq!(
+            parsed(&["clean", "npm.cache", "pip.http"]).as_deref(),
+            Some(r#"clean ["npm.cache", "pip.http"]"#)
+        );
         assert_eq!(parsed(&["quarantine"]).as_deref(), Some("quarantine"));
         assert_eq!(parsed(&["restore", "1"]).as_deref(), Some("restore 1 []"));
         assert_eq!(
@@ -170,6 +187,9 @@ mod tests {
         for list in [
             &["clean", "--yes"][..],
             &["clean", "oui"],
+            &["clean", "npm.cache", "--yes"],
+            &["clean", "--rule=npm.cache"],
+            &["clean", ""],
             &["quarantine", "1"],
             &["restore"],
             &["restore", "x"],

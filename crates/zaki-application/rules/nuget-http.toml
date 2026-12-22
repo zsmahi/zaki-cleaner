@@ -1,0 +1,13 @@
+# Dossier : NuGet/NuGet.Client, NuGetEnvironment.cs (`HttpCacheDirectory`, `v3-cache`).
+# Reconstruction : NuGet ignore de lui-même un fichier de plus de 30 minutes par défaut
+# (`CachingUtility.ReadCacheFile`) et repasse par la source.
+schema_version = 2
+id = "nuget.http"
+version = 1
+platforms = ["windows"]
+root = "nuget_http"
+min_age_days = 7
+risk = "low"
+action = "quarantine"
+explanation = "Réponses gardées par NuGet depuis au moins 7 jours, hors paquets installés. NuGet les redemande au besoin ; hors ligne, une restauration peut échouer."
+used_by = ["devenv.exe", "MSBuild.exe", "dotnet.exe", "nuget.exe"]

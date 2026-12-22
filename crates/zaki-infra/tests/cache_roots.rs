@@ -509,6 +509,23 @@ fn root_turned_into_junction_after_scan_moves_nothing() {
     }
 }
 
+/// Les règles livrées, chacune seule : son dossier et rien d'autre.
+#[test]
+fn each_rule_finds_only_its_root() {
+    let bench = bench();
+    write(&bench.env.root.join("a.tmp"));
+    let files = CACHES.map(|(var, ..)| (var, bench.fill(var).1));
+    for mut rule in builtin_rules().unwrap() {
+        // Livrées pour Windows ; éprouvées partout.
+        rule.platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];
+        let expected = files
+            .iter()
+            .find(|(var, _)| *var == rule.root)
+            .map_or(bench.env.root.join("a.tmp"), |(_, file)| file.clone());
+        assert_eq!(bench.found(&[rule]), vec![expected]);
+    }
+}
+
 /// Sans dossiers de base (autre système que Windows), aucun cache.
 #[test]
 fn no_base_means_no_cache() {

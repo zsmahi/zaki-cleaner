@@ -97,8 +97,19 @@ pub fn bench(files: &[(&str, &[u8])]) -> Bench {
 impl Bench {
     /// `zaki clean` en process, avec `input` pour réponse : (code, sortie).
     pub fn clean(&self, input: &mut dyn std::io::BufRead) -> (u8, String) {
+        self.clean_with(&[], input)
+    }
+
+    /// `zaki clean <règle>…` en process.
+    pub fn clean_rules(&self, rules: &[&str], answer: &str) -> (u8, String) {
+        self.clean_with(rules, &mut answer.as_bytes())
+    }
+
+    fn clean_with(&self, rules: &[&str], input: &mut dyn std::io::BufRead) -> (u8, String) {
+        let rules: Vec<String> = rules.iter().map(|&rule| rule.into()).collect();
         let mut output = Vec::new();
         let code = zaki_cli::clean::run(
+            &rules,
             &self.env,
             &zaki_infra::StdFileSystem,
             &zaki_infra::FsQuarantine,
