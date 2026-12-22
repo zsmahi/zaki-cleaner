@@ -139,6 +139,9 @@ fn unreadable(error: &Unreadable) -> String {
     match error {
         Unreadable::Io(error) => format!("journal illisible : {error}"),
         Unreadable::Line(line) => format!("journal invalide à la ligne {line}"),
+        Unreadable::Unknown(line) => {
+            format!("journal d'une version plus récente (ligne {line} inconnue)")
+        }
         Unreadable::NotRegular => "journal : pas un fichier ordinaire".into(),
     }
 }

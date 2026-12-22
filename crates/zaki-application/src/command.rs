@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_domain::{
-    ApprovedPlan, ElementState, Header, JOURNAL_SCHEMA, Record, Rule, element_states,
+    ApprovedPlan, ElementState, Header, JOURNAL_SCHEMA, Record, Rule, Seen, element_states,
 };
 
 use crate::execute::{ExecutionReport, ReconcileError, execute, reconcile_all};
@@ -32,21 +32,25 @@ pub struct ReconciledItem {
     pub record: Record,
     pub origin: PathBuf,
     pub in_quarantine: PathBuf,
+    /// Purge non exécutée parce qu'autre chose qu'un fichier porte ce numéro, ou que
+    /// cela n'a pas pu être relu : l'outil ne le purgera pas.
+    pub not_a_file: bool,
 }
 
 impl Reconciled {
-    /// Exécution non réconciliée, ou élément introuvable ou substitut conservé :
-    /// à signaler en évidence, code 3.
+    /// Exécution non réconciliée, ou élément introuvable, substitut conservé ou purge
+    /// empêchée par autre chose qu'un fichier : à signaler en évidence, code 3.
     pub fn needs_attention(&self) -> bool {
         match &self.outcome {
             Err(_) => true,
             Ok(items) => items.iter().any(|item| {
-                matches!(
-                    item.record,
-                    Record::Missing { .. }
-                        | Record::KeptSubstitute { .. }
-                        | Record::RestoreMissing { .. }
-                )
+                item.not_a_file
+                    || matches!(
+                        item.record,
+                        Record::Missing { .. }
+                            | Record::KeptSubstitute { .. }
+                            | Record::RestoreMissing { .. }
+                    )
             }),
         }
     }
@@ -117,6 +121,8 @@ fn with_paths(
             Some(ReconciledItem {
                 origin: origin(item)?,
                 in_quarantine: store.path_in_quarantine(item),
+                not_a_file: matches!(record, Record::PurgeNotExecuted { .. })
+                    && !matches!(store.seen_in_quarantine(item), Ok(Seen::File(_))),
                 record,
             })
         })

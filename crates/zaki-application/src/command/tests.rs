@@ -205,6 +205,7 @@ fn clean_locks_reconciles_then_creates_and_executes() {
             record: Record::Done { item: 0 },
             origin: abs("/tmp/old.tmp"),
             in_quarantine: abs("/q/1/files/0"),
+            not_a_file: false,
         }]
     );
     assert!(!report.has_failure());
@@ -229,6 +230,51 @@ fn reconciliation_problem_gives_code_three() {
     let items = report.reconciled[0].outcome.as_ref().unwrap();
     assert_eq!(items[0].record, Record::Missing { item: 0 });
     assert_eq!(items[0].origin, abs("/tmp/old.tmp"));
+}
+
+/// Une purge prévue sans issue, d'après ce que montre `files` : rien n'est détruit,
+/// et seul autre chose qu'un fichier est un problème.
+#[test]
+fn planned_purge_is_reconciled_without_destroying() {
+    let purged = Record::PurgeFoundGone { item: 0 };
+    let not_executed = Record::PurgeNotExecuted { item: 0 };
+    let cases = [
+        ("file", not_executed.clone(), false),
+        ("substitute", not_executed, true),
+        ("nothing", purged, false),
+    ];
+    for (there, expected, failure) in cases {
+        let log = Log::default();
+        let quarantine = FakeQuarantine::new(&log);
+        let stored = interrupted();
+        stored.records.borrow_mut().extend([
+            Record::Done { item: 0 },
+            Record::Finished,
+            Record::SchemaRaised,
+            Record::PurgePlanned {
+                item: 0,
+                identity: identity(50),
+            },
+        ]);
+        if there != "file" {
+            stored.disk.borrow_mut().quarantine.clear();
+        }
+        if there == "substitute" {
+            stored.disk.borrow_mut().substitutes.insert(0);
+        }
+        let disk = stored.disk.clone();
+        let before = disk.borrow().clone();
+        quarantine
+            .executions
+            .borrow_mut()
+            .insert("1".into(), Some(stored));
+        let listing = list(&FakeEnv { now: now() }, &&quarantine).unwrap();
+        let items = listing.reconciled[0].outcome.as_ref().unwrap();
+        assert_eq!(items.len(), 1, "{there}");
+        assert_eq!(items[0].record, expected, "{there}");
+        assert_eq!(listing.has_failure(), failure, "{there}");
+        assert_eq!(*disk.borrow(), before, "{there}");
+    }
 }
 
 /// Exécution créée dont l'en-tête n'a jamais été écrit : rien n'a bougé, rien

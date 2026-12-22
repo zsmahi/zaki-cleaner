@@ -52,6 +52,16 @@ pub fn reconcile_restore(item: u64, expected: &TargetIdentity, observed: &Observ
     }
 }
 
+/// Issue d'une purge prévue, sans issue, d'après ce que montre `files`, ouvert et
+/// vérifié. Un élément encore là, même modifié, n'est pas purgé et ne le sera pas
+/// sans nouvelle confirmation (ADR 0002).
+pub fn reconcile_purge(item: u64, in_quarantine: &Seen) -> Record {
+    match in_quarantine {
+        Seen::Nothing => Record::PurgeFoundGone { item },
+        Seen::File(_) | Seen::NotAFile => Record::PurgeNotExecuted { item },
+    }
+}
+
 /// Où en est un élément, d'après ses enregistrements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElementStatus {
@@ -74,6 +84,15 @@ pub enum ElementStatus {
     /// Un substitut (dossier, lien, jonction) déplacé à la place de la cible, que
     /// l'outil ne restaure pas et qu'aucune purge ne supprime sans confirmation.
     KeptSubstitute,
+    /// Purge prévue, sans issue : à réconcilier. `identity` : celle de l'élément en
+    /// quarantaine, qu'il retrouve si la purge n'a pas eu lieu.
+    PurgePending {
+        identity: TargetIdentity,
+    },
+    /// Détruit par une purge. `found_gone` : constaté après un arrêt.
+    Purged {
+        found_gone: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,8 +121,9 @@ pub struct Inconsistent {
 /// cru à moitié : il est incohérent si son premier enregistrement n'est pas un
 /// en-tête du schéma connu, s'il a un second en-tête, une issue sans élément
 /// prévu, un élément prévu deux fois, une transition impossible, un élément prévu
-/// après `Finished`, un second `Finished`, ou `Finished` avec un élément sans issue.
-/// Les restaurations s'ajoutent après `Finished`.
+/// après `Finished`, un second `Finished`, ou `Finished` avec un élément sans issue ;
+/// de même s'il passe deux fois au schéma 2, ou s'il a une purge prévue sans y être
+/// passé. Les restaurations et les purges s'ajoutent après `Finished`.
 pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsistent> {
     match records.first() {
         Some(Record::Header(header)) if header.schema == JOURNAL_SCHEMA => {}
@@ -114,6 +134,7 @@ pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsist
     let mut order = Vec::new();
     let mut states: BTreeMap<u64, ElementState> = BTreeMap::new();
     let mut finished = false;
+    let mut raised = false;
     for (index, record) in records.iter().enumerate().skip(1) {
         let bad = Inconsistent { record: index };
         match record {
@@ -139,6 +160,9 @@ pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsist
                 );
             }
             Record::DirCreated { .. } => {}
+            Record::SchemaRaised if raised => return Err(bad),
+            Record::SchemaRaised => raised = true,
+            Record::PurgePlanned { .. } if !raised => return Err(bad),
             outcome => {
                 let item = outcome.item().ok_or(bad.clone())?;
                 let element = states.get_mut(&item).ok_or(bad.clone())?;
@@ -155,7 +179,8 @@ pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsist
 
 fn transition(planned: &Planned, status: &ElementStatus, record: &Record) -> Option<ElementStatus> {
     use ElementStatus::{
-        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, RestorePending, Restored,
+        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, PurgePending, Purged,
+        RestorePending, Restored,
     };
     match (status, record) {
         (Pending, Record::Done { .. }) => Some(InQuarantine {
@@ -190,6 +215,19 @@ fn transition(planned: &Planned, status: &ElementStatus, record: &Record) -> Opt
             identity: identity.clone(),
         }),
         (RestorePending { .. }, Record::RestoreMissing { .. }) => Some(Missing),
+        (InQuarantine { identity }, Record::PurgePlanned { .. }) => Some(PurgePending {
+            identity: identity.clone(),
+        }),
+        (
+            PurgePending { identity },
+            Record::PurgeIgnored { .. }
+            | Record::PurgeFailed { .. }
+            | Record::PurgeNotExecuted { .. },
+        ) => Some(InQuarantine {
+            identity: identity.clone(),
+        }),
+        (PurgePending { .. }, Record::Purged { .. }) => Some(Purged { found_gone: false }),
+        (PurgePending { .. }, Record::PurgeFoundGone { .. }) => Some(Purged { found_gone: true }),
         _ => None,
     }
 }
@@ -201,7 +239,8 @@ mod tests {
     use crate::journal::{Failure, Header, IgnoreReason};
     use crate::test_support::abs;
     use ElementStatus::{
-        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, RestorePending, Restored,
+        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, PurgePending, Purged,
+        RestorePending, Restored,
     };
     use std::time::SystemTime;
 
@@ -314,6 +353,140 @@ mod tests {
                 "{observed:?}"
             );
         }
+    }
+
+    #[test]
+    fn reconcile_purge_table() {
+        let item = 3;
+        let cases = [
+            (Seen::File(id(7)), Record::PurgeNotExecuted { item }),
+            // Modifié : toujours là, donc pas purgé.
+            (Seen::File(id(8)), Record::PurgeNotExecuted { item }),
+            // Autre chose qu'un fichier : jamais purgé par l'outil.
+            (Seen::NotAFile, Record::PurgeNotExecuted { item }),
+            (Seen::Nothing, Record::PurgeFoundGone { item }),
+        ];
+        for (seen, expected) in cases {
+            assert_eq!(reconcile_purge(item, &seen), expected, "{seen:?}");
+        }
+    }
+
+    fn purge_planned(item: u64) -> Record {
+        Record::PurgePlanned {
+            item,
+            identity: id(8),
+        }
+    }
+
+    /// Le journal d'un élément 1 en quarantaine, schéma 2, puis `records`.
+    fn after_purge(records: &[Record]) -> Result<Vec<ElementState>, Inconsistent> {
+        let mut all = vec![
+            Record::Planned(planned(1)),
+            Record::Done { item: 1 },
+            Record::Finished,
+            Record::SchemaRaised,
+        ];
+        all.extend_from_slice(records);
+        element_states(&journal(&all))
+    }
+
+    #[test]
+    fn purge_transitions() {
+        let item = 1;
+        let status = |records: &[Record]| after_purge(records).unwrap()[0].status.clone();
+        let quarantined = InQuarantine { identity: id(7) };
+        assert_eq!(status(&[]), quarantined);
+        let pending = after_purge(&[purge_planned(item)]).unwrap();
+        assert_eq!(pending[0].status, PurgePending { identity: id(7) });
+        assert!(!pending[0].can_restore());
+
+        // Toujours là : restaurable, et purgeable de nouveau.
+        for outcome in [
+            Record::PurgeIgnored { item },
+            Record::PurgeFailed {
+                item,
+                reason: Failure::Locked,
+            },
+            Record::PurgeNotExecuted { item },
+        ] {
+            let first = [purge_planned(item), outcome.clone()];
+            assert_eq!(status(&first), quarantined, "{outcome:?}");
+            let again = [&first[..], &[purge_planned(item), Record::Purged { item }]].concat();
+            assert_eq!(status(&again), Purged { found_gone: false }, "{outcome:?}");
+            let restore = Record::RestorePlanned {
+                item,
+                identity: id(7),
+            };
+            let restored = [&first[..], &[restore, Record::Restored { item }]].concat();
+            assert_eq!(status(&restored), Restored, "{outcome:?}");
+        }
+
+        // Purgé : ni restaurable, ni purgeable.
+        for (outcome, found_gone) in [
+            (Record::Purged { item }, false),
+            (Record::PurgeFoundGone { item }, true),
+        ] {
+            let purged = [purge_planned(item), outcome];
+            assert_eq!(status(&purged), Purged { found_gone });
+            assert!(!after_purge(&purged).unwrap()[0].can_restore());
+            for next in [
+                purge_planned(item),
+                Record::RestorePlanned {
+                    item,
+                    identity: id(7),
+                },
+            ] {
+                let bad = [&purged[..], &[next]].concat();
+                assert_eq!(after_purge(&bad), Err(Inconsistent { record: 7 }));
+            }
+        }
+
+        // Une issue de purge sans purge prévue.
+        assert_eq!(
+            after_purge(&[Record::Purged { item }]),
+            Err(Inconsistent { record: 5 })
+        );
+    }
+
+    /// Seul un élément en quarantaine se purge.
+    #[test]
+    fn only_quarantined_element_can_be_purged() {
+        for outcome in [
+            Record::NotExecuted { item: 1 },
+            Record::Missing { item: 1 },
+            Record::KeptSubstitute { item: 1 },
+        ] {
+            let records = journal(&[
+                Record::Planned(planned(1)),
+                outcome.clone(),
+                Record::SchemaRaised,
+                purge_planned(1),
+            ]);
+            assert_eq!(
+                element_states(&records),
+                Err(Inconsistent { record: 4 }),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn purge_planned_without_schema_2_is_inconsistent() {
+        let records = journal(&[
+            Record::Planned(planned(1)),
+            Record::Done { item: 1 },
+            Record::Finished,
+            purge_planned(1),
+        ]);
+        assert_eq!(element_states(&records), Err(Inconsistent { record: 4 }));
+    }
+
+    #[test]
+    fn second_schema_line_is_inconsistent() {
+        assert_eq!(
+            after_purge(&[Record::SchemaRaised]),
+            Err(Inconsistent { record: 5 })
+        );
     }
 
     fn status_after(records: &[Record]) -> ElementStatus {

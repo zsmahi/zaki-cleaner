@@ -7,14 +7,17 @@
 //!
 //! Le journal est une entrée non fiable : une dernière ligne incomplète ou invalide
 //! est écartée (et tronquée avant le prochain ajout) ; une ligne invalide ailleurs
-//! rend l'exécution illisible.
+//! rend l'exécution illisible. Une dernière ligne complète, à la somme juste mais au
+//! contenu inconnu, n'est pas une écriture interrompue : illisible aussi (ADR 0005).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use zaki_domain::{Failure, Header, IgnoreReason, Planned, Record, RuleId, TargetIdentity};
+use zaki_domain::{
+    Failure, Header, IgnoreReason, PURGE_SCHEMA, Planned, Record, RuleId, TargetIdentity,
+};
 
 use crate::crc32::crc32;
 
@@ -31,6 +34,9 @@ pub enum Unreadable {
     Io(io::Error),
     /// Ligne invalide (numérotée à partir de 1) ailleurs qu'en dernière position.
     Line(usize),
+    /// Dernière ligne à la somme juste, au contenu inconnu : écrite par une version
+    /// plus récente, jamais écartée.
+    Unknown(usize),
     /// Le journal n'est pas un fichier ordinaire à un seul lien : il pourrait
     /// désigner un autre fichier, que la troncature abîmerait.
     NotRegular,
@@ -255,6 +261,9 @@ fn parse(bytes: &[u8]) -> Result<(JournalContent, u64), Unreadable> {
                 records.push(record);
                 valid_len += consumed;
             }
+            None if last && complete && has_valid_checksum(line) => {
+                return Err(Unreadable::Unknown(number));
+            }
             None if last => {
                 return Ok((
                     JournalContent {
@@ -280,6 +289,12 @@ fn parse(bytes: &[u8]) -> Result<(JournalContent, u64), Unreadable> {
 fn encode_line(record: &Record) -> String {
     let fields = encode_fields(record).join("\t");
     format!("{:08x} {fields}\n", crc32(fields.as_bytes()))
+}
+
+/// La somme en tête de la ligne est celle de ses champs, compris ou non.
+fn has_valid_checksum(line: &[u8]) -> bool {
+    line.split_at_checked(9)
+        .is_some_and(|(sum, fields)| sum == format!("{:08x} ", crc32(fields)).as_bytes())
 }
 
 /// Une ligne n'est acceptée que sous sa seule écriture : réencodée, elle doit
@@ -349,6 +364,24 @@ fn encode_fields(record: &Record) -> Vec<String> {
         Record::RestoreNotExecuted { item: n } => item("RN", n),
         Record::RestoreMissing { item: n } => item("RM", n),
         Record::Finished => vec!["E".into()],
+        Record::SchemaRaised => vec!["S".into(), PURGE_SCHEMA.to_string()],
+        Record::PurgePlanned {
+            item: n,
+            identity: id,
+        } => {
+            let mut fields = item("PP", n);
+            fields.extend(identity(id));
+            fields
+        }
+        Record::Purged { item: n } => item("PD", n),
+        Record::PurgeIgnored { item: n } => item("PI", n),
+        Record::PurgeFailed { item: n, reason } => {
+            let mut fields = item("PF", n);
+            fields.extend(failure(reason));
+            fields
+        }
+        Record::PurgeNotExecuted { item: n } => item("PN", n),
+        Record::PurgeFoundGone { item: n } => item("PG", n),
     }
 }
 
@@ -400,6 +433,19 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
         ("RN", 2) => Record::RestoreNotExecuted { item: item()? },
         ("RM", 2) => Record::RestoreMissing { item: item()? },
         ("E", 1) => Record::Finished,
+        ("S", 2) if number(fields[1])? == u64::from(PURGE_SCHEMA) => Record::SchemaRaised,
+        ("PP", 6) => Record::PurgePlanned {
+            item: item()?,
+            identity: parse_identity(&fields[2..6])?,
+        },
+        ("PD", 2) => Record::Purged { item: item()? },
+        ("PI", 2) => Record::PurgeIgnored { item: item()? },
+        ("PF", 4) => Record::PurgeFailed {
+            item: item()?,
+            reason: parse_failure(fields[2], fields[3])?,
+        },
+        ("PN", 2) => Record::PurgeNotExecuted { item: item()? },
+        ("PG", 2) => Record::PurgeFoundGone { item: item()? },
         _ => return None,
     };
     Some(record)
@@ -633,6 +679,19 @@ mod tests {
             Record::RestoreNotExecuted { item: 2 },
             Record::RestoreMissing { item: 9 },
             Record::Finished,
+            Record::SchemaRaised,
+            Record::PurgePlanned {
+                item: 0,
+                identity: id(5),
+            },
+            Record::Purged { item: 0 },
+            Record::PurgeIgnored { item: 1 },
+            Record::PurgeFailed {
+                item: 2,
+                reason: Failure::PermissionDenied,
+            },
+            Record::PurgeNotExecuted { item: 3 },
+            Record::PurgeFoundGone { item: 4 },
         ]
     }
 
@@ -829,6 +888,32 @@ mod tests {
         let content = JournalFile::read(&execution).unwrap();
         assert_eq!(content.records.len(), 2);
         assert!(content.dropped_tail);
+    }
+
+    /// Une dernière ligne à la somme juste n'est pas une écriture interrompue : elle
+    /// vient d'une version plus récente. L'écarter effacerait sa trace.
+    #[test]
+    fn known_checksum_unknown_content_is_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let execution = write_journal(dir.path(), &every_record()[..2]);
+        let path = execution.join(JOURNAL);
+        let known = fs::read(&path).unwrap();
+        for fields in ["ZZ\t0", "S\t3", "D\t07"] {
+            let mut bytes = known.clone();
+            bytes.extend(signed(fields));
+            bytes.push(b'\n');
+            fs::write(&path, &bytes).unwrap();
+            for result in [
+                JournalFile::open(&execution).map(|(_, content)| content),
+                JournalFile::read(&execution),
+            ] {
+                assert!(
+                    matches!(result, Err(Unreadable::Unknown(3))),
+                    "{fields} : {result:?}"
+                );
+            }
+            assert_eq!(fs::read(&path).unwrap(), bytes, "le fichier ne change pas");
+        }
     }
 
     #[test]

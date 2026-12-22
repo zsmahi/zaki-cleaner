@@ -6,8 +6,12 @@ use std::time::SystemTime;
 
 use crate::{RuleId, TargetIdentity};
 
-/// Version du schéma du journal.
+/// Version du schéma du journal, écrite dans l'en-tête.
 pub const JOURNAL_SCHEMA: u32 = 1;
+
+/// Schéma déclaré par la ligne ajoutée avant la première purge d'une exécution
+/// (`Record::SchemaRaised`) ; l'en-tête, lui, ne change jamais (ADR 0005).
+pub const PURGE_SCHEMA: u32 = 2;
 
 /// En-tête : une fois, en tête du journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,11 +123,38 @@ pub enum Record {
         item: u64,
     },
     Finished,
+    /// Le journal passe à `PURGE_SCHEMA` : une fois, avant la première purge prévue.
+    SchemaRaised,
+    /// Purge prévue, avec l'identité affichée avant la confirmation.
+    PurgePlanned {
+        item: u64,
+        identity: TargetIdentity,
+    },
+    /// Détruit, absence constatée.
+    Purged {
+        item: u64,
+    },
+    /// Changé depuis l'affichage : pas détruit, toujours en quarantaine.
+    PurgeIgnored {
+        item: u64,
+    },
+    PurgeFailed {
+        item: u64,
+        reason: Failure,
+    },
+    /// Réconciliation : purge prévue, élément toujours en quarantaine.
+    PurgeNotExecuted {
+        item: u64,
+    },
+    /// Réconciliation : purge prévue, plus rien en quarantaine.
+    PurgeFoundGone {
+        item: u64,
+    },
 }
 
 impl Record {
     /// Numéro de l'élément d'une issue ; aucun pour l'en-tête, `Planned`, un
-    /// dossier recréé et la fin.
+    /// dossier recréé, la fin et le changement de schéma.
     pub fn item(&self) -> Option<u64> {
         match self {
             Record::Done { item }
@@ -138,11 +169,18 @@ impl Record {
             | Record::Restored { item }
             | Record::RestoreFailed { item, .. }
             | Record::RestoreNotExecuted { item }
-            | Record::RestoreMissing { item } => Some(*item),
+            | Record::RestoreMissing { item }
+            | Record::PurgePlanned { item, .. }
+            | Record::Purged { item }
+            | Record::PurgeIgnored { item }
+            | Record::PurgeFailed { item, .. }
+            | Record::PurgeNotExecuted { item }
+            | Record::PurgeFoundGone { item } => Some(*item),
             Record::Header(_)
             | Record::Planned(_)
             | Record::DirCreated { .. }
-            | Record::Finished => None,
+            | Record::Finished
+            | Record::SchemaRaised => None,
         }
     }
 }

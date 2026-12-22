@@ -14,11 +14,11 @@ mod test_support;
 
 pub use evaluate::{EvaluationIssue, evaluate};
 pub use finding::{Candidate, Finding, TargetIdentity};
-pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, Planned, Record};
+pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, PURGE_SCHEMA, Planned, Record};
 pub use plan::{ApprovedPlan, CleaningPlan, PlanRefusal, PlanRefused};
 pub use protected::{InvalidProtectedPath, ProtectedPaths, is_within};
 pub use reconcile::{
-    ElementState, ElementStatus, Inconsistent, Observed, Seen, element_states,
+    ElementState, ElementStatus, Inconsistent, Observed, Seen, element_states, reconcile_purge,
     reconcile_quarantine, reconcile_restore,
 };
 pub use rule::{Platform, ProposedAction, RiskLevel, RootVar, Rule, RuleId};

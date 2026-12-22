@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use zaki_domain::{
     ApprovedPlan, ElementStatus, EvaluationIssue, Failure, Finding, Header, IgnoreReason,
-    Inconsistent, Observed, Planned, Record, Rule, Seen, element_states, evaluate,
+    Inconsistent, Observed, Planned, Record, Rule, Seen, element_states, evaluate, reconcile_purge,
     reconcile_quarantine, reconcile_restore,
 };
 
@@ -292,11 +292,14 @@ pub(crate) fn reconcile_all<S: QuarantineStore>(
     let mut added = Vec::new();
     for state in &states {
         let planned = &state.planned;
+        let in_quarantine = || {
+            store
+                .seen_in_quarantine(planned.item)
+                .map_err(ReconcileError::Read)
+        };
         let observe = || -> Result<Observed, ReconcileError> {
             Ok(Observed {
-                in_quarantine: store
-                    .seen_in_quarantine(planned.item)
-                    .map_err(ReconcileError::Read)?,
+                in_quarantine: in_quarantine()?,
                 at_origin: store
                     .seen_at(&planned.origin)
                     .map_err(ReconcileError::Read)?,
@@ -307,7 +310,13 @@ pub(crate) fn reconcile_all<S: QuarantineStore>(
             ElementStatus::RestorePending { source, .. } => {
                 reconcile_restore(planned.item, source, &observe()?)
             }
-            _ => continue,
+            ElementStatus::PurgePending { .. } => reconcile_purge(planned.item, &in_quarantine()?),
+            ElementStatus::InQuarantine { .. }
+            | ElementStatus::NotMoved
+            | ElementStatus::Restored
+            | ElementStatus::Missing
+            | ElementStatus::KeptSubstitute
+            | ElementStatus::Purged { .. } => continue,
         };
         added.push(record);
     }

@@ -404,7 +404,11 @@ pub fn reconciled(all: &[Reconciled]) -> String {
                         out,
                         "  {} : {}",
                         display_path(&item.origin),
-                        reconciled_record(&item.record, &item.in_quarantine)
+                        if item.not_a_file {
+                            substitute(&item.in_quarantine)
+                        } else {
+                            reconciled_record(&item.record, &item.in_quarantine)
+                        }
                     );
                 }
             }
@@ -431,17 +435,25 @@ fn reconciled_record(record: &Record, in_quarantine: &Path) -> String {
         Record::Missing { .. } | Record::RestoreMissing { .. } => "INTROUVABLE".into(),
         Record::KeptSubstitute { .. } => substitute(in_quarantine),
         Record::Restored { .. } => "restauré".into(),
-        Record::RestoreNotExecuted { .. } => format!("toujours en quarantaine ({place})"),
+        Record::RestoreNotExecuted { .. } | Record::PurgeNotExecuted { .. } => {
+            format!("toujours en quarantaine ({place})")
+        }
+        Record::PurgeFoundGone { .. } => "purgé, constaté après un arrêt".into(),
         // La réconciliation n'ajoute pas ceux-ci ; libellés pour un rapport complet.
         Record::PutBack { .. } => "remis en place".into(),
         Record::Ignored { reason, .. } => format!("ignoré, {}", ignore_reason(*reason)),
-        Record::Failed { reason, .. } | Record::RestoreFailed { reason, .. } => {
-            format!("ÉCHEC, {}", failure(reason))
-        }
+        Record::Failed { reason, .. }
+        | Record::RestoreFailed { reason, .. }
+        | Record::PurgeFailed { reason, .. } => format!("ÉCHEC, {}", failure(reason)),
+        Record::PurgePlanned { .. } => "purge prévue".into(),
+        Record::Purged { .. } => "purgé".into(),
+        Record::PurgeIgnored { .. } => format!("changé, non purgé ({place})"),
         Record::RestorePlanned { .. } => "restauration prévue".into(),
-        Record::Header(_) | Record::Planned(_) | Record::DirCreated { .. } | Record::Finished => {
-            "prévu".into()
-        }
+        Record::Header(_)
+        | Record::Planned(_)
+        | Record::DirCreated { .. }
+        | Record::Finished
+        | Record::SchemaRaised => "prévu".into(),
     }
 }
 

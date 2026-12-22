@@ -51,9 +51,11 @@ fn listed(element: &ListedElement) -> String {
         ElementStatus::Restored => "restauré".into(),
         ElementStatus::Missing => "INTROUVABLE".into(),
         ElementStatus::KeptSubstitute => substitute(&element.in_quarantine),
-        ElementStatus::Pending | ElementStatus::RestorePending { .. } => {
-            "en attente de réconciliation".into()
-        }
+        ElementStatus::Pending
+        | ElementStatus::RestorePending { .. }
+        | ElementStatus::PurgePending { .. } => "en attente de réconciliation".into(),
+        ElementStatus::Purged { found_gone: false } => "purgé".into(),
+        ElementStatus::Purged { found_gone: true } => "purgé, constaté après un arrêt".into(),
     };
     format!(
         "{}  {}  {}  : {status}",
@@ -128,8 +130,13 @@ fn result(result: &RestoreResult, in_quarantine: &std::path::Path) -> String {
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => substitute(in_quarantine),
         RestoreResult::NotRestorable(ElementStatus::Missing) => "INTROUVABLE".into(),
         RestoreResult::NotRestorable(
-            ElementStatus::Pending | ElementStatus::RestorePending { .. },
+            ElementStatus::Pending
+            | ElementStatus::RestorePending { .. }
+            | ElementStatus::PurgePending { .. },
         ) => "en attente de réconciliation, non restauré".into(),
+        RestoreResult::NotRestorable(ElementStatus::Purged { .. }) => {
+            "purgé, ne peut plus être rendu".into()
+        }
         RestoreResult::NotRestorable(
             ElementStatus::NotMoved | ElementStatus::Restored | ElementStatus::InQuarantine { .. },
         ) => "pas en quarantaine : resté à sa place".into(),
