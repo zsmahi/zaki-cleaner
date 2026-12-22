@@ -4,10 +4,11 @@
 //! la comparaison exacte de `scan` voit donc la même forme des deux côtés.
 
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use zaki_application::{Environment, IssueKind, ScanIssue};
+use zaki_application::{Environment, IssueKind, QuarantineRefused, ScanIssue};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 #[derive(Debug, Default)]
@@ -52,13 +53,60 @@ impl Environment for SystemEnvironment {
         }
     }
 
+    /// La quarantaine est un sous-arbre protégé : un scan n'y propose rien.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
-        let (exact, subtrees) = protected_folders();
+        let (exact, mut subtrees) = protected_folders();
+        // Forme lue telle quelle et forme canonique : une erreur de lecture ne
+        // retire pas la protection.
+        subtrees.extend(quarantine_location());
+        subtrees.extend(self.quarantine_dir().ok());
         ProtectedPaths::new(canonical(exact), canonical(subtrees))
     }
 
     fn now(&self) -> SystemTime {
         SystemTime::now()
+    }
+
+    fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        let path = quarantine_location().ok_or(QuarantineRefused::Unresolved)?;
+        canonical_ancestor(&path).map_err(|error| QuarantineRefused::Io(path, error.to_string()))
+    }
+
+    fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        let home = dirs::home_dir().ok_or(QuarantineRefused::Unresolved)?;
+        fs::canonicalize(&home).map_err(|error| QuarantineRefused::Io(home, error.to_string()))
+    }
+}
+
+/// Windows et macOS : `ZakiCleaner/quarantine` sous les données locales ;
+/// Linux : `zaki-cleaner/quarantine` sous `$XDG_DATA_HOME` (`~/.local/share`).
+fn quarantine_location() -> Option<PathBuf> {
+    let app = if cfg!(any(windows, target_os = "macos")) {
+        "ZakiCleaner"
+    } else {
+        "zaki-cleaner"
+    };
+    Some(dirs::data_local_dir()?.join(app).join("quarantine"))
+}
+
+/// Forme canonique d'un chemin qui n'existe peut-être pas encore : son plus
+/// proche ancêtre existant, canonisé, suivi des noms manquants. Rien n'est créé.
+fn canonical_ancestor(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // Un lien dont la cible manque existe : sa cible pourrait apparaître.
+            if fs::symlink_metadata(path).is_ok() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("lien pendant : {}", path.display()),
+                ));
+            }
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(error);
+            };
+            Ok(canonical_ancestor(parent)?.join(name))
+        }
+        result => result,
     }
 }
 

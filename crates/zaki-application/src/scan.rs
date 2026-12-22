@@ -208,6 +208,12 @@ mod tests {
         fn now(&self) -> SystemTime {
             now()
         }
+        fn quarantine_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+            unreachable!("le scan ne touche pas la quarantaine")
+        }
+        fn home_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+            unreachable!("le scan ne touche pas la quarantaine")
+        }
     }
 
     /// Racine résolue `root`, liste blanche `allowed`, chemins protégés usuels.

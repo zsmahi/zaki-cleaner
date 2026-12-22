@@ -13,6 +13,7 @@ mod fs;
 #[doc(hidden)]
 pub mod identity;
 mod journal_file;
+mod store;
 /// Couche basse : appels système isolés. Publique pour les preuves de
 /// `tests/proofs.rs` et les canaris, cachée de la documentation : les autres
 /// crates n'ont pas à s'en servir.
@@ -22,3 +23,6 @@ pub mod sys;
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
+#[cfg(unix)]
+pub use store::check_store_metadata;
+pub use store::prepare_store;

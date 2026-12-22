@@ -67,6 +67,12 @@ impl ProtectedPaths {
     }
 }
 
+/// Vrai si `path` est `ancestor` ou se trouve dessous ; `None` si l'un des deux
+/// n'est pas comparable de façon sûre (même règle, même casse que la liste protégée).
+pub fn is_within(path: &Path, ancestor: &Path) -> Option<bool> {
+    Some(key(path)?.starts_with(&key(ancestor)?))
+}
+
 /// Insensible à la casse sur tous les OS : protéger trop n'est jamais dangereux.
 ///
 /// `None` (donc refusé) pour un chemin qu'on ne sait pas comparer de façon sûre :
@@ -123,6 +129,17 @@ fn fold_case(component: &OsStr) -> OsString {
 mod tests {
     use super::*;
     use crate::test_support::abs;
+
+    #[test]
+    fn is_within_compares_components() {
+        assert_eq!(is_within(&abs("/home/z/q"), &abs("/home/z")), Some(true));
+        assert_eq!(is_within(&abs("/home/z"), &abs("/home/z")), Some(true));
+        assert_eq!(is_within(&abs("/Home/Z/q"), &abs("/home/z")), Some(true));
+        assert_eq!(is_within(&abs("/home/zz"), &abs("/home/z")), Some(false));
+        assert_eq!(is_within(&abs("/home"), &abs("/home/z")), Some(false));
+        assert_eq!(is_within(Path::new("q"), &abs("/home/z")), None);
+        assert_eq!(is_within(&abs("/home/z/../q"), &abs("/home/z")), None);
+    }
 
     fn sut() -> ProtectedPaths {
         ProtectedPaths::new(

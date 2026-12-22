@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use zaki_application::{Environment, ScanIssue, builtin_rules, scan};
+use zaki_application::{Environment, QuarantineRefused, ScanIssue, builtin_rules, scan};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 use zaki_infra::{StdFileSystem, SystemEnvironment};
 
@@ -35,6 +35,12 @@ impl Environment for WitnessEnvironment {
     }
     fn now(&self) -> SystemTime {
         self.system.now() + self.ahead
+    }
+    fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        self.system.quarantine_dir()
+    }
+    fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        self.system.home_dir()
     }
 }
 

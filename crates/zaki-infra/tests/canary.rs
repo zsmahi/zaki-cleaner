@@ -404,3 +404,61 @@ fn protects_default_home_folders_without_user_dirs() {
     );
     assert_eq!(probe_lines(&output.stdout, "DATA_ALLOWED="), vec!["true"]);
 }
+
+/// La quarantaine réelle est un sous-arbre protégé. Lecture seule : rien n'est créé.
+#[test]
+fn quarantine_is_protected_subtree() {
+    use zaki_application::Environment;
+    let env = zaki_infra::SystemEnvironment::new();
+    let quarantine = env.quarantine_dir().unwrap();
+    let protected = env.protected_paths().unwrap();
+    assert!(!protected.allows_root(&quarantine));
+    assert!(!protected.allows_target(&quarantine.join("1").join("files").join("0")));
+}
+
+/// L'emplacement réel de la quarantaine passe le contrôle sur cette machine.
+#[test]
+fn real_quarantine_location_is_valid() {
+    let env = zaki_infra::SystemEnvironment::new();
+    let quarantine = zaki_application::validate_quarantine_dir(&env).unwrap();
+    println!("quarantaine : {}", quarantine.display());
+}
+
+/// Sonde : contrôle la quarantaine avec l'environnement du processus, sans rien créer.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "sonde lancée par xdg_data_home_in_tmp_is_refused"]
+fn print_quarantine_check() {
+    use zaki_application::Environment;
+    let env = zaki_infra::SystemEnvironment::new();
+    let result = zaki_application::validate_quarantine_dir(&env);
+    println!("REFUSED={}", result.is_err());
+    println!("PATH={}", env.quarantine_dir().unwrap().display());
+}
+
+/// Linux : `XDG_DATA_HOME` sous `/tmp` place la quarantaine hors de sa zone : refusée.
+#[cfg(target_os = "linux")]
+#[test]
+fn xdg_data_home_in_tmp_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "print_quarantine_check",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("XDG_DATA_HOME", data.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(probe_lines(&output.stdout, "REFUSED="), vec!["true"]);
+    let path = probe_lines(&output.stdout, "PATH=");
+    assert_eq!(path.len(), 1);
+    assert!(path[0].starts_with(&*fs::canonicalize(data.path()).unwrap().to_string_lossy()));
+    assert_eq!(
+        fs::read_dir(data.path()).unwrap().count(),
+        0,
+        "rien n'est créé"
+    );
+}

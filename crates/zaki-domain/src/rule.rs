@@ -13,6 +13,27 @@ pub enum RootVar {
     UserTemp,
 }
 
+impl RootVar {
+    /// Toutes les variables : la quarantaine est comparée à chacune de leurs racines.
+    pub const ALL: [RootVar; 1] = [RootVar::UserTemp];
+}
+
+#[cfg(test)]
+mod root_var_tests {
+    use super::RootVar;
+
+    /// Une nouvelle variante fait échouer la compilation ici : l'ajouter à `ALL`.
+    #[test]
+    fn all_lists_every_variant() {
+        for var in RootVar::ALL {
+            match var {
+                RootVar::UserTemp => {}
+            }
+        }
+        assert_eq!(RootVar::ALL.len(), 1);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RiskLevel {
     Low,
