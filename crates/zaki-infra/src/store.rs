@@ -186,7 +186,7 @@ fn source_failure(error: io::Error) -> Failure {
 impl FsQuarantineStore {
     pub fn open(files_path: &Path) -> io::Result<Self> {
         let files = sys::open_directory(files_path)?;
-        let volume = volume_of(&files)?;
+        let volume = dir_id(&files)?.volume;
         Ok(Self {
             files,
             files_path: files_path.into(),
@@ -556,15 +556,27 @@ pub(crate) fn volume_at(path: &Path) -> io::Result<u64> {
     Ok(sys::file_id_info(&sys::open_for_identity(path)?)?.0)
 }
 
+/// Volume et identifiant d'un dossier ouvert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DirId {
+    pub(crate) volume: u64,
+    file: u128,
+}
+
 #[cfg(unix)]
-pub(crate) fn volume_of(dir: &File) -> io::Result<u64> {
+pub(crate) fn dir_id(dir: &File) -> io::Result<DirId> {
     use std::os::unix::fs::MetadataExt;
-    Ok(dir.metadata()?.dev())
+    let metadata = dir.metadata()?;
+    Ok(DirId {
+        volume: metadata.dev(),
+        file: metadata.ino().into(),
+    })
 }
 
 #[cfg(windows)]
-pub(crate) fn volume_of(dir: &File) -> io::Result<u64> {
-    Ok(sys::file_id_info(dir)?.0)
+pub(crate) fn dir_id(dir: &File) -> io::Result<DirId> {
+    let (volume, file) = sys::file_id_info(dir)?;
+    Ok(DirId { volume, file })
 }
 
 #[cfg(test)]

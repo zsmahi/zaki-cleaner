@@ -192,6 +192,42 @@ fn quarantine_replaced_by_link_destroys_nothing() {
     }
 }
 
+/// Unix : après le verrou, un ancêtre de la quarantaine devient un lien, ou un dossier
+/// ordinaire prend la place de la quarantaine. Son verrou n'est pas le nôtre et ses
+/// droits n'ont pas été contrôlés. (Windows : le verrou ouvert empêche les deux.)
+#[cfg(unix)]
+#[test]
+fn quarantine_behind_linked_ancestor_destroys_nothing() {
+    let bench = bench();
+    let elsewhere = bench.base.join("elsewhere");
+    fs::rename(bench.base.join("home"), bench.base.join("moved")).unwrap();
+    fs::create_dir(&elsewhere).unwrap();
+    fs::rename(bench.witness(), elsewhere.join("quarantine")).unwrap();
+    link_dir(&elsewhere, &bench.base.join("home"));
+    assert_place_taken_is_refused(&bench);
+}
+
+#[cfg(unix)]
+#[test]
+fn ordinary_directory_in_place_of_quarantine_destroys_nothing() {
+    let bench = bench();
+    fs::rename(bench.quarantine(), bench.base.join("moved")).unwrap();
+    fs::rename(bench.witness(), bench.quarantine()).unwrap();
+    assert_place_taken_is_refused(&bench);
+}
+
+/// Le témoin est désormais au chemin de la quarantaine.
+#[cfg(unix)]
+fn assert_place_taken_is_refused(bench: &Bench) {
+    let files = bench.files();
+    let before = snapshot(&files);
+    assert_eq!(before.len(), 3);
+    let shown = shown(1, &bench.element(1));
+    let result = purge(&bench.locked, &[shown]);
+    assert_eq!(snapshot(&files), before, "témoin entamé");
+    assert!(result.is_err(), "{result:?}");
+}
+
 /// `files` est remplacé une fois vérifié et ouvert. Unix : le remplacement est vu, et
 /// rien n'est détruit, ni dans le témoin ni dans le dossier déplacé. Windows : le
 /// système refuse le remplacement.

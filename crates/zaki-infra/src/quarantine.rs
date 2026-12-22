@@ -9,7 +9,8 @@ use zaki_application::{Execution, LockedQuarantine, Quarantine, QuarantineUnavai
 
 use crate::destroy::VerifiedFiles;
 use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
-use crate::store::{FsQuarantineStore, prepare_store, volume_at};
+use crate::store::{DirId, FsQuarantineStore, dir_id, prepare_store, volume_at};
+use crate::sys;
 
 /// La quarantaine sur disque, dans le dossier que le cas d'usage a validé.
 #[derive(Debug, Default)]
@@ -19,7 +20,7 @@ pub struct FsQuarantine;
 #[derive(Debug)]
 pub struct LockedFsQuarantine {
     dir: PathBuf,
-    volume: u64,
+    id: DirId,
     _lock: QuarantineLock,
 }
 
@@ -40,11 +41,12 @@ impl Quarantine for FsQuarantine {
             LockError::Locked => QuarantineUnavailable::Locked,
             LockError::Io(error) => QuarantineUnavailable::Io(error.to_string()),
         })?;
-        let volume =
-            volume_at(dir).map_err(|error| QuarantineUnavailable::Io(error.to_string()))?;
+        let id = sys::open_directory(dir)
+            .and_then(|dir| dir_id(&dir))
+            .map_err(|error| QuarantineUnavailable::Io(error.to_string()))?;
         Ok(LockedFsQuarantine {
             dir: dir.into(),
-            volume,
+            id,
             _lock: lock,
         })
     }
@@ -56,13 +58,13 @@ impl LockedFsQuarantine {
     pub fn verified_files(&self, name: &str) -> io::Result<VerifiedFiles> {
         execution_number(name)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exécution inconnue"))?;
-        VerifiedFiles::open(&self.dir, name, self.volume)
+        VerifiedFiles::open(&self.dir, name, self.id)
     }
 
     /// Pour les tests : un autre volume que le vrai.
     #[doc(hidden)]
     pub fn with_volume(mut self, volume: u64) -> Self {
-        self.volume = volume;
+        self.id.volume = volume;
         self
     }
 }

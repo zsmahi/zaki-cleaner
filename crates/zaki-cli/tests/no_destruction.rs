@@ -21,8 +21,9 @@ const EXPECTED_DESTROY_USES: usize = 0;
 struct PurgeCall {
     marker: &'static str,
     call: &'static str,
-    /// Texte exact entre le marqueur et le nom, puis entre les parenthèses, sans espaces
-    /// ni virgule finale : ni boucle, ni autre appel, ni autre drapeau n'y entre.
+    /// Texte exact, sans espaces ni commentaires : de la signature de la fonction au nom
+    /// de l'appel, puis entre les parenthèses, sans virgule finale. Ni boucle, ni autre
+    /// fonction, ni autre appel, ni autre drapeau n'y entre.
     before: &'static str,
     args: &'static str,
 }
@@ -31,13 +32,21 @@ const PURGE_CALLS: [PurgeCall; 2] = [
     PurgeCall {
         marker: "// zaki: destruction autorisée (purge, Unix)",
         call: "unlinkat",
-        before: "letrc=unsafe{libc::",
+        before: "pubfndestroy(element:ElementToDestroy)->io::Result<()>{\
+                 usestd::os::fd::AsRawFd;\
+                 letname=sys::c_name(&element.name)?;\
+                 element.files.still_in_place()?;\
+                 letrc=unsafe{libc::",
         args: "element.files.files.dir.as_raw_fd(),name.as_ptr(),0",
     },
     PurgeCall {
         marker: "// zaki: destruction autorisée (purge, Windows)",
         call: "SetFileInformationByHandle",
-        before: "letok=unsafe{FileSystem::",
+        before: "pubfndestroy(element:ElementToDestroy)->io::Result<()>{\
+                 usestd::os::windows::io::AsRawHandle;\
+                 usewindows_sys::Win32::Storage::FileSystem;\
+                 element.files.still_in_place()?;\
+                 letok=unsafe{FileSystem::",
         args: "element.handle.as_file().as_raw_handle(),\
                FileSystem::FileDispositionInfoEx,\
                std::ptr::from_ref(&FileSystem::FILE_DISPOSITION_INFO_EX{\
@@ -63,6 +72,8 @@ const FORBIDDEN_PREFIXES: &[&str] = &[
     "MoveFile",
     "renamex_np",
     "SYS_rename",
+    "libc::syscall",
+    "link_name",
     "CREATE_ALWAYS",
     "FILE_SUPERSEDE",
     "FILE_OVERWRITE",
@@ -174,7 +185,8 @@ fn purge_call(code: &str, marker_line: usize, allowed: &PurgeCall) -> Option<Ran
         .sum();
     let start = from + code[from..].find(allowed.call)?;
     let compact = |text: &str| -> String { text.split_whitespace().collect() };
-    if compact(&code[from..start]) != allowed.before {
+    let function = code[..start].rfind("pub fn ")?;
+    if function > from || compact(&code[function..start]) != allowed.before {
         return None;
     }
     let after_name = &code[start + allowed.call.len()..];
@@ -472,6 +484,8 @@ fn detector_catches_each_forbidden_call() {
         "use std::fs::rename;",
         "libc::renameat(a, b, c, d);",
         "libc::renamex_np(a, b, 0);",
+        "libc::syscall(263, dir, name, 0);",
+        "#[link_name = \"unlink\"] fn forget(path: *const u8) -> i32;",
         "libc::syscall(libc::SYS_renameat2, a, b, c, d, 0);",
         "MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);",
         "fs::copy(a, b)?;",
@@ -672,6 +686,12 @@ fn any_other_destruction_in_purge_file_is_refused() {
     ));
     refused(source.replace("element.files.files.dir.as_raw_fd()", "libc::AT_FDCWD"));
     refused(source.replace("let rc = unsafe {", "let rc = unsafe { for name in names {"));
+    refused(source.replace(
+        "    let name = sys",
+        "    for name in names {\n let name = sys",
+    ));
+    refused(source.replace("pub fn destroy(", "pub fn wipe("));
+    refused(source.replacen("element.files.still_in_place()?;", "", 1));
     refused(source.replace(", 0)", ", libc::AT_REMOVEDIR)"));
     refused(source.replace(", 0)", ", 0 | libc::AT_REMOVEDIR)"));
     refused(source.replace("FileDispositionInfoEx", "FileRenameInfo"));

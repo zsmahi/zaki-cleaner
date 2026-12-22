@@ -12,7 +12,7 @@ use zaki_domain::{Failure, IgnoreReason, TargetIdentity};
 
 #[cfg(windows)]
 use crate::store::is_link;
-use crate::store::{outcome, volume_of};
+use crate::store::{DirId, dir_id, outcome};
 use crate::{identity, sys};
 
 /// Dossiers ouverts d'une exécution : la quarantaine, l'exécution, puis `files`,
@@ -57,7 +57,7 @@ impl OpenDir {
     }
 
     fn verify(&self, volume: u64) -> io::Result<()> {
-        if volume_of(&self.dir)? != volume {
+        if dir_id(&self.dir)?.volume != volume {
             return Err(self.refused("est sur un autre volume"));
         }
         if !self.is_at_its_path()? {
@@ -95,8 +95,13 @@ impl OpenDir {
 impl VerifiedFiles {
     /// `quarantine` est validée et verrouillée, `execution` est un numéro : seule
     /// `LockedFsQuarantine::verified_files` appelle cette fonction.
-    pub(crate) fn open(quarantine: &Path, execution: &str, volume: u64) -> io::Result<Self> {
+    /// `locked` : l'identité du dossier au moment du verrou.
+    pub(crate) fn open(quarantine: &Path, execution: &str, locked: DirId) -> io::Result<Self> {
+        let volume = locked.volume;
         let quarantine = OpenDir::root(quarantine, volume)?;
+        if dir_id(&quarantine.dir)? != locked {
+            return Err(quarantine.refused("n'est plus le dossier verrouillé"));
+        }
         let execution = quarantine.child(execution, volume)?;
         let files = execution.child(crate::journal_file::FILES, volume)?;
         Ok(Self {
@@ -242,9 +247,9 @@ mod tests {
             mklink.args(["/C", "mklink", "/J"]).arg(&link).arg(&real);
             assert!(mklink.output().unwrap().status.success());
         }
-        let volume = crate::store::volume_at(&real).unwrap();
-        VerifiedFiles::open(&real, "1", volume).unwrap();
-        VerifiedFiles::open(&link, "1", volume).unwrap_err();
+        let locked = dir_id(&sys::open_directory(&real).unwrap()).unwrap();
+        VerifiedFiles::open(&real, "1", locked).unwrap();
+        VerifiedFiles::open(&link, "1", locked).unwrap_err();
     }
 
     /// L'appel système refuse un dossier de lui-même : l'élément est construit ici sans
@@ -256,8 +261,8 @@ mod tests {
         let quarantine = std::fs::canonicalize(dir.path()).unwrap();
         let element = quarantine.join("1/files/1");
         std::fs::create_dir_all(&element).unwrap();
-        let volume = crate::store::volume_at(&quarantine).unwrap();
-        let files = VerifiedFiles::open(&quarantine, "1", volume).unwrap();
+        let locked = dir_id(&sys::open_directory(&quarantine).unwrap()).unwrap();
+        let files = VerifiedFiles::open(&quarantine, "1", locked).unwrap();
         let result = destroy(ElementToDestroy {
             files: &files,
             name: "1".into(),
