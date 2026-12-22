@@ -1,14 +1,50 @@
-//! Garde de la v0.2 : aucun appel qui supprime, remplace ou tronque un fichier
-//! dans les sources (`crates/*/src`), hors des exceptions nommées par un marqueur.
+//! Garde des sources (`crates/*/src`) : aucun appel qui supprime, remplace ou tronque
+//! un fichier, hors de la troncature du journal et, dans `zaki-infra/src/destroy.rs`
+//! seulement, des deux appels de la purge (ADR 0004), chacun nommé par un marqueur.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Seule exception autorisée, sur une ligne `set_len` (tâche 7 du plan v0.2).
 const MARKER: &str = "// zaki: destruction autorisée (troncature du journal)";
 /// Nombre de marqueurs attendus dans l'arbre : 0 avant la tâche 7, 1 ensuite.
 const EXPECTED_MARKERS: usize = 1;
+
+/// Seul fichier où la purge peut détruire.
+const DESTROY_FILE: &str = "crates/zaki-infra/src/destroy.rs";
+/// Appels de `destroy` attendus dans l'arbre : 0 avant la tâche 6 du plan v0.2.1, 1 ensuite.
+const EXPECTED_DESTROY_USES: usize = 0;
+
+/// Appel destructeur permis dans `DESTROY_FILE`, juste après la ligne de son marqueur.
+struct PurgeCall {
+    marker: &'static str,
+    call: &'static str,
+    /// Contrôle des arguments, sans espaces ni virgule finale.
+    accepts: fn(&str) -> bool,
+}
+
+const PURGE_CALLS: [PurgeCall; 2] = [
+    PurgeCall {
+        marker: "// zaki: destruction autorisée (purge, Unix)",
+        call: "unlinkat",
+        accepts: |args| args.rsplit(',').next() == Some("0"),
+    },
+    PurgeCall {
+        marker: "// zaki: destruction autorisée (purge, Windows)",
+        call: "SetFileInformationByHandle",
+        // Texte exact : les drapeaux sont écrits dans l'appel, aucun autre n'y entre.
+        accepts: |args| {
+            args == "element.handle.as_file().as_raw_handle(),\
+                     FileSystem::FileDispositionInfoEx,\
+                     std::ptr::from_ref(&FileSystem::FILE_DISPOSITION_INFO_EX{\
+                     Flags:FileSystem::FILE_DISPOSITION_FLAG_DELETE\
+                     |FileSystem::FILE_DISPOSITION_FLAG_POSIX_SEMANTICS}).cast(),\
+                     size_of::<FileSystem::FILE_DISPOSITION_INFO_EX>()asu32"
+        },
+    },
+];
 
 /// Interdits partout, même suivis d'autres lettres (`remove_dir_all`, `unlinkat`).
 const FORBIDDEN_PREFIXES: &[&str] = &[
@@ -19,6 +55,7 @@ const FORBIDDEN_PREFIXES: &[&str] = &[
     "DeleteFile",
     "RemoveDirectory",
     "FileDispositionInfo",
+    "FILE_DISPOSITION_",
     "DELETE_ON_CLOSE",
     "process::Command",
     "Command::new",
@@ -67,11 +104,40 @@ struct Scan {
     /// Une entrée par ligne fautive : « ligne N : règle ».
     violations: Vec<String>,
     markers: usize,
+    /// Marqueurs de purge, dans l'ordre de `PURGE_CALLS`.
+    purge_markers: [usize; 2],
+    /// Emplois de la fonction `destroy`, appelée ou prise comme valeur.
+    destroy_uses: usize,
 }
 
 fn scan(source: &str) -> Scan {
+    scan_file(source, false)
+}
+
+/// `may_purge` : `source` est `DESTROY_FILE`.
+fn scan_file(source: &str, may_purge: bool) -> Scan {
     let mut found = BTreeMap::new();
-    let code = production_code(&code_only(source), &mut found);
+    let mut code = production_code(&code_only(source), &mut found);
+    let destroy_uses = destroy_uses(&code);
+    let purge_markers = PURGE_CALLS.map(|allowed| {
+        let lines = source.lines().enumerate();
+        let marked: Vec<usize> = lines
+            .filter(|(_, raw)| raw.contains(allowed.marker))
+            .map(|(index, _)| index + 1)
+            .collect();
+        for &line in &marked {
+            match purge_call(&code, line, &allowed).filter(|_| may_purge) {
+                Some(span) => {
+                    let blank = blanked(&code[span.clone()]);
+                    code.replace_range(span, &blank);
+                }
+                None => {
+                    found.insert(line, "marqueur de purge sans l'appel permis".to_owned());
+                }
+            }
+        }
+        marked.len()
+    });
     let raw_lines: Vec<&str> = source.lines().collect();
     let mut markers = 0;
     for (index, line) in code.lines().enumerate() {
@@ -92,7 +158,48 @@ fn scan(source: &str) -> Scan {
             .map(|(line, rule)| format!("ligne {line} : {rule}"))
             .collect(),
         markers,
+        purge_markers,
+        destroy_uses,
     }
+}
+
+/// Étendue de l'appel permis, arguments compris, s'il est la première instruction
+/// après la ligne `marker_line` (comptée à partir de 1).
+fn purge_call(code: &str, marker_line: usize, allowed: &PurgeCall) -> Option<Range<usize>> {
+    let from: usize = code
+        .split_inclusive('\n')
+        .take(marker_line)
+        .map(str::len)
+        .sum();
+    let start = from + code[from..].find(allowed.call)?;
+    if code[from..start].contains([';', '}']) || !is_word_at(code, start, allowed.call.len()) {
+        return None;
+    }
+    let after_name = &code[start + allowed.call.len()..];
+    let args = call_arguments(after_name)?;
+    let compact: String = args.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact = compact.replace(",}", "}");
+    if !(allowed.accepts)(compact.strip_suffix(',').unwrap_or(&compact)) {
+        return None;
+    }
+    let args_start = args.as_ptr() as usize - code.as_ptr() as usize;
+    Some(start..args_start + args.len())
+}
+
+/// Emplois du mot `destroy`, hors de sa définition, du module de ce nom et des imports.
+fn destroy_uses(code: &str) -> usize {
+    code.match_indices("destroy")
+        .filter(|(start, name)| is_word_at(code, *start, name.len()))
+        .filter(|(start, name)| {
+            let before = code[..*start].trim_end();
+            let after = code[start + name.len()..].trim_start();
+            let statement = &before[before.rfind([';', '}']).map_or(0, |end| end + 1)..];
+            let declared = ["fn", "mod"].iter().any(|word| {
+                before.ends_with(word) && is_word_at(code, before.len() - word.len(), word.len())
+            });
+            !declared && !after.starts_with("::") && !contains_word(statement, "use")
+        })
+        .count()
 }
 
 fn line_of(text: &str, offset: usize) -> usize {
@@ -511,12 +618,94 @@ fn marker_outside_set_len_is_a_violation() {
     assert_eq!(scan(&source).violations.len(), 1);
 }
 
-#[test]
-fn no_destructive_call_in_sources() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// Le vrai `destroy.rs`, dont les auto-tests font varier le texte.
+fn purge_source() -> String {
+    let source = fs::read_to_string(workspace().join(DESTROY_FILE)).unwrap();
+    source.replace("\r\n", "\n")
+}
+
+fn workspace() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
-        .expect("racine du workspace");
+        .expect("racine du workspace")
+}
+
+#[test]
+fn purge_calls_are_accepted_in_their_file_only() {
+    let source = purge_source();
+    let allowed = scan_file(&source, true);
+    assert!(allowed.violations.is_empty(), "{:?}", allowed.violations);
+    assert_eq!(allowed.purge_markers, [1, 1]);
+    assert!(scan_file(&source, false).violations.len() >= 4);
+}
+
+#[test]
+fn any_other_destruction_in_purge_file_is_refused() {
+    let source = purge_source();
+    let refused = |changed: String| {
+        assert_ne!(changed, source, "variante sans effet");
+        assert!(
+            !scan_file(&changed, true).violations.is_empty(),
+            "{changed}"
+        );
+    };
+    // Un second appel, avec ou sans marqueur loin de lui.
+    refused(format!(
+        "{source}fn f() {{ libc::unlinkat(fd, name, 0); }}\n"
+    ));
+    refused(source.replace("0) };", "0); libc::unlinkat(fd, name, 0) };"));
+    refused(source.replace("let rc", "other(); let rc"));
+    refused(source.replace(
+        "SetFileInformationByHandle(",
+        "SetFileInformationByHandle; f(",
+    ));
+    refused(source.replace(", 0)", ", libc::AT_REMOVEDIR)"));
+    refused(source.replace(", 0)", ", 0 | libc::AT_REMOVEDIR)"));
+    refused(source.replace("FileDispositionInfoEx", "FileRenameInfo"));
+    refused(source.replace("from_ref(&", "from_ref(&other, &"));
+    for call in [
+        "std::fs::remove_file(p)",
+        "file.set_len(0)",
+        "libc::rmdir(p)",
+    ] {
+        refused(format!("{source}fn f() {{ {call}; }}\n"));
+    }
+    for flag in [
+        "IGNORE_READONLY_ATTRIBUTE",
+        "ON_CLOSE",
+        "FORCE_IMAGE_SECTION_CHECK",
+    ] {
+        let posix = "FILE_DISPOSITION_FLAG_POSIX_SEMANTICS";
+        let other = format!("FILE_DISPOSITION_FLAG_{flag}");
+        refused(source.replace(posix, &format!("{posix} | FileSystem::{other}")));
+        refused(source.replace(posix, &other));
+        refused(format!("{source}const F: u32 = {other};\n"));
+    }
+    refused(source.replace(
+        "FILE_DISPOSITION_FLAG_DELETE",
+        "FILE_DISPOSITION_FLAG_DELETE | 16",
+    ));
+}
+
+#[test]
+fn every_use_of_destroy_is_counted() {
+    let uses = |source: &str| scan(source).destroy_uses;
+    assert_eq!(
+        uses("mod destroy;\npub use destroy::{destroy, Shown};\n"),
+        0
+    );
+    assert_eq!(uses("pub fn destroy(e: E) -> R { ok }\n"), 0);
+    assert_eq!(
+        uses("fn f() { destroy(e)?; crate::destroy::destroy(e) }"),
+        2
+    );
+    assert_eq!(uses("fn f() { let g = destroy; items.map(destroy); }"), 2);
+}
+
+#[test]
+fn destruction_only_in_purge() {
+    let workspace = workspace();
     let mut files = Vec::new();
     for krate in fs::read_dir(workspace.join("crates")).unwrap() {
         let krate = krate.unwrap().path();
@@ -529,9 +718,15 @@ fn no_destructive_call_in_sources() {
     assert!(files.len() > 10, "sources introuvables : {files:?}");
     let mut violations = Vec::new();
     let mut markers = 0;
+    let mut purge_markers = [0, 0];
+    let mut destroy_uses = 0;
+    let destroy_file = workspace.join(DESTROY_FILE);
     for file in &files {
-        let scan = scan(&fs::read_to_string(file).unwrap());
+        let scan = scan_file(&fs::read_to_string(file).unwrap(), *file == destroy_file);
         markers += scan.markers;
+        purge_markers[0] += scan.purge_markers[0];
+        purge_markers[1] += scan.purge_markers[1];
+        destroy_uses += scan.destroy_uses;
         violations.extend(
             scan.violations
                 .into_iter()
@@ -540,6 +735,8 @@ fn no_destructive_call_in_sources() {
     }
     assert!(violations.is_empty(), "{violations:#?}");
     assert_eq!(markers, EXPECTED_MARKERS);
+    assert_eq!(purge_markers, [1, 1], "un marqueur par famille de systèmes");
+    assert_eq!(destroy_uses, EXPECTED_DESTROY_USES);
 }
 
 fn collect_rs(dir: &Path, files: &mut Vec<PathBuf>) {

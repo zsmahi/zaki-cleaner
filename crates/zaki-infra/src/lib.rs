@@ -1,12 +1,13 @@
 //! Adaptateurs système de Zaki Cleaner : lecture du disque et de l'environnement.
 //!
-//! `unsafe` n'est permis que dans `sys`, fonction par fonction, avec un
-//! commentaire `SAFETY` par bloc.
+//! `unsafe` n'est permis que dans `sys` et `destroy`, fonction par fonction, avec
+//! un commentaire `SAFETY` par bloc.
 
 #![deny(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod crc32;
+mod destroy;
 mod env;
 mod fs;
 /// Lecture de l'identité, partagée par le scan et l'exécution. Publique pour les canaris.
@@ -28,6 +29,8 @@ pub use quarantine::{FsQuarantine, LockedFsQuarantine};
 // Pièces de `FsQuarantine`, publiques pour les tests d'intégration seulement : la
 // CLI passe par `FsQuarantine` et les cas d'usage, qui tiennent le verrou et la
 // réconciliation. Cachées de la documentation.
+#[doc(hidden)]
+pub use destroy::{ElementToDestroy, Shown, VerifiedFiles, destroy};
 #[doc(hidden)]
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
 #[doc(hidden)]

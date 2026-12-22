@@ -515,7 +515,7 @@ fn seen(candidate: io::Result<Candidate>) -> io::Result<Seen> {
 
 /// Erreur système en issue : disparue ou changée, la cible est ignorée ; verrou,
 /// droits, autre volume, place prise : échec explicite.
-fn outcome(error: io::Error) -> Outcome {
+pub(crate) fn outcome(error: io::Error) -> Outcome {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
@@ -557,13 +557,13 @@ pub(crate) fn volume_at(path: &Path) -> io::Result<u64> {
 }
 
 #[cfg(unix)]
-fn volume_of(dir: &File) -> io::Result<u64> {
+pub(crate) fn volume_of(dir: &File) -> io::Result<u64> {
     use std::os::unix::fs::MetadataExt;
     Ok(dir.metadata()?.dev())
 }
 
 #[cfg(windows)]
-fn volume_of(dir: &File) -> io::Result<u64> {
+pub(crate) fn volume_of(dir: &File) -> io::Result<u64> {
     Ok(sys::file_id_info(dir)?.0)
 }
 

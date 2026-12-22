@@ -4,17 +4,20 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
-- `docs/plans/v0.2.md` : plan de la v0.2, close (tag `v0.2.0`). La v0.2.x n'est pas commencée.
+- `docs/plans/v0.2.1.md` : plan en cours ; `docs/plans/v0.2.md` : close (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
-- v0.2 : aucun contenu n'est perdu. Ni suppression, ni purge, ni élévation de privilèges.
+- v0.2.1 : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule
+  destruction est celle d'un élément affiché, confirmé par « purger », relu juste avant et
+  inchangé : un fichier à la fois, jamais un dossier. Elle n'existe que dans
+  `zaki-infra/src/destroy.rs` (test `destruction_only_in_purge`). Aucune élévation de privilèges.
   Un original ne quitte sa place que par un renommage sans écrasement vers la quarantaine,
-  sur le même volume ; une restauration n'écrase jamais rien. Aucun appel qui supprime,
-  remplace ou tronque un fichier, hors de la troncature du journal
-  (test `no_destructive_call_in_sources`).
+  sur le même volume ; une restauration n'écrase jamais rien. Seule troncature : celle du journal.
+- L'agent ne lance jamais `zaki purge` sur la machine de l'utilisateur, et ne tape jamais
+  « purger » ni « oui » à sa place.
 - Aucun test ne touche autre chose qu'un répertoire temporaire créé par le test.
-- Aucun test ne lance `zaki clean` ni `zaki restore` sur le vrai système, sauf l'essai de
+- Aucun test ne lance `zaki clean`, `zaki restore` ni `zaki purge` sur le vrai système, sauf l'essai de
   bout en bout `.github/scripts/e2e-windows.ps1`, qui ne tourne que sur le runner Windows de la CI.
 - `zaki-domain` ne dépend que de la bibliothèque standard.
 - Pas de Tokio ni de Rayon sans besoin mesuré.

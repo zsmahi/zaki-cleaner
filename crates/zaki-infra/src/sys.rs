@@ -99,7 +99,7 @@ pub fn fd_path(file: &File) -> io::Result<std::path::PathBuf> {
 }
 
 #[cfg(unix)]
-fn c_name(name: &OsStr) -> io::Result<std::ffi::CString> {
+pub(crate) fn c_name(name: &OsStr) -> io::Result<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
     one_component(name)?;
     std::ffi::CString::new(name.as_bytes())

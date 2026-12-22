@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use zaki_application::{Execution, LockedQuarantine, Quarantine, QuarantineUnavailable};
 
+use crate::destroy::VerifiedFiles;
 use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
 use crate::store::{FsQuarantineStore, prepare_store, volume_at};
 
@@ -18,6 +19,7 @@ pub struct FsQuarantine;
 #[derive(Debug)]
 pub struct LockedFsQuarantine {
     dir: PathBuf,
+    volume: u64,
     _lock: QuarantineLock,
 }
 
@@ -38,10 +40,23 @@ impl Quarantine for FsQuarantine {
             LockError::Locked => QuarantineUnavailable::Locked,
             LockError::Io(error) => QuarantineUnavailable::Io(error.to_string()),
         })?;
+        let volume =
+            volume_at(dir).map_err(|error| QuarantineUnavailable::Io(error.to_string()))?;
         Ok(LockedFsQuarantine {
             dir: dir.into(),
+            volume,
             _lock: lock,
         })
+    }
+}
+
+impl LockedFsQuarantine {
+    /// Ouvre et vérifie les dossiers de l'exécution `name`, un niveau à la fois.
+    #[doc(hidden)]
+    pub fn verified_files(&self, name: &str) -> io::Result<VerifiedFiles> {
+        execution_number(name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exécution inconnue"))?;
+        VerifiedFiles::open(&self.dir, name, self.volume)
     }
 }
 
