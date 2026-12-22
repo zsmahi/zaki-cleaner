@@ -470,6 +470,50 @@ fn freed_space_counts_only_confirmed_single_link_files() {
     assert_eq!(report.freed_bytes(), 1010);
 }
 
+/// Disparu ou remplacé par un dossier pendant la question : introuvable ou substitut,
+/// donc un échec, comme à l'affichage ; les autres sont purgés.
+#[test]
+fn gone_or_replaced_after_display_is_a_failure() {
+    let log = Log::default();
+    let (quarantine, disk) = three(&log);
+    let prepared = prepare(&&quarantine, None).unwrap();
+    disk.borrow_mut().quarantine.remove(&0);
+    disk.borrow_mut().quarantine.remove(&1);
+    disk.borrow_mut().substitutes.insert(1);
+    let report = approve_and_purge(prepared);
+    assert!(
+        matches!(
+            results(&report)[..],
+            [
+                PurgeResult::Failed(_),
+                PurgeResult::Failed(_),
+                PurgeResult::Purged { .. }
+            ]
+        ),
+        "{report:?}"
+    );
+    assert!(report.has_failure() && report.stopped.is_none(), "code 3");
+    assert!(disk.borrow().substitutes.contains(&1));
+}
+
+/// Une approbation ne vaut que pour ce qui vient d'être montré : périmée, elle
+/// n'écrit rien, et le journal reste lisible.
+#[test]
+fn stale_approval_writes_and_destroys_nothing() {
+    let log = Log::default();
+    let (quarantine, disk) = three(&log);
+    let mut shown = prepare(&&quarantine, None).unwrap();
+    let approved = shown.plan.take().unwrap().approve();
+    drop(shown);
+    restore("1", Some(&[0]), &FakeEnv { now: now() }, &&quarantine).unwrap();
+    let before = records(&quarantine);
+    let report = purge(prepare(&&quarantine, None).unwrap(), approved);
+    assert_eq!(results(&report), vec![PurgeResult::NotStarted; 3]);
+    assert!(report.has_failure());
+    assert_eq!(records(&quarantine), before);
+    assert_eq!(disk.borrow().quarantine.len(), 2);
+}
+
 /// Une approbation ne vaut que pour l'exécution montrée.
 #[test]
 fn approval_of_another_execution_destroys_nothing() {

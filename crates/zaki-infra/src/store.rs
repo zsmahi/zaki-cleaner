@@ -485,8 +485,7 @@ impl QuarantineStore for FsQuarantineStore {
         Ok(())
     }
 
-    /// Identité, liens et place lus sur la même ouverture ; les dossiers sont
-    /// vérifiés après, comme pour `seen_in_quarantine`.
+    /// Les dossiers sont vérifiés après la lecture, comme pour `seen_in_quarantine`.
     fn inspect(&self, item: u64) -> io::Result<Inspected> {
         let path = self.path_in_quarantine(item);
         #[cfg(unix)]

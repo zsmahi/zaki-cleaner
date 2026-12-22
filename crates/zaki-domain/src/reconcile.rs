@@ -82,7 +82,7 @@ pub enum ElementStatus {
     Restored,
     Missing,
     /// Un substitut (dossier, lien, jonction) déplacé à la place de la cible, que
-    /// l'outil ne restaure pas et qu'aucune purge ne supprime sans confirmation.
+    /// l'outil ne restaure ni ne purge : à traiter à la main.
     KeptSubstitute,
     /// Purge prévue, sans issue : à réconcilier. `identity` : celle de l'élément en
     /// quarantaine, qu'il retrouve si la purge n'a pas eu lieu.

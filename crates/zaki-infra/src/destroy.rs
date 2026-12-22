@@ -15,8 +15,8 @@ use crate::store::is_link;
 use crate::store::{DirId, dir_id, outcome};
 use crate::{identity, sys};
 
-/// Dossiers ouverts d'une exécution, pour toute commande qui lit ou touche `files` : la quarantaine, l'exécution, puis `files`,
-/// chacun ouvert sans suivre de lien, sur le volume de la quarantaine, et dont le
+/// Dossiers ouverts d'une exécution, pour toute commande qui lit ou touche `files` : la
+/// quarantaine, l'exécution, puis `files`, chacun ouvert sans suivre de lien, sur le volume de la quarantaine, et dont le
 /// chemin réel est celui attendu. Windows : tenus sans partage en suppression, ni eux
 /// ni leurs ancêtres ne peuvent être renommés ou remplacés ; un dossier vidé peut
 /// encore devenir une jonction sur place, ce que la vérification et le chemin réel de
@@ -166,7 +166,8 @@ impl<'a> ElementToDestroy<'a> {
         Self::open_in(files, shown)
     }
 
-    /// Place sur le disque, lue sur l'élément ouvert.
+    /// Place sur le disque : Windows, lue sur l'élément ouvert ; Unix, sur son nom dans
+    /// `files` ouvert.
     pub(crate) fn allocated(&self) -> io::Result<u64> {
         #[cfg(unix)]
         {

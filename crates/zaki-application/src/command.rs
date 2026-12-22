@@ -212,7 +212,7 @@ fn with_paths(
                 origin: origin(item)?,
                 in_quarantine: store.path_in_quarantine(item),
                 not_a_file: matches!(record, Record::PurgeNotExecuted { .. })
-                    && !matches!(store.seen_in_quarantine(item), Ok(Seen::File(_))),
+                    && matches!(store.seen_in_quarantine(item), Ok(Seen::NotAFile)),
                 record,
             })
         })

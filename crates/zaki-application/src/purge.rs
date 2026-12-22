@@ -64,6 +64,8 @@ pub struct PreparedPurge<Q: Quarantine> {
     pub plan: Option<PurgePlan>,
     pub excluded: Vec<ExcludedItem>,
     explicit: bool,
+    /// Copie du plan montré : seule son approbation est acceptée.
+    shown: Vec<PurgeEntry>,
     execution: OpenedExecution<Q>,
     // En dernier : le verrou est rendu après la fermeture de l'exécution.
     _locked: Q::Locked,
@@ -187,9 +189,10 @@ pub fn prepare_purge<Q: Quarantine>(
     }
     Ok(PreparedPurge {
         reconciled,
-        plan: PurgePlan::new(execution.name.clone(), entries),
         excluded,
         explicit: items.is_some(),
+        shown: entries.clone(),
+        plan: PurgePlan::new(execution.name.clone(), entries),
         execution,
         _locked,
     })
@@ -254,10 +257,11 @@ pub fn purge<Q: Quarantine>(prepared: PreparedPurge<Q>, approved: ApprovedPurge)
         plan: _,
         excluded,
         explicit,
+        shown,
         mut execution,
     } = prepared;
-    let mut stop = if approved.execution() != execution.name {
-        Some(io::Error::other("approbation d'une autre exécution"))
+    let mut stop = if approved.execution() != execution.name || approved.entries() != shown {
+        Some(io::Error::other("approbation d'un autre plan de purge"))
     } else if execution.records.contains(&Record::SchemaRaised) {
         None
     } else {
@@ -319,10 +323,19 @@ fn purge_one<S: QuarantineStore>(
                 return undecided(error);
             }
             match outcome {
-                Outcome::Ignored(reason) => {
-                    (PurgeResult::Ignored(reason), Record::PurgeIgnored { item })
-                }
                 Outcome::Failed(reason) => failed(reason),
+                // Ignoré : toujours un fichier en quarantaine. Introuvable ou
+                // substitut : un échec, comme à l'affichage.
+                Outcome::Ignored(reason) => match store.seen_in_quarantine(item) {
+                    Ok(Seen::File(_)) => {
+                        (PurgeResult::Ignored(reason), Record::PurgeIgnored { item })
+                    }
+                    Ok(Seen::Nothing) => failed(Failure::Io("introuvable en quarantaine".into())),
+                    Ok(Seen::NotAFile) => failed(Failure::Io(
+                        "un dossier ou un lien a pris sa place en quarantaine".into(),
+                    )),
+                    Err(error) => return undecided(error),
+                },
             }
         }
         Ok(element) => {

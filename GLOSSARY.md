@@ -95,6 +95,10 @@ _À éviter_ : corbeille, suppression douce
 Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui sert aussi d'historique ; lu depuis le disque, il n'est jamais cru sans revérification.
 _À éviter_ : log, rapport d'exécution, historique (comme objet distinct)
 
+**Purge prévue** :
+Intention de détruire un élément, notée au journal avant sa destruction ; après un arrêt, la réconciliation note « constaté » si l'élément n'est plus là, sinon « non exécutée ».
+_À éviter_ : purge en cours, purge commencée
+
 **Réconciliation** :
 Remise en accord du journal avec le disque après un arrêt ; elle n'ajoute que des enregistrements, ne déplace ni ne détruit aucun fichier, et ne continue aucun plan.
 _À éviter_ : reprise, rejeu, récupération
@@ -105,6 +109,7 @@ _À éviter_ : vidage, nettoyage final
 
 **Plan de purge** :
 Sélection immuable d'éléments en quarantaine d'une même exécution, tels qu'ils ont été affichés ; rien d'autre n'est détruit.
+_En code_ : `PurgePlan`
 _À éviter_ : liste de purge, plan de suppression
 
 **Plan de purge approuvé** :
@@ -133,7 +138,7 @@ Fichier déplacé par une exécution, numéroté, avec son chemin d'origine, son
 _À éviter_ : fichier en quarantaine (ambigu avec le contenu seul), entrée
 
 **Substitut conservé** :
-Dossier, lien ou jonction qui a pris la place d'une cible entre sa vérification et son déplacement, déplacé en quarantaine sans pouvoir être remis ; conservé, ni restauré ni purgé par l'outil, à traiter à la main.
+Dossier, lien ou jonction trouvé en quarantaine à la place d'un fichier : il a pris la place d'une cible entre sa vérification et son déplacement, sans pouvoir être remis, ou celle d'un élément en quarantaine ; conservé, ni restauré ni purgé par l'outil, à traiter à la main.
 _À éviter_ : élément introuvable, élément perdu, élément modifié
 
 **Action ignorée** :

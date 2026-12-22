@@ -378,7 +378,12 @@ impl QuarantineStore for FakeStore {
         let disk = self.disk.borrow();
         let links = disk.links.get(&shown.item).copied().unwrap_or(1);
         let same = disk.quarantine.get(&shown.item) == Some(&shown.identity);
+        let vanished =
+            !disk.quarantine.contains_key(&shown.item) && !disk.substitutes.contains(&shown.item);
         drop(disk);
+        if vanished {
+            return Err(Outcome::Ignored(IgnoreReason::Vanished));
+        }
         if !same || links != shown.links {
             return Err(Outcome::Ignored(IgnoreReason::Changed));
         }

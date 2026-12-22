@@ -100,7 +100,7 @@ fn refusal(refused: &ExecutionRefused) -> String {
         ExecutionRefused::Unavailable(error) => unavailable(error),
         ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
         ExecutionRefused::Unreadable(reason) => {
-            format!("Exécution non restaurable, journal illisible : {reason}")
+            format!("Exécution non restaurable, illisible : {reason}")
         }
         ExecutionRefused::NotReconciled => "Exécution non réconciliée".into(),
         ExecutionRefused::UnknownElements(items) => {
@@ -136,7 +136,7 @@ fn result(result: &RestoreResult, in_quarantine: &std::path::Path) -> String {
             | ElementStatus::PurgePending { .. },
         ) => "en attente de réconciliation, non restauré".into(),
         RestoreResult::NotRestorable(ElementStatus::Purged { .. }) => {
-            "purgé, ne peut plus être rendu".into()
+            "purgé, ne peut plus être restauré".into()
         }
         RestoreResult::NotRestorable(
             ElementStatus::NotMoved | ElementStatus::Restored | ElementStatus::InQuarantine { .. },
