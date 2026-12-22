@@ -68,6 +68,19 @@ impl Environment for TestEnvironment {
     }
 }
 
+/// Un processus lancé par un test hérite, entre `fork` et `exec`, des descripteurs
+/// ouverts des autres tests du même binaire ; sous Unix, le verrou de la
+/// quarantaine (`flock`) suit le descripteur et survit un instant à sa fermeture
+/// ici (constaté sur la CI macOS, run 22). Un test qui lance un processus, et un
+/// test qui prend le verrou pour le reprendre ensuite, tiennent ce garde.
+static SPAWNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub fn no_spawn() -> std::sync::MutexGuard<'static, ()> {
+    SPAWNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Lien de dossier : symbolique sous Unix, jonction sous Windows (sans droits
 /// d'administrateur).
 #[cfg(unix)]

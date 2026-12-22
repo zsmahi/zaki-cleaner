@@ -419,7 +419,14 @@ fn clean_with<Q: zaki_application::Quarantine>(
 ) -> zaki_application::CleanReport {
     let rules = zaki_application::builtin_rules().unwrap();
     let scanned_at = std::time::SystemTime::now();
+    let _no_spawn = support::no_spawn();
     zaki_application::clean(plan, &rules, &bench.env(), quarantine, scanned_at).unwrap()
+}
+
+/// `list`, sans processus lancé pendant qu'il tient le verrou.
+fn list(bench: &Bench) -> zaki_application::Listing {
+    let _no_spawn = support::no_spawn();
+    zaki_application::list(&bench.env(), &FsQuarantine).unwrap()
 }
 
 #[test]
@@ -490,7 +497,7 @@ fn unreadable_execution_is_listed_as_such() {
     // Des noms qui ne sont pas des exécutions sont laissés de côté.
     fs::create_dir(bench.quarantine().join("01")).unwrap();
     fs::write(bench.quarantine().join("7"), b"").unwrap();
-    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    let listing = list(&bench);
     assert_eq!(listing.executions.len(), 1);
     assert_eq!(
         listing.executions[0].elements,
@@ -616,6 +623,7 @@ fn execute_until_killed() {
 fn killed_process_then_reconcile() {
     use std::io::{BufRead, BufReader};
     let bench = bench();
+    let spawning = support::no_spawn();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "execute_until_killed",
@@ -628,6 +636,7 @@ fn killed_process_then_reconcile() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    drop(spawning);
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
     while !line.contains("PLANNED") {
@@ -641,7 +650,7 @@ fn killed_process_then_reconcile() {
     child.kill().unwrap();
     child.wait().unwrap();
 
-    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    let listing = list(&bench);
     let reconciled = listing.reconciled[0].outcome.as_ref().unwrap();
     assert_eq!(reconciled.len(), 1, "{reconciled:?}");
     assert_eq!(

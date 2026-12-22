@@ -7,6 +7,9 @@ use std::process::{Child, Command, Stdio};
 
 use zaki_infra::{LockError, QuarantineLock};
 
+mod support;
+use support::no_spawn;
+
 /// Sonde : tient le verrou de `ZAKI_TEST_STORE`, l'annonce, puis attend sur son
 /// entrée standard. Lancée par les tests de ce fichier.
 #[test]
@@ -24,6 +27,7 @@ fn hold_lock_until_stdin_closes() {
 /// Lance la sonde et attend qu'elle tienne le verrou. Sa sortie reste ouverte :
 /// la fermer ferait échouer ses dernières écritures.
 fn spawn_holder(store: &Path) -> (Child, BufReader<std::process::ChildStdout>) {
+    let _spawning = no_spawn();
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "hold_lock_until_stdin_closes",
@@ -72,6 +76,7 @@ fn lock_released_when_process_dies() {
 
 #[test]
 fn lock_is_exclusive_within_one_process() {
+    let _no_spawn = no_spawn();
     let store = tempfile::tempdir().unwrap();
     let held = QuarantineLock::acquire(store.path()).unwrap();
     assert!(matches!(
