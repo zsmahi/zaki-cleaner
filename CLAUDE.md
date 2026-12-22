@@ -4,7 +4,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
-- Aucun plan en cours. Closes : `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
+- Plan en cours : `docs/plans/v0.2.2.md` (caches de développement). Clos : `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
@@ -16,6 +16,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
   sur le même volume ; une restauration n'écrase jamais rien. Seule troncature : celle du journal.
 - L'agent ne lance jamais `zaki purge` sur la machine de l'utilisateur, et ne tape jamais
   « purger » ni « oui » à sa place.
+- v0.2.2 : aucun essai sur les vrais caches de l'utilisateur, `zaki scan` compris, avant son accord (arrêt 4 du plan).
 - Aucun test ne touche autre chose qu'un répertoire temporaire créé par le test.
 - Aucun test ne lance `zaki clean`, `zaki restore` ni `zaki purge` sur le vrai système, sauf l'essai de
   bout en bout `.github/scripts/e2e-windows.ps1`, qui ne tourne que sur le runner Windows de la CI.

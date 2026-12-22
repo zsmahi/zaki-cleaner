@@ -52,7 +52,7 @@ _En code_ : `RiskLevel`
 _À éviter_ : danger, criticité
 
 **Action proposée** :
-Ce que la règle ferait d'un constat : suppression (caches régénérables seulement) ou quarantaine.
+Ce que la règle ferait d'un constat : la quarantaine, caches compris. La suppression existe dans le format des règles, mais tout plan qui en contient une est refusé.
 _En code_ : `ProposedAction`
 _À éviter_ : opération, traitement
 
@@ -64,6 +64,10 @@ _À éviter_ : espace libéré (réservé à l'espace effectivement rendu après
 Fait anormal signalé pendant le scan sans l'arrêter : dossier illisible, fichier disparu, date dans le futur, racine refusée.
 _En code_ : `ScanIssue` ; `EvaluationIssue` pour un problème relevé en évaluant un candidat
 _À éviter_ : erreur (sauf quand le scan s'arrête), avertissement
+
+**Règle écartée** :
+Règle non appliquée parce que son cache est absent, déplacé par une variable d'environnement ou atteint par un lien ; signalée, sans empêcher les autres règles.
+_À éviter_ : racine refusée (qui empêche tout plan), règle désactivée
 
 **Rapport de scan** :
 Ensemble trié des constats et des problèmes d'un scan.
@@ -82,7 +86,7 @@ _En code_ : `ProtectedPaths`
 _À éviter_ : exclusions, dossiers interdits
 
 **Racine refusée** :
-Racine écartée avant tout parcours, parce qu'introuvable, absente de la liste blanche ou protégée, ou parce que la liste protégée est invalide.
+Racine écartée avant tout parcours, parce qu'introuvable (dossier temporaire seulement ; pour un cache, voir « règle écartée »), absente de la liste blanche ou protégée, ou parce que la liste protégée est invalide.
 _À éviter_ : racine invalide, racine bloquée
 
 ### Exécution (à partir de la v0.2)
@@ -120,6 +124,10 @@ _À éviter_ : plan approuvé (réservé au nettoyage), purge validée
 **Plan de nettoyage** :
 Sélection immuable de constats, soumise à l'utilisateur.
 _À éviter_ : sélection, liste d'actions
+
+**Résumé du plan** :
+Nombre de fichiers, taille et place sur le disque par règle, affichés avant la confirmation d'un grand plan ; la liste complète, tirée du même plan, reste consultable.
+_À éviter_ : aperçu, estimation
 
 **Plan approuvé** :
 Plan de nettoyage confirmé par l'utilisateur avec le mot « oui » ; seule entrée acceptée par l'exécution. Pour une purge, voir « plan de purge approuvé ».
