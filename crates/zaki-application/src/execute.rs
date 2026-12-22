@@ -31,8 +31,8 @@ pub enum ItemResult {
     KeptSubstitute {
         in_quarantine: PathBuf,
     },
-    /// Déplacé, mais illisible en quarantaine : laissé prévu, sans issue, pour
-    /// qu'une réconciliation tranche sur un disque lisible.
+    /// Déplacé, mais non confirmé (dossiers non synchronisés, ou quarantaine
+    /// illisible) : laissé prévu, sans issue, pour qu'une réconciliation tranche.
     Undecided,
     /// Pas traité : l'exécution s'était arrêtée.
     NotStarted,
@@ -158,24 +158,29 @@ fn process<S: QuarantineStore>(
     env: &impl Environment,
     store: &S,
 ) -> Processed {
-    let recorded = |result, record, quarantined_bytes, stop| Processed {
+    let recorded = |result, record, quarantined_bytes| Processed {
         result,
         record: Some(record),
         quarantined_bytes,
-        stop,
+        stop: Ok(()),
+    };
+    // Rien n'est décidé ni écrit : l'élément reste prévu et tout s'arrête.
+    let undecided = |error| Processed {
+        result: ItemResult::Undecided,
+        record: None,
+        quarantined_bytes: 0,
+        stop: Err(error),
     };
     let not_moved = |outcome: Outcome| match outcome {
         Outcome::Ignored(reason) => recorded(
             ItemResult::Ignored(reason),
             Record::Ignored { item, reason },
             0,
-            Ok(()),
         ),
         Outcome::Failed(reason) => recorded(
             ItemResult::Failed(reason.clone()),
             Record::Failed { item, reason },
             0,
-            Ok(()),
         ),
     };
     let target = match verify(finding, rules, env, store) {
@@ -186,40 +191,34 @@ fn process<S: QuarantineStore>(
         Ok(moved) => moved,
         Err(outcome) => return not_moved(outcome),
     };
-    let synced = store.sync_dirs(&moved);
-    // Illisible (antivirus, droits) : rien n'est décidé ni écrit ; l'élément
-    // reste prévu et tout s'arrête. Jamais « introuvable » sans avoir lu.
+    // Non synchronisé, le déplacement n'est peut-être pas durable : comme à la
+    // restauration, aucune issue n'est écrite.
+    if let Err(error) = store.sync_dirs(&moved) {
+        return undecided(error);
+    }
+    // Illisible (antivirus, droits) : jamais « introuvable » sans avoir lu.
     let seen = match store.seen_in_quarantine(item) {
         Ok(seen) => seen,
-        Err(error) => {
-            return Processed {
-                result: ItemResult::Undecided,
-                record: None,
-                quarantined_bytes: 0,
-                stop: Err(error),
-            };
-        }
+        Err(error) => return undecided(error),
     };
     if seen == Seen::File(finding.identity.clone()) {
         let size = finding.identity.size;
-        return recorded(ItemResult::Done, Record::Done { item }, size, synced);
+        return recorded(ItemResult::Done, Record::Done { item }, size);
     }
     match (store.move_back(moved), seen) {
-        (Ok(()), _) => recorded(ItemResult::PutBack, Record::PutBack { item }, 0, synced),
+        (Ok(()), _) => recorded(ItemResult::PutBack, Record::PutBack { item }, 0),
         (Err(_), Seen::File(identity)) => {
             let size = identity.size;
             let record = Record::KeptModified { item, identity };
-            recorded(ItemResult::KeptModified, record, size, synced)
+            recorded(ItemResult::KeptModified, record, size)
         }
         (Err(_), Seen::NotAFile) => {
             let in_quarantine = store.path_in_quarantine(item);
             let result = ItemResult::KeptSubstitute { in_quarantine };
-            recorded(result, Record::KeptSubstitute { item }, 0, synced)
+            recorded(result, Record::KeptSubstitute { item }, 0)
         }
         // Rien en quarantaine, et rien remis.
-        (Err(_), Seen::Nothing) => {
-            recorded(ItemResult::Missing, Record::Missing { item }, 0, synced)
-        }
+        (Err(_), Seen::Nothing) => recorded(ItemResult::Missing, Record::Missing { item }, 0),
     }
 }
 

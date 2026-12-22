@@ -482,8 +482,10 @@ fn journal_failure_stops_everything() {
     }
 }
 
+/// Dossiers non synchronisés : le déplacement n'est peut-être pas durable. Pas
+/// de `Done` : l'élément reste prévu, tout s'arrête, la réconciliation tranche.
 #[test]
-fn sync_failure_stops_everything() {
+fn sync_failure_leaves_item_planned_and_stops() {
     let log = Log::default();
     let mut store = FakeStore::new(&log, &FILES);
     store.sync_fails = true;
@@ -492,13 +494,17 @@ fn sync_failure_stops_everything() {
     assert_eq!(
         results(&report),
         vec![
-            ItemResult::Done,
+            ItemResult::Undecided,
             ItemResult::NotStarted,
             ItemResult::NotStarted
         ]
     );
     assert!(report.has_failure());
+    assert_eq!(report.quarantined_bytes, 0);
     assert_eq!(store.disk.borrow().quarantine.len(), 1);
+    assert!(matches!(journal.records.last(), Some(Record::Planned(_))));
+    let added = reconcile_all(&store, &journal.records, &mut FakeJournal::new(&log)).unwrap();
+    assert_eq!(added, vec![Record::Done { item: 0 }, Record::Finished]);
 }
 
 #[test]

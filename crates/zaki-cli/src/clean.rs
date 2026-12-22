@@ -130,10 +130,13 @@ pub fn confirm_and_clean(
                 format_size(cleaned.report.quarantined_bytes),
                 freed(cleaned.report.freed_bytes)
             );
-            let moved =
-                cleaned.report.items.iter().any(|(_, result)| {
-                    matches!(result, ItemResult::Done | ItemResult::KeptModified)
-                });
+            // Non confirmé : déplacé quand même ; `restore` réconcilie d'abord.
+            let moved = cleaned.report.items.iter().any(|(_, result)| {
+                matches!(
+                    result,
+                    ItemResult::Done | ItemResult::KeptModified | ItemResult::Undecided
+                )
+            });
             if let (Some(name), true) = (&cleaned.execution, moved) {
                 if let Ok(quarantine) = env.quarantine_dir() {
                     let folder = display_path(&quarantine.join(name));
@@ -190,7 +193,7 @@ fn item(result: &ItemResult) -> String {
         ItemResult::Failed(reason) => format!("ÉCHEC, {}", failure(reason)),
         ItemResult::Missing => "INTROUVABLE".into(),
         ItemResult::KeptSubstitute { in_quarantine } => substitute(in_quarantine),
-        ItemResult::Undecided => "en attente, quarantaine illisible".into(),
+        ItemResult::Undecided => "déplacé, non confirmé : en attente de réconciliation".into(),
         ItemResult::NotStarted => "non traité".into(),
     }
 }
