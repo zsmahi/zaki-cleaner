@@ -47,15 +47,15 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 2. Un plan approuvé n’autorise que les actions approuvées sur les cibles examinées. L’identité est revérifiée à l’exécution ; une cible changée est ignorée. Windows permet de supprimer par le handle vérifié. Linux et macOS suppriment par nom : on opère depuis le descripteur du dossier parent, on renomme en zone d’attente, puis on revérifie avant de supprimer.
 3. Les liens symboliques et jonctions ne sont jamais suivis, ni pour parcourir, ni pour lire l’identité, la taille ou la date d’une cible.
 4. Les racines et les chemins protégés sont dans le code. Une racine résolue n’est acceptée que si elle figure dans la liste blanche de son OS, par égalité exacte des chemins canonisés, et si la liste noire ne la refuse pas. La liste noire des cibles ignore la casse et normalise les préfixes Windows (`\\?\C:` et `C:`). Contrôle au scan, puis à l’exécution sur la cible réelle.
-5. Caches régénérables : suppression directe. Tout le reste : quarantaine restaurable. Les fichiers temporaires ne sont pas des caches régénérables (pièces jointes ouvertes, sauvegardes automatiques) : quarantaine. L’espace n’est libéré qu’à sa purge, et l’interface le dit. En v0.2, la suppression n’est pas exécutable : un plan qui en contient une est refusé en entier.
+5. Caches régénérables : suppression directe. Tout le reste : quarantaine restaurable. Les fichiers temporaires ne sont pas des caches régénérables (pièces jointes ouvertes, sauvegardes automatiques) : quarantaine. L’espace n’est libéré qu’à sa purge, et l’interface le dit. En v0.2, la suppression n’est pas exécutable : un plan qui en contient une est refusé en entier ; cela reste vrai en v0.2.1, dont la seule destruction est la purge (voir Purge).
 6. Les règles à risque sont décochées par défaut.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
 
-**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite en v0.2 ; à partir de la v0.2.x, il est copié, vérifié, puis retiré (voir Stockage).
+**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite en v0.2 et v0.2.1 ; à partir de la v0.2.2, il est copié, vérifié, puis retiré (voir Stockage).
 
 **Assistant privilégié** : il ne fait pas confiance à l’application. Il reçoit des identifiants de règles et de cibles, les revalide avec ses propres règles embarquées, jamais avec des fichiers modifiables par l’utilisateur, et refuse tout le reste. La v0.x s’en passe et se limite aux fichiers de l’utilisateur.
 
-**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v0.2.x avec la purge : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
+**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v0.2.2 : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
 
 **Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
@@ -92,7 +92,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 Issues d’un élément : réussie, ignorée (la cible a changé, ce n’est pas un échec), remise en place, conservée en quarantaine (modifiée), substitut conservé, échouée (verrouillage, droits, autre volume, erreur d’entrée-sortie).
 
-Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cible et n’a pas pu être remis) reste en quarantaine. L’outil ne le restaure pas : le rapport donne son chemin complet en quarantaine et le chemin d’origine, pour un traitement à la main. Aucune purge future ne le supprimera sans confirmation explicite.
+Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cible et n’a pas pu être remis) reste en quarantaine. L’outil ne le restaure pas : le rapport donne son chemin complet en quarantaine et le chemin d’origine, pour un traitement à la main. L’outil ne le purge pas non plus (voir Purge).
 
 ### Journal et réconciliation
 
@@ -122,6 +122,92 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 ### Codes de sortie
 
 0 : succès, même avec des cibles ignorées. 1 : refus (racine, liste protégée, quarantaine invalide ou verrouillée, plan refusé, règle invalide). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé, ou le journal n’a pas pu être écrit. 4 : abandon à la confirmation.
+
+## Purge (v0.2.1)
+
+`zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.2.2 ; un plan de nettoyage qui contient une suppression reste refusé.
+
+**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément affiché, confirmé par « purger », relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
+
+### Sélection et confirmation
+
+- Une exécution, ou des éléments nommés de cette exécution. Ni sélection par durée, ni « tout ».
+- La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée, « quarantaine verrouillée ».
+- Avant la question : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
+- Seule la réponse exacte `purger` approuve. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
+- La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). `clean` et `purge` partagent cette fonction.
+- Le plan de purge n'existe qu'en mémoire (même raison que l'ADR 0001). S'il est vide, aucune question n'est posée.
+
+### Deux comparaisons d'identité
+
+| Moment | Référence | Constat | Résultat |
+| --- | --- | --- | --- |
+| À l'affichage | La dernière identité notée au journal | Autre volume ou autre identifiant | Ignoré et signalé |
+| À l'affichage | La même | Même fichier, taille ou date changée | « MODIFIÉ », purgeable |
+| Juste avant la destruction | Ce qui a été affiché | Tout écart, nombre de liens physiques compris | Ignoré et signalé |
+
+- La dernière identité notée est celle de la conservation pour un élément conservé modifié, pas celle du scan ; il est toujours affiché « MODIFIÉ ».
+- Le nombre de liens compte : si l'autre nom d'un fichier disparaît pendant la question, la purge détruirait le dernier exemplaire de ce qu'on a annoncé conservé ailleurs.
+- Le verrou ne protège que contre `zaki`. C'est la seconde comparaison qui protège du reste. Rien de ce qui n'a pas été affiché n'est détruit.
+
+### Ne jamais sortir de la quarantaine
+
+- Le journal ne fournit que des numéros, et un numéro ne désigne qu'un enfant direct de `files`. Le chemin d'origine est affiché, jamais utilisé.
+- La quarantaine, le dossier de l'exécution et `files` sont ouverts un niveau à la fois, sans suivre de lien ni de jonction, et tous sur le même volume. Leur chemin réel est vérifié : Windows, chemin du handle, chaque dossier étant tenu sans partage en suppression ; Unix, le chemin validé doit désigner le dossier ouvert (même volume, même identifiant) ; macOS, `F_GETPATH` en plus. Sous Unix, où un dossier ouvert peut être déplacé, la vérification est refaite avant chaque destruction ; un écart arrête tout.
+- La destruction est relative à `files` ouvert. Unix : `unlinkat` avec le drapeau `0`, qui refuse un dossier. Windows : un seul handle, ouvert sans suivre de point d'analyse et en ne partageant que la lecture, sert à relire, comparer et détruire ; personne ne peut donc ouvrir le fichier en écriture entre la comparaison et la destruction, qui a un effet immédiat sur le nom. Un système de fichiers qui ne le permet pas, ou un fichier en lecture seule, donne un échec explicite, sans repli ni changement d'attribut.
+- Une seule fonction détruit, dans `zaki-infra/src/destroy.rs`. Elle n'accepte qu'un `ElementToDestroy` à champs privés, construit en ouvrant un numéro dans un `files` vérifié et en le comparant à ce qui a été affiché. Le test des sources (`destruction_only_in_purge`) interdit tout le reste, dans ce fichier aussi, et exige exactement un appel système destructeur par famille de systèmes et un seul appel de la fonction.
+- Un journal illisible ou incohérent, ou une exécution non réconciliée, refuse la purge de toute l'exécution. `zaki quarantine` donne son dossier et sa taille occupée, pour un traitement à la main.
+- Un fichier de `files` que le journal n'attend pas là n'est jamais purgé ; `zaki quarantine` le signale.
+- Un élément qui a un autre lien physique est purgé : seul son nom en quarantaine disparaît, l'autre garde le contenu.
+
+### Substituts conservés
+
+Un substitut n'est jamais purgé par l'outil. Tout rapport qui le cite dit ce que c'est, d'après le disque au moment de l'affichage, donne ses deux chemins, et comment le retirer :
+
+| Type lu | Ce que dit le rapport |
+| --- | --- |
+| Lien vers un dossier, ou jonction (Windows) | PowerShell : `[IO.Directory]::Delete('<chemin>')`, qui n'est pas récursif |
+| Lien vers un fichier (Windows) | PowerShell : `[IO.File]::Delete('<chemin>')` |
+| Lien (Unix) | `unlink '<chemin>'` |
+| Dossier | Aucune commande : l'ouvrir et vérifier son contenu avant de le supprimer |
+| Autre, ou illisible | Aucune commande : le type n'est pas connu |
+
+Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossier plein qui aurait pris sa place. Les apostrophes sont échappées ; un chemin qui ne s'écrit pas fidèlement (non Unicode, caractère de contrôle) ne donne aucune commande. Un substitut absent du disque est affiché « substitut retiré » et ne compte plus comme un problème.
+
+### Déroulé, arrêt et réconciliation
+
+- Avant la première purge d'une exécution, la ligne « schéma 2 » est ajoutée et synchronisée (ADR 0005).
+- Pour chaque élément : `purge prévue` avec l'identité affichée et synchronisation du journal, dossiers vérifiés, relecture et comparaison, destruction, synchronisation de `files` (Unix), absence constatée, puis l'issue et synchronisation.
+- Après une purge ignorée, échouée ou non exécutée, l'élément reste en quarantaine, restaurable et purgeable de nouveau, avec une nouvelle confirmation.
+- Un élément en échec n'arrête pas les autres. Si le journal ne s'écrit plus, plus rien n'est détruit. Si `files` ne se synchronise pas, ou si l'élément est encore visible après sa destruction, aucune issue n'est écrite et tout s'arrête (code 3) : la réconciliation lira le disque.
+- Après un arrêt, la purge n'est jamais reprise (ADR 0002). La réconciliation ne détruit rien et ajoute :
+
+| Ce que montre `files` | Issue ajoutée |
+| --- | --- |
+| Un fichier, même modifié | Purge non exécutée : il reste en quarantaine |
+| Autre chose qu'un fichier | Purge non exécutée, signalé, jamais purgé par l'outil |
+| Plus rien | Purgé, constaté après un arrêt : code 0, espace non compté |
+| Disque illisible, ou dossiers non vérifiés | Rien, code 3 |
+
+- « Plus rien » n'est conclu que si `files` a été ouvert et vérifié comme avant une destruction. Toute réconciliation utilise cette ouverture.
+- Une dernière ligne à la somme juste mais au contenu inconnu rend l'exécution illisible ; seule une ligne incomplète ou à la somme fausse est écartée.
+
+### Taille et place sur le disque
+
+- « Taille » désigne toujours la taille du fichier, « place sur le disque » ce que le système lui alloue. Aucun chiffre n'est affiché sans l'un de ces libellés, `zaki clean` compris.
+- **Espace libéré** : somme des places sur le disque, lues juste avant la destruction, des éléments dont la destruction est constatée pendant cette commande et qui n'avaient aucun autre lien physique. Tout le reste compte zéro, et le rapport dit pourquoi. Libellé : « Espace libéré : environ … de place sur le disque ».
+- **Taille occupée** : même mesure, pour les fichiers ordinaires présents dans `files`. Les fichiers à plusieurs liens physiques sont cités à part, non comptés. Une place illisible est dite inconnue, et le total devient « au moins ».
+- « Environ », parce que le système peut garder la place : instantané, clone, ou programme qui a encore le fichier ouvert.
+- `zaki clean` annonce toujours « Espace libéré : 0 octet ».
+
+### `zaki quarantine`
+
+- Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À la fin : le total de la taille occupée.
+- La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien.
+
+### Codes de sortie de `zaki purge`
+
+0 : tout ce qui devait l'être est purgé, même avec des éléments ignorés, ou il n'y a rien à purger ; un élément déjà purgé, nommé ou non, donne 0. 1 : refus (quarantaine invalide ou verrouillée, exécution inconnue ou illisible, élément inconnu). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé encore présent, un élément nommé n'est pas en quarantaine pour une autre raison qu'une purge (resté à sa place, restauré), la réconciliation a un problème, ou le journal n'a pas pu être écrit. 4 : abandon.
 
 ## Architecture
 
@@ -163,7 +249,8 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | --- | --- | --- |
 | **v0.1** | Domaine, règles, CLI en lecture seule, temporaires sur les trois OS | Scan sans effet de bord ; sur des arborescences témoins, aucun fichier interdit n’est signalé |
 | **v0.2** | Exécution, quarantaine et restauration sur un même volume, historique | Rien n’est touché hors du plan approuvé ; aucun contenu n’est perdu |
-| **v0.2.x** | Purge, quarantaine entre volumes | Aucun contenu n’est perdu avant la purge demandée |
+| **v0.2.1** | Purge de la quarantaine | Rien n’est détruit hors de la quarantaine, ni sans avoir été affiché et confirmé |
+| **v0.2.2** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
 | **v0.3** | Interface Tauri pour le nettoyage | L’écran reflète exactement le plan du moteur |
 | **v0.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
 | **v1.0** | Installateurs, signature, anglais | Distribution reproductible et signée |

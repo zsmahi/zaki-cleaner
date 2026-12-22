@@ -96,23 +96,32 @@ Enregistrement durable d'une exécution, écrit avant et après chaque déplacem
 _À éviter_ : log, rapport d'exécution, historique (comme objet distinct)
 
 **Réconciliation** :
-Remise en accord du journal avec le disque après un arrêt ; elle n'ajoute que des enregistrements et ne déplace aucun fichier, ni ne continue le plan.
+Remise en accord du journal avec le disque après un arrêt ; elle n'ajoute que des enregistrements, ne déplace ni ne détruit aucun fichier, et ne continue aucun plan.
 _À éviter_ : reprise, rejeu, récupération
 
 **Purge** :
-Suppression définitive de fichiers en quarantaine.
+Destruction définitive de fichiers en quarantaine, un par un, après affichage et confirmation ; jamais d'un dossier, d'un lien ou d'une jonction.
 _À éviter_ : vidage, nettoyage final
+
+**Plan de purge** :
+Sélection immuable d'éléments en quarantaine d'une même exécution, tels qu'ils ont été affichés ; rien d'autre n'est détruit.
+_À éviter_ : liste de purge, plan de suppression
+
+**Plan de purge approuvé** :
+Plan de purge confirmé par l'utilisateur avec le mot « purger » ; seule entrée acceptée par la destruction, une seule fois.
+_En code_ : `ApprovedPurge`
+_À éviter_ : plan approuvé (réservé au nettoyage), purge validée
 
 **Plan de nettoyage** :
 Sélection immuable de constats, soumise à l'utilisateur.
 _À éviter_ : sélection, liste d'actions
 
 **Plan approuvé** :
-Plan de nettoyage validé par l'utilisateur ; seule entrée acceptée par l'exécution.
+Plan de nettoyage confirmé par l'utilisateur avec le mot « oui » ; seule entrée acceptée par l'exécution. Pour une purge, voir « plan de purge approuvé ».
 _À éviter_ : plan validé, ordre de nettoyage
 
 **Abandon** :
-Toute réponse autre que « oui » à la confirmation d'un plan ; rien n'est touché.
+Toute réponse autre que le mot exact attendu à la confirmation d'un plan de nettoyage ou d'un plan de purge ; rien n'est touché.
 _À éviter_ : annulation, refus (réservé à un plan ou une racine refusés)
 
 **Exécution** :
@@ -124,7 +133,7 @@ Fichier déplacé par une exécution, numéroté, avec son chemin d'origine, son
 _À éviter_ : fichier en quarantaine (ambigu avec le contenu seul), entrée
 
 **Substitut conservé** :
-Dossier, lien ou jonction qui a pris la place d'une cible entre sa vérification et son déplacement, déplacé en quarantaine sans pouvoir être remis ; conservé, jamais restauré par l'outil, ni purgé sans confirmation explicite.
+Dossier, lien ou jonction qui a pris la place d'une cible entre sa vérification et son déplacement, déplacé en quarantaine sans pouvoir être remis ; conservé, ni restauré ni purgé par l'outil, à traiter à la main.
 _À éviter_ : élément introuvable, élément perdu, élément modifié
 
 **Action ignorée** :
@@ -143,6 +152,26 @@ _À éviter_ : récupération, annulation
 Taille des fichiers déplacés en quarantaine par une exécution ; elle n'est pas encore de l'espace libéré.
 _À éviter_ : espace libéré, gain
 
+**Taille** :
+Longueur du contenu d'un fichier ; elle ne dit pas ce qu'il occupe.
+_À éviter_ : place, espace
+
+**Place sur le disque** :
+Ce que le système de fichiers alloue à un fichier ; différente de sa taille pour un fichier creux ou compressé.
+_À éviter_ : taille (seul), poids
+
+**Espace libéré** :
+Place sur le disque, rendue par une purge, des fichiers détruits qui n'avaient aucun autre lien physique ; toujours une estimation.
+_À éviter_ : gain, taille récupérable (estimée au scan)
+
+**Taille occupée** :
+Place sur le disque des fichiers qui se trouvent en quarantaine au moment où on la lit, par exécution ou au total, sans ceux qui ont un autre lien physique.
+_À éviter_ : taille mise en quarantaine (somme des tailles, figée au moment de l'exécution), espace libérable
+
+**Durée en quarantaine** :
+Temps écoulé depuis l'approbation d'une exécution, affiché à titre d'information ; inconnue si la date est future ou incohérente, et jamais un critère de sélection.
+_À éviter_ : âge (réservé aux candidats), ancienneté, expiration
+
 **Rapport d'exécution** :
-Actions réussies, ignorées et échouées d'un plan approuvé, avec la taille mise en quarantaine et l'espace libéré.
+Actions réussies, ignorées et échouées d'un plan approuvé ou d'un plan de purge approuvé, avec la taille mise en quarantaine ou l'espace libéré.
 _À éviter_ : journal, log
