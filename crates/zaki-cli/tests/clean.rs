@@ -117,6 +117,7 @@ fn only_exact_oui_approves() {
     }
     for answer in [
         "Oui\n",
+        "ui\n",
         "OUI\n",
         "o\n",
         "yes\n",
