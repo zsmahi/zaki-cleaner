@@ -6,7 +6,7 @@ use zaki_cli::{purge, render, restore};
 use zaki_infra::{FsQuarantine, StdFileSystem};
 
 mod support;
-use support::{HIDDEN, SHOWN, assert_all_visible, bench};
+use support::{HIDDEN, SHOWN, assert_all_visible, bench, invisible};
 
 fn text(run: impl FnOnce(&mut Vec<u8>) -> u8) -> (u8, String) {
     let mut output = Vec::new();
@@ -38,6 +38,20 @@ fn hidden_name_is_visible_in_every_list() {
     let (before, after) = output.split_once("Tapez « purger »").unwrap();
     assert_all_visible(before);
     assert_all_visible(after);
+}
+
+/// Les deux bouts de chaque plage, et des voisins ordinaires laissés tels quels.
+#[test]
+fn every_invisible_range_is_escaped() {
+    let hidden = "\u{0}\u{1f}\u{7f}\u{9f}\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\
+        \u{180b}\u{180f}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{206f}\u{3164}\u{fe00}\u{fe0f}\
+        \u{feff}\u{ffa0}\u{fff0}\u{fffb}\u{1bca0}\u{1bca3}\u{1d173}\u{1d17a}\u{e0000}\u{e0fff}";
+    for c in hidden.chars() {
+        let escaped = format!("\\u{{{:x}}}", u32::from(c));
+        assert_eq!(render::visible(&c.to_string()), escaped);
+    }
+    let ordinary = "aé 'œ€漢\u{fffd}😀";
+    assert_eq!(render::visible(ordinary), ordinary);
 }
 
 /// Les problèmes du scan, communs à `scan` et `clean` : chemin et message du système.
@@ -75,8 +89,7 @@ fn json_is_visible_and_faithful() {
         kind: IssueKind::Other(message.clone()),
     });
     let output = render::json(&report, &rules).unwrap();
-    let hidden = |c: char| (!c.is_ascii() && HIDDEN.contains(c)) || (c.is_control() && c != '\n');
-    assert!(!output.contains(hidden), "{output:?}");
+    assert!(!output.contains(invisible), "{output:?}");
     assert!(output.contains(r"a\u202eb\u2066"), "{output}");
     assert!(output.contains(r"g\udb40\udc41.tmp"), "{output}");
     let read: serde_json::Value = serde_json::from_str(&output).unwrap();

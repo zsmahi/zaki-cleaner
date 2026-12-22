@@ -159,9 +159,13 @@ pub const HIDDEN: &str =
 pub const SHOWN: &str =
     r"a\u{202e}b\u{2066}\u{2067}\u{2068}\u{2069}c\u{200b}d\u{ad}e\u{3164}f\u{fe0f}g\u{e0041}.tmp";
 
+/// Un des caractères invisibles de `HIDDEN`, ou un contrôle autre que la fin de ligne.
+pub fn invisible(c: char) -> bool {
+    (!c.is_ascii() && HIDDEN.contains(c)) || (c.is_control() && c != '\n')
+}
+
 /// Le nom est cité, et la sortie n'a plus aucun caractère invisible.
 pub fn assert_all_visible(output: &str) {
     assert!(output.contains(SHOWN), "{output:?}");
-    let hidden = |c: char| (!c.is_ascii() && HIDDEN.contains(c)) || (c.is_control() && c != '\n');
-    assert!(!output.contains(hidden), "{output:?}");
+    assert!(!output.contains(invisible), "{output:?}");
 }

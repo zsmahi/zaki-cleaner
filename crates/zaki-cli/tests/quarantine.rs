@@ -255,7 +255,8 @@ fn listing_shows_what_the_disk_holds() {
         fs::rename(files.join(item), bench.base.join(item)).unwrap();
     }
     fs::create_dir(files.join("1")).unwrap();
-    let (_, output) = listing(&bench);
+    let (code, output) = listing(&bench);
+    assert_eq!(code, 0, "{output}");
     assert!(line(&output, "  0  ").contains("INTROUVABLE"), "{output}");
     assert!(
         line(&output, "  1  ").contains("vérifiez son contenu"),

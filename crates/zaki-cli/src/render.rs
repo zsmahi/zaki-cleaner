@@ -162,7 +162,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
             .collect(),
     };
     // Hors ASCII et DEL ne se trouvent que dans les chaînes : échappés à la façon de
-    // JSON, les caractères cachés se voient à l'écran et se relisent à l'identique.
+    // JSON, les caractères invisibles se voient à l'écran et se relisent à l'identique.
     let mut out = String::new();
     for c in serde_json::to_string_pretty(&document)?.chars() {
         if hidden(c) && c != '\n' {

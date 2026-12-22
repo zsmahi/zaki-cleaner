@@ -132,7 +132,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 ### Sélection et confirmation
 
 - Une exécution, ou des éléments nommés de cette exécution. Ni sélection par durée, ni « tout ».
-- La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée, « quarantaine verrouillée ».
+- La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
 - Seule la réponse exacte `purger` approuve. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
 - La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). `clean` et `purge` partagent cette fonction.
@@ -174,7 +174,7 @@ Un substitut n'est jamais purgé par l'outil. Tout rapport qui le cite dit ce qu
 | Dossier | Aucune commande : l'ouvrir et vérifier son contenu avant de le supprimer |
 | Autre, ou illisible | Aucune commande : le type n'est pas connu |
 
-Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossier plein qui aurait pris sa place. Les apostrophes sont échappées ; un chemin qui ne s'écrit pas fidèlement (non Unicode, caractère de contrôle) ne donne aucune commande. Un substitut absent du disque est affiché « substitut retiré » et ne compte plus comme un problème.
+Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossier plein qui aurait pris sa place. Les apostrophes sont échappées ; un chemin qui ne s'écrit pas fidèlement (non Unicode, caractère invisible) ne donne aucune commande. Un substitut absent du disque est affiché « substitut retiré » et ne compte plus comme un problème.
 
 ### Déroulé, arrêt et réconciliation
 
@@ -208,11 +208,11 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 - Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À la fin : le total de la taille occupée.
 - La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien.
-- Codes de sortie. 0 : la liste est donnée, même si elle montre un problème déjà noté au journal (introuvable, substitut conservé), ou un élément disparu ou remplacé depuis sa mise en quarantaine. 3 : la réconciliation faite par cette commande découvre un problème (un élément introuvable ou un substitut conservé ; une fois noté, il ne donne plus que 0) ou en rencontre un (exécution illisible ou non réconciliée ; code 3 tant que cela dure). 1 : quarantaine invalide ou verrouillée. 2 : usage.
+- Codes de sortie. 0 : la liste est donnée, même si elle montre un problème déjà noté au journal (introuvable, substitut conservé), ou un élément disparu, ou remplacé par autre chose qu'un fichier, depuis sa mise en quarantaine. 3 : la réconciliation faite par cette commande découvre un problème (un élément introuvable ou un substitut conservé ; une fois noté, il ne donne plus que 0) ou en rencontre un (exécution illisible ou non réconciliée ; code 3 tant que cela dure). 1 : quarantaine invalide ou verrouillée. 2 : usage.
 
 ### Codes de sortie de `zaki purge`
 
-0 : tout ce qui devait l'être est purgé, même avec des éléments ignorés, ou il n'y a rien à purger ; un élément déjà purgé, nommé ou non, donne 0. 1 : refus (quarantaine invalide ou verrouillée, exécution inconnue ou illisible, élément inconnu). 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé encore présent, un élément nommé n'est pas en quarantaine pour une autre raison qu'une purge (resté à sa place, restauré), la réconciliation a un problème, ou le journal n'a pas pu être écrit. 4 : abandon.
+0 : tout ce qui devait l'être est purgé, même avec des éléments ignorés, ou il n'y a rien à purger ; un élément déjà purgé, nommé ou non, donne 0. 1 : refus (quarantaine invalide ou verrouillée, exécution inconnue, illisible ou non réconciliée, élément inconnu), ou plan qui n'a pas pu être affiché. 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé encore présent, un élément nommé n'est pas en quarantaine pour une autre raison qu'une purge (resté à sa place, restauré), la réconciliation a un problème, ou le journal n'a pas pu être écrit. 4 : abandon.
 
 ## Architecture
 
