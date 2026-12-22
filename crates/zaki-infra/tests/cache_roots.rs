@@ -76,12 +76,13 @@ fn write(path: &Path) {
     fs::write(path, path.display().to_string()).unwrap();
 }
 
-/// Dossiers `Local` et `Roaming` vides : aucun cache.
+/// Dossiers `Local` et `Roaming` vides : aucun cache. `home` n'est pas créé : Zaki le crée
+/// privé, et refuse sous Unix un dossier ouvert aux autres.
 fn bench() -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(dir.path()).unwrap();
     let mut env = TestEnvironment::new(&base);
-    for folder in ["root", "home", "Local", "Roaming"] {
+    for folder in ["root", "Local", "Roaming"] {
         fs::create_dir(base.join(folder)).unwrap();
     }
     env.caches.local = Some(base.join("Local"));
