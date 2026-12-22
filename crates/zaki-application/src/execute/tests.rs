@@ -16,9 +16,9 @@ use zaki_domain::{
 use crate::QuarantineRefused;
 use crate::scan::ScanIssue;
 
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-fn abs(path: &str) -> PathBuf {
+pub(crate) fn abs(path: &str) -> PathBuf {
     if cfg!(windows) {
         format!("C:{}", path.replace('/', "\\")).into()
     } else {
@@ -26,11 +26,11 @@ fn abs(path: &str) -> PathBuf {
     }
 }
 
-fn now() -> SystemTime {
+pub(crate) fn now() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_800_000_000)
 }
 
-fn rule(version: u32, min_age: Duration) -> Rule {
+pub(crate) fn rule(version: u32, min_age: Duration) -> Rule {
     Rule {
         id: RuleId("temp.user".into()),
         version,
@@ -43,7 +43,7 @@ fn rule(version: u32, min_age: Duration) -> Rule {
     }
 }
 
-fn identity(file: u128) -> TargetIdentity {
+pub(crate) fn identity(file: u128) -> TargetIdentity {
     TargetIdentity {
         volume: 1,
         file,
@@ -52,7 +52,7 @@ fn identity(file: u128) -> TargetIdentity {
     }
 }
 
-fn header() -> Header {
+pub(crate) fn header() -> Header {
     Header {
         execution: "1".into(),
         scanned_at: now(),
@@ -61,8 +61,8 @@ fn header() -> Header {
     }
 }
 
-struct FakeEnv {
-    now: SystemTime,
+pub(crate) struct FakeEnv {
+    pub(crate) now: SystemTime,
 }
 
 impl Environment for FakeEnv {
@@ -82,14 +82,14 @@ impl Environment for FakeEnv {
         self.now
     }
     fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
-        unreachable!("l'exécution ne cherche pas la quarantaine")
+        Ok(abs("/home/z/.local/share/zaki-cleaner/quarantine"))
     }
     fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
-        unreachable!("l'exécution ne cherche pas la quarantaine")
+        Ok(abs("/home/z"))
     }
 }
 
-type Log = Rc<RefCell<Vec<String>>>;
+pub(crate) type Log = Rc<RefCell<Vec<String>>>;
 
 /// Ce que l'adaptateur fait à la cible entre la vérification et le déplacement.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,17 +103,21 @@ enum Twist {
     ReplaceAndRetake,
     /// Le numéro est déjà pris en quarantaine.
     Occupy,
+    /// Un dossier prend sa place et part en quarantaine, puis un fichier reprend l'origine.
+    SubstituteAndRetake,
 }
 
 /// Disque en mémoire : chemins d'origine et numéros en quarantaine.
 #[derive(Default, Clone, PartialEq, Eq, Debug)]
-struct Disk {
-    origin: BTreeMap<PathBuf, TargetIdentity>,
-    quarantine: BTreeMap<u64, TargetIdentity>,
+pub(crate) struct Disk {
+    pub(crate) origin: BTreeMap<PathBuf, TargetIdentity>,
+    pub(crate) quarantine: BTreeMap<u64, TargetIdentity>,
+    /// Numéros portés par autre chose qu'un fichier (dossier, lien).
+    substitutes: std::collections::BTreeSet<u64>,
 }
 
-struct FakeStore {
-    disk: RefCell<Disk>,
+pub(crate) struct FakeStore {
+    pub(crate) disk: RefCell<Disk>,
     log: Log,
     volume: u64,
     twist: Cell<Twist>,
@@ -127,7 +131,7 @@ struct FakeStore {
 }
 
 impl FakeStore {
-    fn new(log: &Log, files: &[(&str, u128)]) -> Self {
+    pub(crate) fn new(log: &Log, files: &[(&str, u128)]) -> Self {
         let origin = files
             .iter()
             .map(|(path, file)| (abs(path), identity(*file)))
@@ -135,7 +139,7 @@ impl FakeStore {
         Self {
             disk: RefCell::new(Disk {
                 origin,
-                quarantine: BTreeMap::new(),
+                ..Disk::default()
             }),
             log: log.clone(),
             volume: 1,
@@ -186,13 +190,21 @@ impl QuarantineStore for FakeStore {
     fn move_in(&self, target: PathBuf, item: u64) -> Result<(u64, PathBuf), Outcome> {
         let mut disk = self.disk.borrow_mut();
         match self.twist.get() {
-            Twist::None | Twist::Occupy => {}
+            Twist::None | Twist::Occupy | Twist::SubstituteAndRetake => {}
             Twist::Vanish => {
                 disk.origin.remove(&target);
             }
             Twist::Replace | Twist::ReplaceAndRetake => {
                 disk.origin.insert(target.clone(), identity(900));
             }
+        }
+        if self.twist.get() == Twist::SubstituteAndRetake {
+            disk.origin.remove(&target);
+            disk.substitutes.insert(item);
+            disk.origin.insert(target.clone(), identity(901));
+            drop(disk);
+            self.step("move_in", item);
+            return Ok((item, target));
         }
         if self.twist.get() == Twist::Occupy {
             disk.quarantine.insert(item, identity(800));
@@ -220,16 +232,30 @@ impl QuarantineStore for FakeStore {
         }
         Ok(())
     }
-    fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>> {
+    fn seen_in_quarantine(&self, item: u64) -> io::Result<Seen> {
         if self.unreadable.get() {
             return Err(io::Error::other("lecture refusée"));
         }
-        let found = self.disk.borrow().quarantine.get(&item).cloned();
+        let disk = self.disk.borrow();
+        let seen = match disk.quarantine.get(&item) {
+            Some(identity) => Seen::File(identity.clone()),
+            None if disk.substitutes.contains(&item) => Seen::NotAFile,
+            None => Seen::Nothing,
+        };
+        drop(disk);
         self.step("identity", item);
-        Ok(found)
+        Ok(seen)
     }
-    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>> {
-        Ok(self.disk.borrow().origin.get(path).cloned())
+    fn seen_at(&self, path: &Path) -> io::Result<Seen> {
+        Ok(self
+            .disk
+            .borrow()
+            .origin
+            .get(path)
+            .map_or(Seen::Nothing, |identity| Seen::File(identity.clone())))
+    }
+    fn path_in_quarantine(&self, item: u64) -> PathBuf {
+        abs(&format!("/q/1/files/{item}"))
     }
     fn move_back(&self, (item, origin): (u64, PathBuf)) -> Result<(), Outcome> {
         let mut disk = self.disk.borrow_mut();
@@ -245,17 +271,20 @@ impl QuarantineStore for FakeStore {
 }
 
 /// Journal en mémoire ; l'ajout numéro `fail_at` (à partir de 0) et les suivants échouent.
-struct FakeJournal {
+pub(crate) struct FakeJournal {
     records: Vec<Record>,
+    /// Le fichier « sur disque » : chaque ajout réussi y est recopié.
+    pub(crate) disk: Rc<RefCell<Vec<Record>>>,
     log: Log,
     fail_at: Option<usize>,
     halt_after_planned: bool,
 }
 
 impl FakeJournal {
-    fn new(log: &Log) -> Self {
+    pub(crate) fn new(log: &Log) -> Self {
         Self {
             records: Vec::new(),
+            disk: Rc::default(),
             log: log.clone(),
             fail_at: None,
             halt_after_planned: false,
@@ -271,6 +300,7 @@ impl Journal for FakeJournal {
             return Err(io::Error::other("disque plein"));
         }
         self.records.push(record.clone());
+        self.disk.borrow_mut().push(record.clone());
         let name = format!("{record:?}");
         let name = name.split([' ', '(']).next().unwrap_or_default().to_owned();
         self.log.borrow_mut().push(format!("append+sync {name}"));
@@ -281,7 +311,7 @@ impl Journal for FakeJournal {
     }
 }
 
-fn finding(path: &str, file: u128) -> Finding {
+pub(crate) fn finding(path: &str, file: u128) -> Finding {
     Finding {
         rule_id: RuleId("temp.user".into()),
         rule_version: 1,
@@ -294,13 +324,14 @@ fn finding(path: &str, file: u128) -> Finding {
     }
 }
 
-fn plan(findings: Vec<Finding>) -> ApprovedPlan {
+pub(crate) fn plan(findings: Vec<Finding>) -> ApprovedPlan {
     CleaningPlan::new(findings).unwrap().approve()
 }
 
-const FILES: [(&str, u128); 3] = [("/tmp/a.tmp", 1), ("/tmp/b.tmp", 2), ("/tmp/c.tmp", 3)];
+pub(crate) const FILES: [(&str, u128); 3] =
+    [("/tmp/a.tmp", 1), ("/tmp/b.tmp", 2), ("/tmp/c.tmp", 3)];
 
-fn three() -> Vec<Finding> {
+pub(crate) fn three() -> Vec<Finding> {
     FILES
         .iter()
         .map(|(path, file)| finding(path, *file))
@@ -319,7 +350,7 @@ fn run(store: &FakeStore, journal: &mut FakeJournal, findings: Vec<Finding>) -> 
     )
 }
 
-fn results(report: &ExecutionReport) -> Vec<ItemResult> {
+pub(crate) fn results(report: &ExecutionReport) -> Vec<ItemResult> {
     report
         .items
         .iter()
@@ -456,10 +487,11 @@ fn halt_at_each_step_then_reconcile() {
 }
 
 #[test]
-fn reconcile_reports_missing_and_kept() {
+fn reconcile_reports_missing_kept_and_substitute() {
     let log = Log::default();
     let store = FakeStore::new(&log, &[]);
     store.disk.borrow_mut().quarantine.insert(1, identity(7));
+    store.disk.borrow_mut().substitutes.insert(2);
     let planned = |item, path: &str, file| {
         Record::Planned(Planned {
             item,
@@ -473,6 +505,7 @@ fn reconcile_reports_missing_and_kept() {
         Record::Header(header()),
         planned(0, "/tmp/a.tmp", 1),
         planned(1, "/tmp/b.tmp", 2),
+        planned(2, "/tmp/c.tmp", 3),
     ];
     let mut journal = FakeJournal::new(&log);
     let added = reconcile_all(&store, &records, &mut journal).unwrap();
@@ -484,6 +517,7 @@ fn reconcile_reports_missing_and_kept() {
                 item: 1,
                 identity: identity(7)
             },
+            Record::KeptSubstitute { item: 2 },
             Record::Finished,
         ]
     );
@@ -507,6 +541,12 @@ fn four_outcomes_between_verify_and_move() {
         (Twist::Replace, ItemResult::PutBack),
         (Twist::ReplaceAndRetake, ItemResult::KeptModified),
         (Twist::Occupy, ItemResult::Failed(Failure::Occupied)),
+        (
+            Twist::SubstituteAndRetake,
+            ItemResult::KeptSubstitute {
+                in_quarantine: abs("/q/1/files/0"),
+            },
+        ),
     ];
     for (twist, expected) in cases {
         let log = Log::default();
@@ -525,9 +565,20 @@ fn four_outcomes_between_verify_and_move() {
             Twist::Replace => (Some(identity(900)), None),
             Twist::ReplaceAndRetake => (Some(identity(901)), Some(identity(900))),
             Twist::Occupy => (Some(identity(1)), Some(identity(800))),
+            // Le substitut est en quarantaine ; ce n'est pas un fichier.
+            Twist::SubstituteAndRetake => (Some(identity(901)), None),
             Twist::None => unreachable!(),
         };
         assert_eq!((at_origin, in_quarantine), expected_disk, "{twist:?}");
+        assert_eq!(
+            disk.substitutes.contains(&0),
+            twist == Twist::SubstituteAndRetake,
+            "{twist:?}"
+        );
+        if twist == Twist::SubstituteAndRetake {
+            assert_eq!(journal.records[2], Record::KeptSubstitute { item: 0 });
+            assert!(report.has_failure(), "à traiter à la main : code 3");
+        }
     }
 }
 

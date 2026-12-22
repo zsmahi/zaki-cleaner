@@ -1,0 +1,369 @@
+//! L'ordre des appels d'une commande : validation, verrou, réconciliation de chaque
+//! exécution, création, puis le plan ; le verrou est rendu à la fin.
+
+use super::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+use std::path::Path;
+
+use zaki_domain::{Planned, RuleId};
+
+use crate::QuarantineRefused;
+use crate::execute::ItemResult;
+use crate::execute::tests::{
+    DAY, FILES, FakeEnv, FakeJournal, FakeStore, Log, abs, header, identity, now, plan, results,
+    rule, three,
+};
+use crate::ports::Execution;
+
+/// Exécution déjà sur le disque : son journal et ce que porte sa quarantaine.
+struct Stored {
+    records: std::rc::Rc<RefCell<Vec<Record>>>,
+    quarantine: BTreeMap<u64, u128>,
+}
+
+/// Quarantaine en mémoire ; chaque appel est noté dans le registre commun.
+struct FakeQuarantine {
+    log: Log,
+    lock: Result<(), QuarantineUnavailable>,
+    executions: RefCell<BTreeMap<String, Option<Stored>>>,
+    create_fails: bool,
+}
+
+impl FakeQuarantine {
+    fn new(log: &Log) -> Self {
+        Self {
+            log: log.clone(),
+            lock: Ok(()),
+            executions: RefCell::new(BTreeMap::new()),
+            create_fails: false,
+        }
+    }
+
+    fn note(&self, step: impl Into<String>) {
+        self.log.borrow_mut().push(step.into());
+    }
+}
+
+/// Le verrou : noté à sa libération.
+struct FakeLocked<'a>(&'a FakeQuarantine);
+
+impl Drop for FakeLocked<'_> {
+    fn drop(&mut self) {
+        self.0.note("unlock");
+    }
+}
+
+impl<'a> Quarantine for &'a FakeQuarantine {
+    type Locked = FakeLocked<'a>;
+
+    fn volume(&self, dir: &Path) -> io::Result<u64> {
+        self.note(format!("volume {}", dir.display()));
+        Ok(1)
+    }
+    fn lock(&self, dir: &Path) -> Result<FakeLocked<'a>, QuarantineUnavailable> {
+        self.note(format!("lock {}", dir.display()));
+        self.lock.clone().map(|()| FakeLocked(self))
+    }
+}
+
+impl LockedQuarantine for FakeLocked<'_> {
+    type Store = FakeStore;
+    type Journal = FakeJournal;
+
+    fn executions(&self) -> io::Result<Vec<String>> {
+        self.0.note("executions");
+        Ok(self.0.executions.borrow().keys().cloned().collect())
+    }
+    fn open(&self, name: &str) -> Result<Execution<FakeJournal, FakeStore>, String> {
+        self.0.note(format!("open {name}"));
+        let executions = self.0.executions.borrow();
+        let stored = executions[name].as_ref().ok_or("ligne 3 invalide")?;
+        let mut journal = FakeJournal::new(&self.0.log);
+        journal.disk = stored.records.clone();
+        let store = FakeStore::new(&self.0.log, &[]);
+        for (item, file) in &stored.quarantine {
+            store
+                .disk
+                .borrow_mut()
+                .quarantine
+                .insert(*item, identity(*file));
+        }
+        Ok(Execution {
+            name: name.into(),
+            journal,
+            records: stored.records.borrow().clone(),
+            store,
+        })
+    }
+    fn create(&self) -> io::Result<Execution<FakeJournal, FakeStore>> {
+        self.0.note("create 2");
+        if self.0.create_fails {
+            return Err(io::Error::other("disque plein"));
+        }
+        Ok(Execution {
+            name: "2".into(),
+            journal: FakeJournal::new(&self.0.log),
+            records: Vec::new(),
+            store: FakeStore::new(&self.0.log, &FILES),
+        })
+    }
+}
+
+/// Exécution « 1 » interrompue : l'élément 0 est en quarantaine, sans issue.
+fn interrupted() -> Stored {
+    Stored {
+        records: std::rc::Rc::new(RefCell::new(vec![
+            Record::Header(header()),
+            Record::Planned(Planned {
+                item: 0,
+                origin: abs("/tmp/old.tmp"),
+                identity: identity(50),
+                rule_id: RuleId("temp.user".into()),
+                rule_version: 1,
+            }),
+        ])),
+        quarantine: BTreeMap::from([(0, 50)]),
+    }
+}
+
+fn run_clean(quarantine: &FakeQuarantine) -> Result<CleanReport, QuarantineUnavailable> {
+    let env = FakeEnv { now: now() };
+    clean(plan(three()), &[rule(1, 7 * DAY)], &env, &quarantine, now())
+}
+
+fn quarantine_dir() -> String {
+    abs("/home/z/.local/share/zaki-cleaner/quarantine")
+        .display()
+        .to_string()
+}
+
+/// Position de la première ligne du registre qui commence par `prefix`.
+fn position(log: &[String], prefix: &str) -> usize {
+    log.iter()
+        .position(|line| line.starts_with(prefix))
+        .unwrap_or_else(|| panic!("{prefix} absent de {log:?}"))
+}
+
+#[test]
+fn clean_locks_reconciles_then_creates_and_executes() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(interrupted()));
+    let report = run_clean(&quarantine).unwrap();
+
+    let log = log.borrow();
+    let order = [
+        format!("lock {}", quarantine_dir()),
+        "executions".into(),
+        "open 1".into(),
+        // Réconciliation de l'exécution 1 : son élément est en quarantaine.
+        "append+sync Done".into(),
+        "append+sync Finished".into(),
+        "create 2".into(),
+        "append+sync Header".into(),
+        "append+sync Planned".into(),
+    ];
+    let positions: Vec<usize> = order.iter().map(|step| position(&log, step)).collect();
+    assert!(positions.is_sorted(), "{log:#?}");
+    assert_eq!(log.last().map(String::as_str), Some("unlock"), "{log:#?}");
+    // Le verrou n'est pris qu'une fois, et rien ne le précède.
+    assert_eq!(position(&log, "lock"), 0, "{log:#?}");
+    assert_eq!(log.iter().filter(|l| l.starts_with("lock")).count(), 1);
+
+    assert_eq!(report.execution.as_deref(), Some("2"));
+    assert_eq!(results(&report.report), vec![ItemResult::Done; 3]);
+    assert_eq!(report.reconciled.len(), 1);
+    assert_eq!(
+        report.reconciled[0].outcome.as_ref().unwrap(),
+        &vec![ReconciledItem {
+            record: Record::Done { item: 0 },
+            origin: abs("/tmp/old.tmp"),
+            in_quarantine: abs("/q/1/files/0"),
+        }]
+    );
+    assert!(!report.has_failure());
+}
+
+/// Un élément de l'exécution précédente introuvable : signalé avec ses chemins,
+/// et le nettoyage en cours sort en code 3 même s'il réussit.
+#[test]
+fn reconciliation_problem_gives_code_three() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    let mut stored = interrupted();
+    stored.quarantine.clear();
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(stored));
+    let report = run_clean(&quarantine).unwrap();
+    assert_eq!(results(&report.report), vec![ItemResult::Done; 3]);
+    assert!(!report.report.has_failure());
+    assert!(report.has_failure(), "code 3");
+    let items = report.reconciled[0].outcome.as_ref().unwrap();
+    assert_eq!(items[0].record, Record::Missing { item: 0 });
+    assert_eq!(items[0].origin, abs("/tmp/old.tmp"));
+}
+
+/// Exécution créée dont l'en-tête n'a jamais été écrit : rien n'a bougé, rien
+/// n'est ajouté, et elle n'est pas incohérente.
+#[test]
+fn empty_execution_is_left_alone() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    let stored = interrupted();
+    stored.records.borrow_mut().clear();
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(stored));
+    let env = FakeEnv { now: now() };
+    let listing = list(&env, &&quarantine).unwrap();
+    assert_eq!(listing.reconciled[0].outcome.as_ref().unwrap(), &vec![]);
+    assert_eq!(listing.executions[0].elements, Ok(vec![]));
+    assert!(!listing.has_failure());
+    assert!(!log.borrow().iter().any(|l| l.starts_with("append")));
+}
+
+#[test]
+fn refused_quarantine_is_never_locked() {
+    struct Refusing(FakeEnv);
+    impl Environment for Refusing {
+        fn platform(&self) -> zaki_domain::Platform {
+            self.0.platform()
+        }
+        fn resolve(
+            &self,
+            var: zaki_domain::RootVar,
+        ) -> Result<std::path::PathBuf, crate::ScanIssue> {
+            self.0.resolve(var)
+        }
+        fn allowed_roots(&self, var: zaki_domain::RootVar) -> Vec<std::path::PathBuf> {
+            self.0.allowed_roots(var)
+        }
+        fn protected_paths(
+            &self,
+        ) -> Result<zaki_domain::ProtectedPaths, zaki_domain::InvalidProtectedPath> {
+            self.0.protected_paths()
+        }
+        fn now(&self) -> SystemTime {
+            self.0.now()
+        }
+        /// Sous la racine `/tmp` : refusée.
+        fn quarantine_dir(&self) -> Result<std::path::PathBuf, QuarantineRefused> {
+            Ok(abs("/tmp/q"))
+        }
+        fn home_dir(&self) -> Result<std::path::PathBuf, QuarantineRefused> {
+            self.0.home_dir()
+        }
+    }
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    let env = Refusing(FakeEnv { now: now() });
+    let result = clean(
+        plan(three()),
+        &[rule(1, 7 * DAY)],
+        &env,
+        &&quarantine,
+        now(),
+    );
+    assert!(matches!(
+        result,
+        Err(QuarantineUnavailable::Refused(
+            QuarantineRefused::OutsideHome(_)
+        ))
+    ));
+    assert!(matches!(
+        quarantine_volume(&env, &&quarantine),
+        Err(QuarantineUnavailable::Refused(_))
+    ));
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
+#[test]
+fn locked_quarantine_touches_nothing() {
+    let log = Log::default();
+    let mut quarantine = FakeQuarantine::new(&log);
+    quarantine.lock = Err(QuarantineUnavailable::Locked);
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(interrupted()));
+    let result = run_clean(&quarantine);
+    assert!(matches!(result, Err(QuarantineUnavailable::Locked)));
+    assert_eq!(*log.borrow(), vec![format!("lock {}", quarantine_dir())]);
+}
+
+#[test]
+fn unreadable_execution_is_reported_and_others_go_on() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    quarantine.executions.borrow_mut().insert("0".into(), None);
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(interrupted()));
+    let report = run_clean(&quarantine).unwrap();
+    assert!(matches!(
+        &report.reconciled[0].outcome,
+        Err(ReconcileError::Unreadable(reason)) if reason == "ligne 3 invalide"
+    ));
+    assert!(report.reconciled[1].outcome.is_ok());
+    assert_eq!(results(&report.report), vec![ItemResult::Done; 3]);
+}
+
+#[test]
+fn execution_not_created_moves_nothing() {
+    let log = Log::default();
+    let mut quarantine = FakeQuarantine::new(&log);
+    quarantine.create_fails = true;
+    let report = run_clean(&quarantine).unwrap();
+    assert_eq!(report.execution, None);
+    assert_eq!(results(&report.report), vec![ItemResult::NotStarted; 3]);
+    assert!(report.report.has_failure(), "code 3");
+    assert!(!log.borrow().iter().any(|l| l.starts_with("append")));
+    assert_eq!(log.borrow().last().map(String::as_str), Some("unlock"));
+}
+
+#[test]
+fn volume_is_read_without_lock() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    let env = FakeEnv { now: now() };
+    assert_eq!(quarantine_volume(&env, &&quarantine).unwrap(), 1);
+    assert_eq!(*log.borrow(), vec![format!("volume {}", quarantine_dir())]);
+}
+
+#[test]
+fn list_locks_reconciles_then_reads() {
+    let log = Log::default();
+    let quarantine = FakeQuarantine::new(&log);
+    quarantine.executions.borrow_mut().insert("0".into(), None);
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("1".into(), Some(interrupted()));
+    let env = FakeEnv { now: now() };
+    let listing = list(&env, &&quarantine).unwrap();
+    let log = log.borrow();
+    assert_eq!(position(&log, "lock"), 0, "{log:#?}");
+    assert!(position(&log, "append+sync Done") < log.len() - 1);
+    assert_eq!(log.last().map(String::as_str), Some("unlock"));
+    assert!(!log.iter().any(|l| l.starts_with("create")), "{log:#?}");
+    assert_eq!(listing.executions.len(), 2);
+    assert_eq!(
+        listing.executions[0].elements,
+        Err("ligne 3 invalide".into())
+    );
+    assert!(listing.has_failure(), "exécution illisible : code 3");
+    let elements = listing.executions[1].elements.as_ref().unwrap();
+    assert_eq!(elements.len(), 1);
+    assert!(elements[0].state.can_restore(), "{elements:?}");
+    assert_eq!(elements[0].in_quarantine, abs("/q/1/files/0"));
+    assert_eq!(listing.executions[1].header, Some(header()));
+}

@@ -1,16 +1,15 @@
 //! Exécuter un plan approuvé, avec un journal écrit avant chaque déplacement, et
 //! réconcilier une exécution interrompue.
 //!
-//! L'appelant prend le verrou de la quarantaine, réconcilie les exécutions
-//! précédentes, crée le journal de celle-ci, puis appelle `execute`.
+//! Appelés seulement par `command`, qui tient le verrou de la quarantaine.
 
 use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
     ApprovedPlan, ElementStatus, EvaluationIssue, Failure, Finding, Header, IgnoreReason,
-    Inconsistent, Observed, Planned, Record, Rule, element_states, evaluate, reconcile_quarantine,
-    reconcile_restore,
+    Inconsistent, Observed, Planned, Record, Rule, Seen, element_states, evaluate,
+    reconcile_quarantine, reconcile_restore,
 };
 
 use crate::ports::{Environment, Journal, Outcome, QuarantineStore, RootCheck};
@@ -26,6 +25,12 @@ pub enum ItemResult {
     Failed(Failure),
     /// Introuvable après le déplacement : signalé en évidence.
     Missing,
+    /// Un substitut (dossier, lien, jonction) a pris la place de la cible, a été
+    /// déplacé et n'a pas pu être remis : conservé en `in_quarantine`, jamais
+    /// restauré par l'outil. Signalé en évidence.
+    KeptSubstitute {
+        in_quarantine: PathBuf,
+    },
     /// Déplacé, mais illisible en quarantaine : laissé prévu, sans issue, pour
     /// qu'une réconciliation tranche sur un disque lisible.
     Undecided,
@@ -46,13 +51,30 @@ pub struct ExecutionReport {
 }
 
 impl ExecutionReport {
-    /// Code 3 : un élément a échoué ou est introuvable, ou l'exécution s'est arrêtée.
+    /// Rien n'a commencé : l'exécution n'a pas pu être créée.
+    pub(crate) fn not_started(plan: &ApprovedPlan, error: &io::Error) -> Self {
+        Self {
+            items: plan
+                .entries()
+                .iter()
+                .map(|finding| (finding.path.clone(), ItemResult::NotStarted))
+                .collect(),
+            quarantined_bytes: 0,
+            freed_bytes: 0,
+            stopped: Some(error.to_string()),
+        }
+    }
+
+    /// Code 3 : un élément a échoué, est introuvable ou est un substitut conservé
+    /// (à traiter à la main), ou l'exécution s'est arrêtée.
     pub fn has_failure(&self) -> bool {
         self.stopped.is_some()
-            || self
-                .items
-                .iter()
-                .any(|(_, result)| matches!(result, ItemResult::Failed(_) | ItemResult::Missing))
+            || self.items.iter().any(|(_, result)| {
+                matches!(
+                    result,
+                    ItemResult::Failed(_) | ItemResult::Missing | ItemResult::KeptSubstitute { .. }
+                )
+            })
     }
 }
 
@@ -60,7 +82,7 @@ impl ExecutionReport {
 /// ouverture, relecture et réévaluation (heure et règles actuelles), déplacement,
 /// synchronisation des dossiers, seconde lecture, issue écrite. Fin : `Finished`.
 /// Si le journal ne peut plus être écrit, plus rien n'est déplacé.
-pub fn execute<S: QuarantineStore>(
+pub(crate) fn execute<S: QuarantineStore>(
     plan: ApprovedPlan,
     rules: &[Rule],
     env: &impl Environment,
@@ -167,8 +189,8 @@ fn process<S: QuarantineStore>(
     let synced = store.sync_dirs(&moved);
     // Illisible (antivirus, droits) : rien n'est décidé ni écrit ; l'élément
     // reste prévu et tout s'arrête. Jamais « introuvable » sans avoir lu.
-    let found = match store.identity_in_quarantine(item) {
-        Ok(found) => found,
+    let seen = match store.seen_in_quarantine(item) {
+        Ok(seen) => seen,
         Err(error) => {
             return Processed {
                 result: ItemResult::Undecided,
@@ -178,19 +200,26 @@ fn process<S: QuarantineStore>(
             };
         }
     };
-    if found.as_ref() == Some(&finding.identity) {
+    if seen == Seen::File(finding.identity.clone()) {
         let size = finding.identity.size;
         return recorded(ItemResult::Done, Record::Done { item }, size, synced);
     }
-    match (store.move_back(moved), found) {
+    match (store.move_back(moved), seen) {
         (Ok(()), _) => recorded(ItemResult::PutBack, Record::PutBack { item }, 0, synced),
-        (Err(_), Some(identity)) => {
+        (Err(_), Seen::File(identity)) => {
             let size = identity.size;
             let record = Record::KeptModified { item, identity };
             recorded(ItemResult::KeptModified, record, size, synced)
         }
-        // Rien de lisible comme fichier ordinaire en quarantaine, et rien remis.
-        (Err(_), None) => recorded(ItemResult::Missing, Record::Missing { item }, 0, synced),
+        (Err(_), Seen::NotAFile) => {
+            let in_quarantine = store.path_in_quarantine(item);
+            let result = ItemResult::KeptSubstitute { in_quarantine };
+            recorded(result, Record::KeptSubstitute { item }, 0, synced)
+        }
+        // Rien en quarantaine, et rien remis.
+        (Err(_), Seen::Nothing) => {
+            recorded(ItemResult::Missing, Record::Missing { item }, 0, synced)
+        }
     }
 }
 
@@ -242,28 +271,35 @@ pub enum ReconcileError {
     Journal(io::Error),
     /// Disque illisible : rien n'est ajouté, l'exécution reste à réconcilier.
     Read(io::Error),
+    /// Journal illisible : l'exécution n'est ni réconciliée ni restaurable.
+    Unreadable(String),
 }
 
 /// Remet le journal d'une exécution en accord avec le disque : une issue pour
 /// chaque élément qui n'en a pas, puis `Finished` s'il manque. N'ajoute que des
 /// enregistrements ; aucun fichier ne bouge (ADR 0002). Tout est lu avant d'écrire :
 /// un disque illisible n'ajoute rien. Rend ce qui a été ajouté.
-pub fn reconcile_all<S: QuarantineStore>(
+pub(crate) fn reconcile_all<S: QuarantineStore>(
     store: &S,
     records: &[Record],
     journal: &mut impl Journal,
 ) -> Result<Vec<Record>, ReconcileError> {
     let states = element_states(records).map_err(ReconcileError::Inconsistent)?;
+    // En-tête jamais écrit : rien n'a bougé, et `Finished` sans en-tête rendrait
+    // le journal incohérent.
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut added = Vec::new();
     for state in &states {
         let planned = &state.planned;
         let observe = || -> Result<Observed, ReconcileError> {
             Ok(Observed {
                 in_quarantine: store
-                    .identity_in_quarantine(planned.item)
+                    .seen_in_quarantine(planned.item)
                     .map_err(ReconcileError::Read)?,
                 at_origin: store
-                    .identity_at(&planned.origin)
+                    .seen_at(&planned.origin)
                     .map_err(ReconcileError::Read)?,
             })
         };
@@ -286,4 +322,4 @@ pub fn reconcile_all<S: QuarantineStore>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

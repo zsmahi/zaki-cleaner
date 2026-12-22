@@ -123,6 +123,10 @@ _À éviter_ : nettoyage, session, lancement
 Fichier déplacé par une exécution, numéroté, avec son chemin d'origine, son identité et sa règle.
 _À éviter_ : fichier en quarantaine (ambigu avec le contenu seul), entrée
 
+**Substitut conservé** :
+Dossier, lien ou jonction qui a pris la place d'une cible entre sa vérification et son déplacement, déplacé en quarantaine sans pouvoir être remis ; conservé, jamais restauré par l'outil, ni purgé sans confirmation explicite.
+_À éviter_ : élément introuvable, élément perdu, élément modifié
+
 **Action ignorée** :
 Action non faite parce que la cible a changé depuis le scan (identité, protection, règle) ; ce n'est pas un échec.
 _À éviter_ : action sautée, action échouée

@@ -1,0 +1,143 @@
+//! La quarantaine sur disque : un dossier privé, son verrou, et un dossier par
+//! exécution, nommé par un numéro (`1`, `2`…), avec son journal et ses fichiers.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use zaki_application::{Execution, LockedQuarantine, Quarantine, QuarantineUnavailable};
+
+use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
+use crate::store::{FsQuarantineStore, prepare_store, volume_at};
+
+/// La quarantaine sur disque, dans le dossier que le cas d'usage a validé.
+#[derive(Debug, Default)]
+pub struct FsQuarantine;
+
+/// Quarantaine préparée et verrouillée jusqu'à l'abandon de cette valeur.
+#[derive(Debug)]
+pub struct LockedFsQuarantine {
+    dir: PathBuf,
+    _lock: QuarantineLock,
+}
+
+impl Quarantine for FsQuarantine {
+    type Locked = LockedFsQuarantine;
+
+    fn volume(&self, dir: &Path) -> io::Result<u64> {
+        let existing = dir
+            .ancestors()
+            .find(|ancestor| fs::symlink_metadata(ancestor).is_ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "aucun ancêtre existant"))?;
+        volume_at(existing)
+    }
+
+    fn lock(&self, dir: &Path) -> Result<LockedFsQuarantine, QuarantineUnavailable> {
+        prepare_store(dir).map_err(QuarantineUnavailable::Refused)?;
+        let lock = QuarantineLock::acquire(dir).map_err(|error| match error {
+            LockError::Locked => QuarantineUnavailable::Locked,
+            LockError::Io(error) => QuarantineUnavailable::Io(error.to_string()),
+        })?;
+        Ok(LockedFsQuarantine {
+            dir: dir.into(),
+            _lock: lock,
+        })
+    }
+}
+
+impl LockedQuarantine for LockedFsQuarantine {
+    type Store = FsQuarantineStore;
+    type Journal = JournalFile;
+
+    /// Les dossiers (pas les liens) dont le nom est un numéro sans zéro en tête.
+    fn executions(&self) -> io::Result<Vec<String>> {
+        let mut numbers = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let number = entry.file_name().to_str().and_then(execution_number);
+            if let Some(number) = number
+                && entry.file_type()?.is_dir()
+            {
+                numbers.push(number);
+            }
+        }
+        numbers.sort_unstable();
+        Ok(numbers.into_iter().map(|n| n.to_string()).collect())
+    }
+
+    fn open(&self, name: &str) -> Result<Execution<JournalFile, FsQuarantineStore>, String> {
+        execution_number(name).ok_or_else(|| format!("exécution inconnue : {name}"))?;
+        let dir = self.dir.join(name);
+        let (journal, content) = JournalFile::open(&dir).map_err(|error| unreadable(&error))?;
+        let store = FsQuarantineStore::open(&dir.join(crate::journal_file::FILES))
+            .map_err(|error| format!("dossier des fichiers illisible : {error}"))?;
+        Ok(Execution {
+            name: name.into(),
+            journal,
+            records: content.records,
+            store,
+        })
+    }
+
+    /// Le numéro suit le plus grand nom-numéro présent, quel que soit son type :
+    /// un fichier ou un lien qui porterait le suivant ne bloque pas la quarantaine.
+    fn create(&self) -> io::Result<Execution<JournalFile, FsQuarantineStore>> {
+        let mut last = 0;
+        for entry in fs::read_dir(&self.dir)? {
+            if let Some(number) = entry?.file_name().to_str().and_then(execution_number) {
+                last = last.max(number);
+            }
+        }
+        let name = last
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("plus aucun numéro d'exécution libre"))?
+            .to_string();
+        let dir = self.dir.join(&name);
+        let journal = JournalFile::create(&dir)?;
+        let store = FsQuarantineStore::open(&dir.join(crate::journal_file::FILES))?;
+        Ok(Execution {
+            name,
+            journal,
+            records: Vec::new(),
+            store,
+        })
+    }
+}
+
+/// Un numéro d'exécution : chiffres seulement, sans zéro en tête, non nul.
+fn execution_number(name: &str) -> Option<u64> {
+    let canonical =
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) && !name.starts_with('0');
+    canonical.then(|| name.parse().ok()).flatten()
+}
+
+fn unreadable(error: &Unreadable) -> String {
+    match error {
+        Unreadable::Io(error) => format!("journal illisible : {error}"),
+        Unreadable::Line(line) => format!("journal invalide à la ligne {line}"),
+        Unreadable::NotRegular => "journal : pas un fichier ordinaire".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn execution_numbers_are_canonical() {
+        assert_eq!(execution_number("1"), Some(1));
+        assert_eq!(execution_number("42"), Some(42));
+        for name in [
+            "",
+            "0",
+            "01",
+            "+1",
+            "1a",
+            " 1",
+            "١",
+            "99999999999999999999999",
+        ] {
+            assert_eq!(execution_number(name), None, "{name:?}");
+        }
+    }
+}

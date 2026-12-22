@@ -5,4 +5,4 @@ Si l'exécution s'arrête en plein milieu, la commande suivante remet le journal
 ## Conséquences
 
 - Écriture en avance : `prévu`, synchronisé, avant chaque déplacement ; l'issue ensuite.
-- Un élément `prévu` sans issue devient réussi, conservé modifié, non exécuté ou introuvable selon ce que montre le disque ; un autre fichier au même chemin donne « introuvable », jamais « non exécuté ».
+- Un élément `prévu` sans issue devient réussi, conservé modifié, substitut conservé, non exécuté ou introuvable selon ce que montre le disque ; un autre fichier au même chemin donne « introuvable », jamais « non exécuté » ; autre chose qu'un fichier en quarantaine (dossier, lien, jonction), « substitut conservé », jamais « introuvable ».

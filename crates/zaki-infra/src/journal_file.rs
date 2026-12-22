@@ -330,6 +330,7 @@ fn encode_fields(record: &Record) -> Vec<String> {
         }
         Record::NotExecuted { item: n } => item("N", n),
         Record::Missing { item: n } => item("M", n),
+        Record::KeptSubstitute { item: n } => item("KS", n),
         Record::RestorePlanned { item: n } => item("RP", n),
         Record::DirCreated { path } => vec!["DC".into(), hex_path(path)],
         Record::Restored { item: n } => item("R", n),
@@ -376,6 +377,7 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
         },
         ("N", 2) => Record::NotExecuted { item: item()? },
         ("M", 2) => Record::Missing { item: item()? },
+        ("KS", 2) => Record::KeptSubstitute { item: item()? },
         ("RP", 2) => Record::RestorePlanned { item: item()? },
         ("DC", 2) => Record::DirCreated {
             path: path(fields[1])?,
@@ -607,6 +609,7 @@ mod tests {
             },
             Record::NotExecuted { item: 6 },
             Record::Missing { item: 7 },
+            Record::KeptSubstitute { item: 8 },
             Record::RestorePlanned { item: 0 },
             Record::DirCreated { path: origin },
             Record::Restored { item: 0 },

@@ -1,4 +1,4 @@
-//! Ports du scan : ce que le cas d'usage attend du système, sans le connaître.
+//! Ports : ce que les cas d'usage attendent du système, sans le connaître.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use zaki_domain::{
     Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, Record,
-    RootVar, TargetIdentity,
+    RootVar, Seen,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -62,13 +62,14 @@ pub trait QuarantineStore {
     fn reread(&self, target: &Self::Target) -> Result<Candidate, Outcome>;
     /// Déplace la cible sous le numéro `item`, sans écrasement.
     fn move_in(&self, target: Self::Target, item: u64) -> Result<Self::Moved, Outcome>;
-    /// Identité de ce qui porte le numéro `item` ; `None` s'il n'y a rien ou si ce
-    /// n'est pas un fichier ordinaire. Une erreur : le disque n'a pas pu être lu.
-    fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>>;
-    /// Identité de ce qui se trouve au chemin d'origine, sans suivre de lien ;
-    /// `None` s'il n'y a rien ou si ce n'est pas un fichier ordinaire. Sert à la
-    /// réconciliation. Une erreur : le disque n'a pas pu être lu.
-    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>>;
+    /// Ce qui porte le numéro `item`, sans suivre de lien. Une erreur : le disque
+    /// n'a pas pu être lu.
+    fn seen_in_quarantine(&self, item: u64) -> io::Result<Seen>;
+    /// Ce qui se trouve à `path`, sans suivre de lien. Une erreur : le disque n'a
+    /// pas pu être lu.
+    fn seen_at(&self, path: &Path) -> io::Result<Seen>;
+    /// Chemin complet de l'élément numéro `item`, pour le rapport.
+    fn path_in_quarantine(&self, item: u64) -> PathBuf;
     /// Remet l'élément à sa place, sans écrasement.
     fn move_back(&self, moved: Self::Moved) -> Result<(), Outcome>;
     /// Unix : rend durables les deux entrées de dossier touchées.
@@ -79,4 +80,46 @@ pub trait QuarantineStore {
 /// rendre la main. Une erreur arrête tout.
 pub trait Journal {
     fn append(&mut self, record: &Record) -> io::Result<()>;
+}
+
+/// Pourquoi une commande ne peut pas toucher la quarantaine : code 1, rien n'est fait.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuarantineUnavailable {
+    Refused(QuarantineRefused),
+    /// Une autre commande la tient.
+    Locked,
+    Io(String),
+}
+
+/// La quarantaine sur disque. Le cas d'usage valide son dossier avant tout appel.
+pub trait Quarantine {
+    type Locked: LockedQuarantine;
+    /// Volume du dossier validé `dir`, sans rien créer : celui de son plus proche
+    /// ancêtre existant, où il sera créé.
+    fn volume(&self, dir: &Path) -> io::Result<u64>;
+    /// Crée `dir` s'il manque (privé) et le vérifie, puis prend son verrou
+    /// exclusif, libéré quand la valeur rendue est abandonnée.
+    fn lock(&self, dir: &Path) -> Result<Self::Locked, QuarantineUnavailable>;
+}
+
+/// Quarantaine verrouillée : le seul accès à ses exécutions.
+pub trait LockedQuarantine {
+    type Store: QuarantineStore;
+    type Journal: Journal;
+    /// Noms des exécutions, de la plus ancienne à la plus récente.
+    fn executions(&self) -> io::Result<Vec<String>>;
+    /// Exécution existante : journal ouvert en ajout (sa queue invalide sera
+    /// tronquée avant tout ajout), ses enregistrements, son dossier des fichiers.
+    /// Erreur : l'exécution est illisible.
+    fn open(&self, name: &str) -> Result<Execution<Self::Journal, Self::Store>, String>;
+    /// Nouvelle exécution au nom inédit, journal vide et synchronisé.
+    fn create(&self) -> io::Result<Execution<Self::Journal, Self::Store>>;
+}
+
+/// Une exécution ouverte.
+pub struct Execution<J, S> {
+    pub name: String,
+    pub journal: J,
+    pub records: Vec<Record>,
+    pub store: S,
 }

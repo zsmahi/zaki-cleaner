@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::{Outcome, QuarantineRefused, QuarantineStore, RootCheck};
-use zaki_domain::{Candidate, Failure, IgnoreReason, TargetIdentity, is_within};
+use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, is_within};
 
 use crate::{identity, sys};
 
@@ -230,7 +230,7 @@ impl QuarantineStore for FsQuarantineStore {
         })
     }
 
-    fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>> {
+    fn seen_in_quarantine(&self, item: u64) -> io::Result<Seen> {
         let name = OsString::from(item.to_string());
         let path = self.files_path.join(&name);
         #[cfg(unix)]
@@ -238,22 +238,10 @@ impl QuarantineStore for FsQuarantineStore {
         #[cfg(windows)]
         let candidate =
             sys::open_for_identity(&path).and_then(|file| identity::read_handle(&file, &path));
-        match candidate {
-            Ok(candidate) => Ok(Some(candidate.identity)),
-            // Absent, ou pas un fichier ordinaire (lien, dossier) : rien à restaurer.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        seen(candidate)
     }
 
-    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>> {
+    fn seen_at(&self, path: &Path) -> io::Result<Seen> {
         #[cfg(unix)]
         let candidate = fs::symlink_metadata(path).and_then(|metadata| {
             identity::candidate(path, &identity::RawStat::from_metadata(&metadata))
@@ -261,19 +249,11 @@ impl QuarantineStore for FsQuarantineStore {
         #[cfg(windows)]
         let candidate =
             sys::open_for_identity(path).and_then(|file| identity::read_handle(&file, path));
-        match candidate {
-            Ok(candidate) => Ok(Some(candidate.identity)),
-            // Absent, ou pas un fichier ordinaire (lien, dossier) : rien à restaurer.
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
-                ) =>
-            {
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        seen(candidate)
+    }
+
+    fn path_in_quarantine(&self, item: u64) -> PathBuf {
+        self.files_path.join(item.to_string())
     }
 
     /// Unix : ce qui porte le numéro revient à sa place. Windows : notre handle,
@@ -329,6 +309,18 @@ fn changed() -> Outcome {
     Outcome::Ignored(IgnoreReason::Changed)
 }
 
+/// Une lecture sans suivre de lien : un fichier ordinaire, rien, ou autre chose
+/// (dossier, lien, jonction : `read_at` et `read_handle` les refusent en
+/// `InvalidInput`). Toute autre erreur : le disque n'a pas pu être lu.
+fn seen(candidate: io::Result<Candidate>) -> io::Result<Seen> {
+    match candidate {
+        Ok(candidate) => Ok(Seen::File(candidate.identity)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Seen::Nothing),
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(Seen::NotAFile),
+        Err(error) => Err(error),
+    }
+}
+
 /// Erreur système en issue : disparue ou changée, la cible est ignorée ; verrou,
 /// droits, autre volume, place prise : échec explicite.
 fn outcome(error: io::Error) -> Outcome {
@@ -357,6 +349,19 @@ fn outcome(error: io::Error) -> Outcome {
         io::ErrorKind::Unsupported => Outcome::Failed(Failure::Unsupported),
         _ => Outcome::Failed(Failure::Io(error.to_string())),
     }
+}
+
+/// Volume d'un chemin existant, lu sans suivre un lien final.
+#[cfg(unix)]
+pub(crate) fn volume_at(path: &Path) -> io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::symlink_metadata(path)?.dev())
+}
+
+/// Volume d'un chemin existant, par la même lecture que l'identité.
+#[cfg(windows)]
+pub(crate) fn volume_at(path: &Path) -> io::Result<u64> {
+    Ok(sys::file_id_info(&sys::open_for_identity(path)?)?.0)
 }
 
 #[cfg(unix)]

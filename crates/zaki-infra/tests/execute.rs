@@ -6,8 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use zaki_application::{FileSystem, Outcome, QuarantineStore, RootCheck};
-use zaki_domain::{Failure, IgnoreReason, ProtectedPaths, TargetIdentity};
-use zaki_infra::{FsQuarantineStore, StdFileSystem};
+use zaki_domain::{Failure, IgnoreReason, ProtectedPaths, Seen, TargetIdentity};
+use zaki_infra::{FsQuarantine, FsQuarantineStore, StdFileSystem};
 
 struct Bench {
     /// Absent dans le processus fils, qui travaille dans le dossier du parent.
@@ -85,7 +85,7 @@ fn moves_verified_target_into_quarantine() {
     let target = store.open_target(&path, &bench.check(&[])).unwrap();
     assert_eq!(store.reread(&target).unwrap().identity, identity);
     let moved = store.move_in(target, 0).unwrap();
-    assert_eq!(store.identity_in_quarantine(0).unwrap(), Some(identity));
+    assert_eq!(store.seen_in_quarantine(0).unwrap(), Seen::File(identity));
     store.sync_dirs(&moved).unwrap();
     assert!(!path.exists());
     let quarantined = bench.files.join("0");
@@ -93,7 +93,43 @@ fn moves_verified_target_into_quarantine() {
     let after = fs::metadata(&quarantined).unwrap();
     assert_eq!(after.len(), before.len());
     assert_eq!(after.modified().unwrap(), before.modified().unwrap());
-    assert_eq!(store.identity_in_quarantine(1).unwrap(), None);
+    assert_eq!(store.seen_in_quarantine(1).unwrap(), Seen::Nothing);
+}
+
+/// Ce qui porte un numéro en quarantaine, lu sans suivre de lien : un dossier, un
+/// lien (Unix : symbolique ; Windows : jonction) n'est pas un fichier, même si le
+/// lien désigne un fichier ; un nom absent, rien. Même lecture à l'origine.
+#[test]
+fn substitutes_in_quarantine_are_not_files() {
+    let bench = bench();
+    let store = bench.store();
+    let file = bench.target("cible.tmp", b"x");
+    fs::create_dir(bench.files.join("0")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, bench.files.join("1")).unwrap();
+    #[cfg(windows)]
+    link_dir(&bench.root, &bench.files.join("1"));
+    assert_eq!(store.seen_in_quarantine(0).unwrap(), Seen::NotAFile);
+    assert_eq!(store.seen_in_quarantine(1).unwrap(), Seen::NotAFile);
+    assert_eq!(store.seen_in_quarantine(3).unwrap(), Seen::Nothing);
+    assert_eq!(
+        store.seen_at(&bench.files.join("1")).unwrap(),
+        Seen::NotAFile
+    );
+    assert_eq!(store.seen_at(&bench.root).unwrap(), Seen::NotAFile);
+    // Lien cassé : toujours un lien, pas « rien ».
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(bench.base.join("nulle-part"), bench.files.join("2")).unwrap();
+    #[cfg(windows)]
+    {
+        let gone = bench.base.join("disparu");
+        fs::create_dir(&gone).unwrap();
+        link_dir(&gone, &bench.files.join("2"));
+        fs::remove_dir(&gone).unwrap();
+    }
+    assert_eq!(store.seen_in_quarantine(2).unwrap(), Seen::NotAFile);
+    assert!(matches!(store.seen_at(&file).unwrap(), Seen::File(_)));
+    assert_eq!(store.path_in_quarantine(7), bench.files.join("7"));
 }
 
 #[test]
@@ -217,20 +253,20 @@ fn replaced_after_verification_is_put_back() {
     fs::rename(&path, bench.outside.join("original.tmp")).unwrap();
     fs::write(&path, b"remplacant").unwrap();
     let moved = store.move_in(target, 0).unwrap();
-    assert_ne!(store.identity_in_quarantine(0).unwrap(), Some(verified));
+    assert_ne!(store.seen_in_quarantine(0).unwrap(), Seen::File(verified));
     store.move_back(moved).unwrap();
     assert_eq!(fs::read(&path).unwrap(), b"remplacant");
     assert_eq!(
         fs::read(bench.outside.join("original.tmp")).unwrap(),
         b"original"
     );
-    assert_eq!(store.identity_in_quarantine(0).unwrap(), None);
+    assert_eq!(store.seen_in_quarantine(0).unwrap(), Seen::Nothing);
 }
 
 /// Unix : remplacée par un dossier après la vérification. `move_in` relit la cible
 /// avant de renommer : le dossier est vu, rien ne bouge, la cible est ignorée.
-/// (Si le remplacement passait après cette relecture, la seconde lecture en
-/// erreur vaudrait une identité différente, et le cas d'usage remettrait en place.)
+/// (Si le remplacement passait après cette relecture, la seconde lecture verrait
+/// un substitut : remis en place si possible, sinon conservé.)
 #[cfg(unix)]
 #[test]
 fn replaced_by_directory_before_move_is_ignored() {
@@ -281,7 +317,7 @@ fn replacement_impossible_while_handle_held() {
     assert!(fs::rename(&path, bench.outside.join("original.tmp")).is_err());
     assert!(fs::write(&path, b"remplacant").is_err());
     store.move_in(target, 0).unwrap();
-    assert_eq!(store.identity_in_quarantine(0).unwrap(), Some(verified));
+    assert_eq!(store.seen_in_quarantine(0).unwrap(), Seen::File(verified));
     assert_eq!(fs::read(bench.files.join("0")).unwrap(), b"original");
 }
 
@@ -358,12 +394,15 @@ fn link_dir(target: &Path, link: &Path) {
     assert!(output.status.success(), "mklink /J : {output:?}");
 }
 
-// --- Cas d'usage complet (tâche 10) : scan, plan, exécution, réconciliation ---
+// --- Cas d'usage complet : scan, plan, puis `clean` et `list` sur une vraie
+// quarantaine, dans le dossier du test ---
 
-/// Racine et liste blanche : l'arbre du test ; le reste : le vrai système, sauf
-/// l'heure, avancée pour vieillir les fichiers sans attendre.
+/// Racine et liste blanche : l'arbre du test ; dossier personnel `home`, et la
+/// quarantaine dessous ; le reste : le vrai système, sauf l'heure, avancée pour
+/// vieillir les fichiers sans attendre.
 struct TestEnvironment {
     root: PathBuf,
+    home: PathBuf,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -384,39 +423,134 @@ impl zaki_application::Environment for TestEnvironment {
         self.system.now() + std::time::Duration::from_secs(30 * 24 * 60 * 60)
     }
     fn quarantine_dir(&self) -> Result<PathBuf, zaki_application::QuarantineRefused> {
-        self.system.quarantine_dir()
+        Ok(self.home.join("quarantine"))
     }
     fn home_dir(&self) -> Result<PathBuf, zaki_application::QuarantineRefused> {
-        self.system.home_dir()
+        Ok(self.home.clone())
     }
 }
 
 const NAMES: [&str; 3] = ["a.tmp", "b.tmp", "c.tmp"];
 
-/// Trois fichiers sous la racine ; scan, plan approuvé, journal créé dans `q/1`.
-fn approved(bench: &Bench) -> (TestEnvironment, zaki_domain::ApprovedPlan) {
+impl Bench {
+    fn env(&self) -> TestEnvironment {
+        TestEnvironment {
+            root: self.root.clone(),
+            home: self.base.join("home"),
+            system: zaki_infra::SystemEnvironment::new(),
+        }
+    }
+
+    fn quarantine(&self) -> PathBuf {
+        self.base.join("home/quarantine")
+    }
+}
+
+/// Trois fichiers sous la racine ; scan et plan approuvé, sans rien créer.
+fn approved(bench: &Bench) -> zaki_domain::ApprovedPlan {
     for name in NAMES {
         fs::write(bench.root.join(name), name.as_bytes()).unwrap();
     }
-    let env = TestEnvironment {
-        root: bench.root.clone(),
-        system: zaki_infra::SystemEnvironment::new(),
-    };
+    let env = bench.env();
     let rules = zaki_application::builtin_rules().unwrap();
     let report = zaki_application::scan(&rules, &env, &StdFileSystem);
-    let prepared = zaki_application::prepare(&report, bench.store().volume()).unwrap();
-    let plan = prepared.plan.unwrap();
+    let volume = zaki_application::quarantine_volume(&env, &FsQuarantine).unwrap();
+    let plan = zaki_application::prepare(&report, volume)
+        .unwrap()
+        .plan
+        .unwrap();
     assert_eq!(plan.entries().len(), 3, "{report:?}");
-    (env, plan.approve())
+    plan.approve()
 }
 
-fn header() -> zaki_domain::Header {
-    zaki_domain::Header {
-        execution: "1".into(),
-        scanned_at: std::time::SystemTime::now(),
-        approved_at: std::time::SystemTime::now(),
-        schema: zaki_domain::JOURNAL_SCHEMA,
+fn clean_with<Q: zaki_application::Quarantine>(
+    bench: &Bench,
+    plan: zaki_domain::ApprovedPlan,
+    quarantine: &Q,
+) -> zaki_application::CleanReport {
+    let rules = zaki_application::builtin_rules().unwrap();
+    let scanned_at = std::time::SystemTime::now();
+    zaki_application::clean(plan, &rules, &bench.env(), quarantine, scanned_at).unwrap()
+}
+
+#[test]
+fn clean_creates_numbered_executions_under_lock() {
+    use zaki_application::ItemResult;
+    let bench = bench();
+    let plan = approved(&bench);
+    assert!(
+        !bench.quarantine().exists(),
+        "le plan ne crée pas la quarantaine"
+    );
+    let report = clean_with(&bench, plan, &FsQuarantine);
+    assert_eq!(report.execution.as_deref(), Some("1"));
+    let results: Vec<_> = report.report.items.iter().map(|(_, r)| r.clone()).collect();
+    assert_eq!(results, vec![ItemResult::Done; 3]);
+    for (item, name) in NAMES.iter().enumerate() {
+        let quarantined = bench.quarantine().join(format!("1/files/{item}"));
+        assert_eq!(fs::read(quarantined).unwrap(), name.as_bytes());
     }
+    // Une deuxième exécution prend le numéro suivant.
+    let report = clean_with(&bench, approved(&bench), &FsQuarantine);
+    assert_eq!(report.execution.as_deref(), Some("2"));
+    assert_eq!(report.reconciled.len(), 1);
+    assert_eq!(report.reconciled[0].outcome.as_ref().unwrap(), &vec![]);
+    // Un fichier qui porte le numéro suivant ne bloque pas la numérotation.
+    fs::write(bench.quarantine().join("3"), b"").unwrap();
+    let report = clean_with(&bench, approved(&bench), &FsQuarantine);
+    assert_eq!(report.execution.as_deref(), Some("4"));
+}
+
+#[test]
+fn second_command_is_refused_while_locked() {
+    let bench = bench();
+    let plan = approved(&bench);
+    let env = bench.env();
+    let dir = bench.quarantine();
+    use zaki_application::Quarantine;
+    let _held = FsQuarantine.lock(&dir).unwrap();
+    let rules = zaki_application::builtin_rules().unwrap();
+    let now = std::time::SystemTime::now();
+    let result = zaki_application::clean(plan, &rules, &env, &FsQuarantine, now);
+    assert!(matches!(
+        result,
+        Err(zaki_application::QuarantineUnavailable::Locked)
+    ));
+    assert!(matches!(
+        zaki_application::list(&env, &FsQuarantine),
+        Err(zaki_application::QuarantineUnavailable::Locked)
+    ));
+    // Rien n'a bougé.
+    for name in NAMES {
+        assert!(bench.root.join(name).exists());
+    }
+}
+
+#[test]
+fn unreadable_execution_is_listed_as_such() {
+    let bench = bench();
+    clean_with(&bench, approved(&bench), &FsQuarantine);
+    let journal = bench.quarantine().join("1/journal");
+    let mut bytes = fs::read(&journal).unwrap();
+    bytes[3] ^= 1; // somme de contrôle de l'en-tête faussée
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&journal)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
+        .unwrap();
+    // Des noms qui ne sont pas des exécutions sont laissés de côté.
+    fs::create_dir(bench.quarantine().join("01")).unwrap();
+    fs::write(bench.quarantine().join("7"), b"").unwrap();
+    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    assert_eq!(listing.executions.len(), 1);
+    assert_eq!(
+        listing.executions[0].elements,
+        Err("journal invalide à la ligne 1".into())
+    );
+    assert!(matches!(
+        &listing.reconciled[0].outcome,
+        Err(zaki_application::ReconcileError::Unreadable(_))
+    ));
 }
 
 /// Windows : le fichier du milieu, tenu ouvert sans partage, échoue « fichier
@@ -427,17 +561,13 @@ fn locked_file_does_not_stop_others() {
     use std::os::windows::fs::OpenOptionsExt;
     use zaki_application::ItemResult;
     let bench = bench();
-    let (env, plan) = approved(&bench);
+    let plan = approved(&bench);
     let held = fs::OpenOptions::new()
         .read(true)
         .share_mode(0)
         .open(bench.root.join("b.tmp"))
         .unwrap();
-    // `q/1` existe déjà (dossier des fichiers du banc) : le journal va dans `q/2`.
-    let mut journal = zaki_infra::JournalFile::create(&bench.base.join("q/2")).unwrap();
-    let rules = zaki_application::builtin_rules().unwrap();
-    let report =
-        zaki_application::execute(plan, &rules, &env, &bench.store(), &mut journal, header());
+    let report = clean_with(&bench, plan, &FsQuarantine).report;
     let results: Vec<ItemResult> = report.items.iter().map(|(_, r)| r.clone()).collect();
     assert_eq!(
         results,
@@ -448,15 +578,56 @@ fn locked_file_does_not_stop_others() {
         ]
     );
     assert!(report.has_failure(), "code 3");
-    assert_eq!(fs::read(bench.files.join("0")).unwrap(), b"a.tmp");
-    assert_eq!(fs::read(bench.files.join("2")).unwrap(), b"c.tmp");
+    let files = bench.quarantine().join("1/files");
+    assert_eq!(fs::read(files.join("0")).unwrap(), b"a.tmp");
+    assert_eq!(fs::read(files.join("2")).unwrap(), b"c.tmp");
     drop(held);
     assert_eq!(fs::read(bench.root.join("b.tmp")).unwrap(), b"b.tmp");
 }
 
-/// Journal qui s'arrête après le `Planned` de l'élément 1 : annonce `PLANNED`
-/// puis attend sur l'entrée standard, jusqu'à être tué.
+/// La vraie quarantaine, dont les journaux s'arrêtent après le `Planned` de
+/// l'élément 1 : annonce `PLANNED` puis attend sur l'entrée standard, jusqu'à
+/// être tué.
+struct Pausing;
+struct PausingLocked(zaki_infra::LockedFsQuarantine);
 struct PausingJournal(zaki_infra::JournalFile);
+
+impl zaki_application::Quarantine for Pausing {
+    type Locked = PausingLocked;
+    fn volume(&self, dir: &Path) -> std::io::Result<u64> {
+        FsQuarantine.volume(dir)
+    }
+    fn lock(&self, dir: &Path) -> Result<PausingLocked, zaki_application::QuarantineUnavailable> {
+        FsQuarantine.lock(dir).map(PausingLocked)
+    }
+}
+
+type PausingExecution = zaki_application::Execution<PausingJournal, FsQuarantineStore>;
+
+fn pausing(
+    execution: zaki_application::Execution<zaki_infra::JournalFile, FsQuarantineStore>,
+) -> PausingExecution {
+    zaki_application::Execution {
+        name: execution.name,
+        journal: PausingJournal(execution.journal),
+        records: execution.records,
+        store: execution.store,
+    }
+}
+
+impl zaki_application::LockedQuarantine for PausingLocked {
+    type Store = FsQuarantineStore;
+    type Journal = PausingJournal;
+    fn executions(&self) -> std::io::Result<Vec<String>> {
+        self.0.executions()
+    }
+    fn open(&self, name: &str) -> Result<PausingExecution, String> {
+        self.0.open(name).map(pausing)
+    }
+    fn create(&self) -> std::io::Result<PausingExecution> {
+        self.0.create().map(pausing)
+    }
+}
 
 impl zaki_application::Journal for PausingJournal {
     fn append(&mut self, record: &zaki_domain::Record) -> std::io::Result<()> {
@@ -470,8 +641,8 @@ impl zaki_application::Journal for PausingJournal {
     }
 }
 
-/// Sonde : exécute un plan sur l'arbre `ZAKI_TEST_BENCH` (préparé par le parent)
-/// et s'arrête après le `Planned` de l'élément 1.
+/// Sonde : nettoie l'arbre `ZAKI_TEST_BENCH` (préparé par le parent) et s'arrête
+/// après le `Planned` de l'élément 1.
 #[test]
 #[ignore = "sonde lancée par killed_process_then_reconcile"]
 fn execute_until_killed() {
@@ -486,22 +657,16 @@ fn execute_until_killed() {
         outside: base.join("outside"),
         base,
     };
-    let journal = zaki_infra::JournalFile::create(&bench.base.join("q/1")).unwrap();
-    let (env, plan) = approved(&bench);
-    let rules = zaki_application::builtin_rules().unwrap();
-    let mut journal = PausingJournal(journal);
-    zaki_application::execute(plan, &rules, &env, &bench.store(), &mut journal, header());
+    clean_with(&bench, approved(&bench), &Pausing);
 }
 
-/// Un processus fils exécute, puis est tué après un `Planned`. La réconciliation
-/// retrouve chaque fichier, à l'origine ou en quarantaine, jamais perdu.
+/// Un processus fils nettoie, puis est tué après un `Planned`. La commande
+/// suivante réconcilie : chaque fichier est à l'origine ou en quarantaine,
+/// jamais perdu, et le journal est complété.
 #[test]
 fn killed_process_then_reconcile() {
     use std::io::{BufRead, BufReader};
     let bench = bench();
-    // Le fils crée lui-même l'exécution `q/1` : on retire le dossier vide du banc.
-    fs::remove_dir(&bench.files).unwrap();
-    fs::remove_dir(bench.base.join("q/1")).unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "execute_until_killed",
@@ -527,23 +692,24 @@ fn killed_process_then_reconcile() {
     child.kill().unwrap();
     child.wait().unwrap();
 
-    let execution = bench.base.join("q/1");
-    let (mut journal, content) = zaki_infra::JournalFile::open(&execution).unwrap();
-    let added =
-        zaki_application::reconcile_all(&bench.store(), &content.records, &mut journal).unwrap();
+    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    let reconciled = listing.reconciled[0].outcome.as_ref().unwrap();
+    assert_eq!(reconciled.len(), 1, "{reconciled:?}");
     assert_eq!(
-        added,
-        vec![
-            zaki_domain::Record::NotExecuted { item: 1 },
-            zaki_domain::Record::Finished
-        ]
+        reconciled[0].record,
+        zaki_domain::Record::NotExecuted { item: 1 }
     );
+    assert_eq!(reconciled[0].origin, bench.root.join("b.tmp"));
+    assert!(!listing.has_failure());
+    let files = bench.quarantine().join("1/files");
     for (item, name) in NAMES.iter().enumerate() {
         let at_origin = fs::read(bench.root.join(name)).ok();
-        let quarantined = fs::read(bench.files.join(item.to_string())).ok();
+        let quarantined = fs::read(files.join(item.to_string())).ok();
         let found: Vec<_> = [at_origin, quarantined].into_iter().flatten().collect();
         assert_eq!(found, vec![name.as_bytes().to_vec()], "{name}");
     }
-    let records = zaki_infra::JournalFile::read(&execution).unwrap().records;
-    assert_eq!(zaki_domain::element_states(&records).unwrap().len(), 2);
+    let elements = listing.executions[0].elements.as_ref().unwrap();
+    assert_eq!(elements.len(), 2);
+    assert!(elements[0].state.can_restore());
+    assert_eq!(elements[0].in_quarantine, files.join("0"));
 }

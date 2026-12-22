@@ -87,6 +87,12 @@ pub enum Record {
     Missing {
         item: u64,
     },
+    /// Autre chose qu'un fichier (dossier, lien, jonction) a pris la place de la
+    /// cible et se trouve en quarantaine sans pouvoir être remis : conservé, non
+    /// restaurable par l'outil.
+    KeptSubstitute {
+        item: u64,
+    },
     RestorePlanned {
         item: u64,
     },
@@ -110,4 +116,30 @@ pub enum Record {
         item: u64,
     },
     Finished,
+}
+
+impl Record {
+    /// Numéro de l'élément d'une issue ; aucun pour l'en-tête, `Planned`, un
+    /// dossier recréé et la fin.
+    pub fn item(&self) -> Option<u64> {
+        match self {
+            Record::Done { item }
+            | Record::PutBack { item }
+            | Record::KeptModified { item, .. }
+            | Record::Ignored { item, .. }
+            | Record::Failed { item, .. }
+            | Record::NotExecuted { item }
+            | Record::Missing { item }
+            | Record::KeptSubstitute { item }
+            | Record::RestorePlanned { item }
+            | Record::Restored { item }
+            | Record::RestoreFailed { item, .. }
+            | Record::RestoreNotExecuted { item }
+            | Record::RestoreMissing { item } => Some(*item),
+            Record::Header(_)
+            | Record::Planned(_)
+            | Record::DirCreated { .. }
+            | Record::Finished => None,
+        }
+    }
 }

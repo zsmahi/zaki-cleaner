@@ -18,7 +18,7 @@ pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, Planned, Record
 pub use plan::{ApprovedPlan, CleaningPlan, PlanRefusal, PlanRefused};
 pub use protected::{InvalidProtectedPath, ProtectedPaths, is_within};
 pub use reconcile::{
-    ElementState, ElementStatus, Inconsistent, Observed, element_states, reconcile_quarantine,
-    reconcile_restore,
+    ElementState, ElementStatus, Inconsistent, Observed, Seen, element_states,
+    reconcile_quarantine, reconcile_restore,
 };
 pub use rule::{Platform, ProposedAction, RiskLevel, RootVar, Rule, RuleId};

@@ -6,26 +6,38 @@ use std::collections::BTreeMap;
 use crate::TargetIdentity;
 use crate::journal::{JOURNAL_SCHEMA, Planned, Record};
 
-/// Ce que l'infrastructure a lu sur le disque pour un élément, sans suivre de lien.
-/// `None` : absent, ou pas un fichier ordinaire.
+/// Ce qui occupe une place, lu sans suivre de lien.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seen {
+    Nothing,
+    File(TargetIdentity),
+    /// Dossier, lien symbolique, jonction ou autre : pas un fichier ordinaire.
+    NotAFile,
+}
+
+/// Ce que l'infrastructure a lu sur le disque pour un élément.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observed {
-    pub in_quarantine: Option<TargetIdentity>,
-    pub at_origin: Option<TargetIdentity>,
+    pub in_quarantine: Seen,
+    pub at_origin: Seen,
 }
 
 /// Issue d'un élément prévu, sans issue, d'après le disque. Un autre fichier au
-/// chemin d'origine donne `Missing`, jamais `NotExecuted`.
+/// chemin d'origine donne `Missing`, jamais `NotExecuted` ; autre chose qu'un
+/// fichier en quarantaine, `KeptSubstitute`.
 pub fn reconcile_quarantine(planned: &Planned, observed: &Observed) -> Record {
     let item = planned.item;
     match (&observed.in_quarantine, &observed.at_origin) {
-        (Some(found), _) if *found == planned.identity => Record::Done { item },
-        (Some(found), _) => Record::KeptModified {
+        (Seen::File(found), _) if *found == planned.identity => Record::Done { item },
+        (Seen::File(found), _) => Record::KeptModified {
             item,
             identity: found.clone(),
         },
-        (None, Some(origin)) if *origin == planned.identity => Record::NotExecuted { item },
-        (None, _) => Record::Missing { item },
+        (Seen::NotAFile, _) => Record::KeptSubstitute { item },
+        (Seen::Nothing, Seen::File(origin)) if *origin == planned.identity => {
+            Record::NotExecuted { item }
+        }
+        (Seen::Nothing, _) => Record::Missing { item },
     }
 }
 
@@ -34,9 +46,9 @@ pub fn reconcile_quarantine(planned: &Planned, observed: &Observed) -> Record {
 /// un fichier encore en quarantaine, même modifié, reste restaurable.
 pub fn reconcile_restore(item: u64, expected: &TargetIdentity, observed: &Observed) -> Record {
     match (&observed.at_origin, &observed.in_quarantine) {
-        (Some(origin), _) if origin == expected => Record::Restored { item },
-        (_, Some(_)) => Record::RestoreNotExecuted { item },
-        _ => Record::RestoreMissing { item },
+        (Seen::File(origin), _) if origin == expected => Record::Restored { item },
+        (_, Seen::File(_) | Seen::NotAFile) => Record::RestoreNotExecuted { item },
+        (_, Seen::Nothing) => Record::RestoreMissing { item },
     }
 }
 
@@ -57,6 +69,9 @@ pub enum ElementStatus {
     },
     Restored,
     Missing,
+    /// Un substitut (dossier, lien, jonction) déplacé à la place de la cible, que
+    /// l'outil ne restaure pas et qu'aucune purge ne supprime sans confirmation.
+    KeptSubstitute,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +95,8 @@ pub struct Inconsistent {
     pub record: usize,
 }
 
-/// États des éléments, dans l'ordre où ils ont été prévus. Le journal n'est jamais
+/// États des éléments, dans l'ordre où ils ont été prévus. Un journal vide (en-tête
+/// jamais écrit) n'a aucun élément. Le journal n'est jamais
 /// cru à moitié : il est incohérent si son premier enregistrement n'est pas un
 /// en-tête du schéma connu, s'il a un second en-tête, une issue sans élément
 /// prévu, un élément prévu deux fois, une transition impossible, un élément prévu
@@ -89,8 +105,9 @@ pub struct Inconsistent {
 pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsistent> {
     match records.first() {
         Some(Record::Header(header)) if header.schema == JOURNAL_SCHEMA => {}
+        // Exécution créée, en-tête jamais écrit : rien n'a bougé.
+        None => return Ok(Vec::new()),
         Some(_) => return Err(Inconsistent { record: 0 }),
-        None => return Err(Inconsistent { record: 0 }),
     }
     let mut order = Vec::new();
     let mut states: BTreeMap<u64, ElementState> = BTreeMap::new();
@@ -121,7 +138,7 @@ pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsist
             }
             Record::DirCreated { .. } => {}
             outcome => {
-                let item = item_of(outcome).ok_or(bad.clone())?;
+                let item = outcome.item().ok_or(bad.clone())?;
                 let element = states.get_mut(&item).ok_or(bad.clone())?;
                 element.status =
                     transition(&element.planned, &element.status, outcome).ok_or(bad)?;
@@ -134,28 +151,10 @@ pub fn element_states(records: &[Record]) -> Result<Vec<ElementState>, Inconsist
         .collect())
 }
 
-fn item_of(record: &Record) -> Option<u64> {
-    match record {
-        Record::Done { item }
-        | Record::PutBack { item }
-        | Record::KeptModified { item, .. }
-        | Record::Ignored { item, .. }
-        | Record::Failed { item, .. }
-        | Record::NotExecuted { item }
-        | Record::Missing { item }
-        | Record::RestorePlanned { item }
-        | Record::Restored { item }
-        | Record::RestoreFailed { item, .. }
-        | Record::RestoreNotExecuted { item }
-        | Record::RestoreMissing { item } => Some(*item),
-        Record::Header(_) | Record::Planned(_) | Record::DirCreated { .. } | Record::Finished => {
-            None
-        }
-    }
-}
-
 fn transition(planned: &Planned, status: &ElementStatus, record: &Record) -> Option<ElementStatus> {
-    use ElementStatus::{InQuarantine, Missing, NotMoved, Pending, RestorePending, Restored};
+    use ElementStatus::{
+        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, RestorePending, Restored,
+    };
     match (status, record) {
         (Pending, Record::Done { .. }) => Some(InQuarantine {
             identity: planned.identity.clone(),
@@ -171,6 +170,7 @@ fn transition(planned: &Planned, status: &ElementStatus, record: &Record) -> Opt
             | Record::NotExecuted { .. },
         ) => Some(NotMoved),
         (Pending, Record::Missing { .. }) => Some(Missing),
+        (Pending, Record::KeptSubstitute { .. }) => Some(KeptSubstitute),
         (InQuarantine { identity }, Record::RestorePlanned { .. }) => Some(RestorePending {
             identity: identity.clone(),
         }),
@@ -192,7 +192,9 @@ mod tests {
     use crate::RuleId;
     use crate::journal::{Failure, Header, IgnoreReason};
     use crate::test_support::abs;
-    use ElementStatus::{InQuarantine, Missing, NotMoved, Pending, RestorePending, Restored};
+    use ElementStatus::{
+        InQuarantine, KeptSubstitute, Missing, NotMoved, Pending, RestorePending, Restored,
+    };
     use std::time::SystemTime;
 
     fn id(file: u128) -> TargetIdentity {
@@ -230,10 +232,23 @@ mod tests {
         all
     }
 
+    /// Une place : un fichier d'identité `file`, ou rien.
+    fn file(file: Option<u128>) -> Seen {
+        file.map_or(Seen::Nothing, |file| Seen::File(id(file)))
+    }
+
     fn seen(in_quarantine: Option<u128>, at_origin: Option<u128>) -> Observed {
         Observed {
-            in_quarantine: in_quarantine.map(id),
-            at_origin: at_origin.map(id),
+            in_quarantine: file(in_quarantine),
+            at_origin: file(at_origin),
+        }
+    }
+
+    /// En quarantaine, autre chose qu'un fichier : dossier, lien, jonction.
+    fn substitute(at_origin: Option<u128>) -> Observed {
+        Observed {
+            in_quarantine: Seen::NotAFile,
+            at_origin: file(at_origin),
         }
     }
 
@@ -250,6 +265,10 @@ mod tests {
                     identity: id(8),
                 },
             ),
+            // Un substitut (dossier, lien, jonction) : conservé, quoi qu'il y ait à
+            // l'origine, même notre fichier.
+            (substitute(None), Record::KeptSubstitute { item }),
+            (substitute(Some(7)), Record::KeptSubstitute { item }),
             (seen(None, Some(7)), Record::NotExecuted { item }),
             // Un autre fichier au même chemin : introuvable, jamais non exécuté.
             (seen(None, Some(9)), Record::Missing { item }),
@@ -274,6 +293,9 @@ mod tests {
             (seen(Some(7), Some(9)), Record::RestoreNotExecuted { item }),
             // Modifié en quarantaine : toujours là, donc toujours restaurable.
             (seen(Some(8), None), Record::RestoreNotExecuted { item }),
+            // Autre chose qu'un fichier en quarantaine : rien n'a bougé ; la
+            // restauration le refusera, il reste en place.
+            (substitute(None), Record::RestoreNotExecuted { item }),
             (seen(None, Some(9)), Record::RestoreMissing { item }),
             (seen(None, None), Record::RestoreMissing { item }),
         ];
@@ -326,6 +348,10 @@ mod tests {
             );
         }
         assert_eq!(status_after(&[Record::Missing { item }]), Missing);
+        assert_eq!(
+            status_after(&[Record::KeptSubstitute { item }]),
+            KeptSubstitute
+        );
         let restoring = [Record::Done { item }, Record::RestorePlanned { item }];
         assert_eq!(status_after(&restoring), RestorePending { identity: id(7) });
         for (outcome, expected) in [
@@ -364,6 +390,13 @@ mod tests {
         assert!(states[0].can_restore());
         // Sans issue : ne se restaure pas.
         assert!(!states[1].can_restore());
+        // Un substitut conservé : jamais par l'outil.
+        let states = element_states(&journal(&[
+            Record::Planned(planned(1)),
+            Record::KeptSubstitute { item: 1 },
+        ]))
+        .unwrap();
+        assert!(!states[0].can_restore());
     }
 
     #[test]
@@ -379,11 +412,15 @@ mod tests {
     }
 
     #[test]
+    fn empty_journal_has_no_element() {
+        assert_eq!(element_states(&[]), Ok(Vec::new()));
+    }
+
+    #[test]
     fn inconsistent_journal_is_refused() {
         let p1 = || Record::Planned(planned(1));
         let done = Record::Done { item: 1 };
         let cases: Vec<(Vec<Record>, usize)> = vec![
-            (vec![], 0),
             // Pas d'en-tête, ou schéma inconnu.
             (vec![p1()], 0),
             (vec![header(JOURNAL_SCHEMA + 1), p1()], 0),
@@ -405,7 +442,15 @@ mod tests {
                 ]),
                 3,
             ),
-            // Rien ne sort de « introuvable » ni de « restauré ».
+            // Rien ne sort de « introuvable », de « substitut conservé » ni de « restauré ».
+            (
+                journal(&[
+                    p1(),
+                    Record::KeptSubstitute { item: 1 },
+                    Record::RestorePlanned { item: 1 },
+                ]),
+                3,
+            ),
             (
                 journal(&[p1(), Record::Missing { item: 1 }, done.clone()]),
                 3,

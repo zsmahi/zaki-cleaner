@@ -13,6 +13,7 @@ mod fs;
 #[doc(hidden)]
 pub mod identity;
 mod journal_file;
+mod quarantine;
 mod store;
 /// Couche basse : appels système isolés. Publique pour les preuves de
 /// `tests/proofs.rs` et les canaris, cachée de la documentation : les autres
@@ -22,7 +23,15 @@ pub mod sys;
 
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
+pub use quarantine::{FsQuarantine, LockedFsQuarantine};
+
+// Pièces de `FsQuarantine`, publiques pour les tests d'intégration seulement : la
+// CLI passe par `FsQuarantine` et les cas d'usage, qui tiennent le verrou et la
+// réconciliation. Cachées de la documentation.
+#[doc(hidden)]
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
 #[cfg(unix)]
+#[doc(hidden)]
 pub use store::check_store_metadata;
+#[doc(hidden)]
 pub use store::{FsQuarantineStore, Moved, OpenTarget, prepare_store};
