@@ -240,7 +240,38 @@ impl QuarantineStore for FsQuarantineStore {
             sys::open_for_identity(&path).and_then(|file| identity::read_handle(&file, &path));
         match candidate {
             Ok(candidate) => Ok(Some(candidate.identity)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            // Absent, ou pas un fichier ordinaire (lien, dossier) : rien à restaurer.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>> {
+        #[cfg(unix)]
+        let candidate = fs::symlink_metadata(path).and_then(|metadata| {
+            identity::candidate(path, &identity::RawStat::from_metadata(&metadata))
+        });
+        #[cfg(windows)]
+        let candidate =
+            sys::open_for_identity(path).and_then(|file| identity::read_handle(&file, path));
+        match candidate {
+            Ok(candidate) => Ok(Some(candidate.identity)),
+            // Absent, ou pas un fichier ordinaire (lien, dossier) : rien à restaurer.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }

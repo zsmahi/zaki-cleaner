@@ -1,0 +1,669 @@
+//! Adaptateurs en mémoire : un disque fait d'identités, un journal en mémoire, et
+//! un registre commun des appels, dans l'ordre.
+
+use super::*;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use zaki_domain::{
+    Candidate, CleaningPlan, InvalidProtectedPath, Platform, ProposedAction, ProtectedPaths,
+    RiskLevel, RootVar, RuleId, TargetIdentity,
+};
+
+use crate::QuarantineRefused;
+use crate::scan::ScanIssue;
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+fn abs(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        format!("C:{}", path.replace('/', "\\")).into()
+    } else {
+        path.into()
+    }
+}
+
+fn now() -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+}
+
+fn rule(version: u32, min_age: Duration) -> Rule {
+    Rule {
+        id: RuleId("temp.user".into()),
+        version,
+        platforms: vec![Platform::Linux],
+        root: RootVar::UserTemp,
+        min_age,
+        risk: RiskLevel::Low,
+        action: ProposedAction::Quarantine,
+        explanation: "Fichiers temporaires.".into(),
+    }
+}
+
+fn identity(file: u128) -> TargetIdentity {
+    TargetIdentity {
+        volume: 1,
+        file,
+        size: 100 + file as u64,
+        modified: now() - 30 * DAY,
+    }
+}
+
+fn header() -> Header {
+    Header {
+        execution: "1".into(),
+        scanned_at: now(),
+        approved_at: now(),
+        schema: zaki_domain::JOURNAL_SCHEMA,
+    }
+}
+
+struct FakeEnv {
+    now: SystemTime,
+}
+
+impl Environment for FakeEnv {
+    fn platform(&self) -> Platform {
+        Platform::Linux
+    }
+    fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
+        Ok(abs("/tmp"))
+    }
+    fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
+        vec![abs("/tmp")]
+    }
+    fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+        ProtectedPaths::new(vec![abs("/")], vec![abs("/home/z/Documents")])
+    }
+    fn now(&self) -> SystemTime {
+        self.now
+    }
+    fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        unreachable!("l'exécution ne cherche pas la quarantaine")
+    }
+    fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        unreachable!("l'exécution ne cherche pas la quarantaine")
+    }
+}
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+/// Ce que l'adaptateur fait à la cible entre la vérification et le déplacement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Twist {
+    None,
+    /// La cible disparaît.
+    Vanish,
+    /// Un autre fichier prend sa place.
+    Replace,
+    /// Un autre fichier prend sa place, puis un troisième reprend l'origine.
+    ReplaceAndRetake,
+    /// Le numéro est déjà pris en quarantaine.
+    Occupy,
+}
+
+/// Disque en mémoire : chemins d'origine et numéros en quarantaine.
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+struct Disk {
+    origin: BTreeMap<PathBuf, TargetIdentity>,
+    quarantine: BTreeMap<u64, TargetIdentity>,
+}
+
+struct FakeStore {
+    disk: RefCell<Disk>,
+    log: Log,
+    volume: u64,
+    twist: Cell<Twist>,
+    /// Étape après laquelle le processus « s'arrête » (panique).
+    halt_after: Option<&'static str>,
+    sync_fails: bool,
+    /// Chemins que le chemin réel révèle protégés (jonction, forme Unicode…).
+    really_protected: Vec<PathBuf>,
+    /// La quarantaine ne se lit pas (antivirus, droits).
+    unreadable: Cell<bool>,
+}
+
+impl FakeStore {
+    fn new(log: &Log, files: &[(&str, u128)]) -> Self {
+        let origin = files
+            .iter()
+            .map(|(path, file)| (abs(path), identity(*file)))
+            .collect();
+        Self {
+            disk: RefCell::new(Disk {
+                origin,
+                quarantine: BTreeMap::new(),
+            }),
+            log: log.clone(),
+            volume: 1,
+            twist: Cell::new(Twist::None),
+            halt_after: None,
+            sync_fails: false,
+            really_protected: Vec::new(),
+            unreadable: Cell::new(false),
+        }
+    }
+
+    fn step(&self, name: &'static str, detail: impl std::fmt::Display) {
+        self.log.borrow_mut().push(format!("{name} {detail}"));
+        if self.halt_after == Some(name) {
+            panic!("arrêt simulé après {name}");
+        }
+    }
+}
+
+impl QuarantineStore for FakeStore {
+    type Target = PathBuf;
+    type Moved = (u64, PathBuf);
+
+    fn volume(&self) -> u64 {
+        self.volume
+    }
+    fn open_target(&self, path: &Path, check: &RootCheck) -> Result<PathBuf, Outcome> {
+        if !check.protected.allows_target(path) || self.really_protected.iter().any(|p| p == path) {
+            return Err(Outcome::Ignored(IgnoreReason::Protected));
+        }
+        if !self.disk.borrow().origin.contains_key(path) {
+            return Err(Outcome::Ignored(IgnoreReason::Vanished));
+        }
+        self.step("open", path.display());
+        Ok(path.to_path_buf())
+    }
+    fn reread(&self, target: &PathBuf) -> Result<Candidate, Outcome> {
+        let identity = self.disk.borrow().origin[target].clone();
+        self.step("reread", target.display());
+        Ok(Candidate {
+            path: target.clone(),
+            changed: identity.modified,
+            identity,
+            link_count: Some(1),
+            owned_by_user: true,
+        })
+    }
+    fn move_in(&self, target: PathBuf, item: u64) -> Result<(u64, PathBuf), Outcome> {
+        let mut disk = self.disk.borrow_mut();
+        match self.twist.get() {
+            Twist::None | Twist::Occupy => {}
+            Twist::Vanish => {
+                disk.origin.remove(&target);
+            }
+            Twist::Replace | Twist::ReplaceAndRetake => {
+                disk.origin.insert(target.clone(), identity(900));
+            }
+        }
+        if self.twist.get() == Twist::Occupy {
+            disk.quarantine.insert(item, identity(800));
+            return Err(Outcome::Failed(Failure::Occupied));
+        }
+        let Some(moving) = disk.origin.remove(&target) else {
+            return Err(Outcome::Ignored(IgnoreReason::Vanished));
+        };
+        if moving.volume != self.volume {
+            disk.origin.insert(target, moving);
+            return Err(Outcome::Failed(Failure::OtherVolume));
+        }
+        disk.quarantine.insert(item, moving);
+        if self.twist.get() == Twist::ReplaceAndRetake {
+            disk.origin.insert(target.clone(), identity(901));
+        }
+        drop(disk);
+        self.step("move_in", item);
+        Ok((item, target))
+    }
+    fn sync_dirs(&self, moved: &(u64, PathBuf)) -> io::Result<()> {
+        self.step("sync_dirs", moved.0);
+        if self.sync_fails {
+            return Err(io::Error::other("synchronisation impossible"));
+        }
+        Ok(())
+    }
+    fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>> {
+        if self.unreadable.get() {
+            return Err(io::Error::other("lecture refusée"));
+        }
+        let found = self.disk.borrow().quarantine.get(&item).cloned();
+        self.step("identity", item);
+        Ok(found)
+    }
+    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>> {
+        Ok(self.disk.borrow().origin.get(path).cloned())
+    }
+    fn move_back(&self, (item, origin): (u64, PathBuf)) -> Result<(), Outcome> {
+        let mut disk = self.disk.borrow_mut();
+        if disk.origin.contains_key(&origin) {
+            return Err(Outcome::Failed(Failure::Occupied));
+        }
+        let moving = disk.quarantine.remove(&item).unwrap();
+        disk.origin.insert(origin, moving);
+        drop(disk);
+        self.step("move_back", item);
+        Ok(())
+    }
+}
+
+/// Journal en mémoire ; l'ajout numéro `fail_at` (à partir de 0) et les suivants échouent.
+struct FakeJournal {
+    records: Vec<Record>,
+    log: Log,
+    fail_at: Option<usize>,
+    halt_after_planned: bool,
+}
+
+impl FakeJournal {
+    fn new(log: &Log) -> Self {
+        Self {
+            records: Vec::new(),
+            log: log.clone(),
+            fail_at: None,
+            halt_after_planned: false,
+        }
+    }
+}
+
+impl Journal for FakeJournal {
+    fn append(&mut self, record: &Record) -> io::Result<()> {
+        let attempt = self.records.len();
+        if self.fail_at.is_some_and(|fail_at| attempt >= fail_at) {
+            self.log.borrow_mut().push("append failed".into());
+            return Err(io::Error::other("disque plein"));
+        }
+        self.records.push(record.clone());
+        let name = format!("{record:?}");
+        let name = name.split([' ', '(']).next().unwrap_or_default().to_owned();
+        self.log.borrow_mut().push(format!("append+sync {name}"));
+        if self.halt_after_planned && matches!(record, Record::Planned(_)) {
+            panic!("arrêt simulé après Planned");
+        }
+        Ok(())
+    }
+}
+
+fn finding(path: &str, file: u128) -> Finding {
+    Finding {
+        rule_id: RuleId("temp.user".into()),
+        rule_version: 1,
+        path: abs(path),
+        identity: identity(file),
+        link_count: Some(1),
+        risk: RiskLevel::Low,
+        action: ProposedAction::Quarantine,
+        explanation: "Fichiers temporaires.".into(),
+    }
+}
+
+fn plan(findings: Vec<Finding>) -> ApprovedPlan {
+    CleaningPlan::new(findings).unwrap().approve()
+}
+
+const FILES: [(&str, u128); 3] = [("/tmp/a.tmp", 1), ("/tmp/b.tmp", 2), ("/tmp/c.tmp", 3)];
+
+fn three() -> Vec<Finding> {
+    FILES
+        .iter()
+        .map(|(path, file)| finding(path, *file))
+        .collect()
+}
+
+fn run(store: &FakeStore, journal: &mut FakeJournal, findings: Vec<Finding>) -> ExecutionReport {
+    let env = FakeEnv { now: now() };
+    execute(
+        plan(findings),
+        &[rule(1, 7 * DAY)],
+        &env,
+        store,
+        journal,
+        header(),
+    )
+}
+
+fn results(report: &ExecutionReport) -> Vec<ItemResult> {
+    report
+        .items
+        .iter()
+        .map(|(_, result)| result.clone())
+        .collect()
+}
+
+#[test]
+fn moves_every_item_and_finishes() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES);
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, three());
+    assert_eq!(results(&report), vec![ItemResult::Done; 3]);
+    assert!(!report.has_failure());
+    assert_eq!(store.disk.borrow().quarantine.len(), 3);
+    assert_eq!(journal.records.last(), Some(&Record::Finished));
+    assert!(element_states(&journal.records).is_ok());
+}
+
+#[test]
+fn planned_is_synced_before_move() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES[..1]);
+    let mut journal = FakeJournal::new(&log);
+    run(&store, &mut journal, three()[..1].to_vec());
+    let a = abs("/tmp/a.tmp").display().to_string();
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            "append+sync Header".to_owned(),
+            "append+sync Planned".to_owned(),
+            format!("open {a}"),
+            format!("reread {a}"),
+            "move_in 0".to_owned(),
+            "sync_dirs 0".to_owned(),
+            "identity 0".to_owned(),
+            "append+sync Done".to_owned(),
+            "append+sync Finished".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn journal_failure_stops_everything() {
+    // Ajouts : en-tête (0), puis pour chaque élément `Planned` et issue, puis `Finished`.
+    for fail_at in 0..=7 {
+        let log = Log::default();
+        let store = FakeStore::new(&log, &FILES);
+        let mut journal = FakeJournal::new(&log);
+        journal.fail_at = Some(fail_at);
+        let report = run(&store, &mut journal, three());
+        assert!(report.has_failure(), "{fail_at}");
+        assert!(report.stopped.is_some(), "{fail_at}");
+        let log = log.borrow();
+        let failed = log.iter().position(|line| line == "append failed").unwrap();
+        assert!(
+            !log[failed..].iter().any(|line| line.starts_with("move")),
+            "déplacement après l'échec du journal ({fail_at}) : {log:?}"
+        );
+        // Tout élément sans `Planned` écrit n'a pas bougé.
+        let moved = store.disk.borrow().quarantine.len();
+        let planned = journal
+            .records
+            .iter()
+            .filter(|record| matches!(record, Record::Planned(_)))
+            .count();
+        assert!(moved <= planned, "{fail_at}");
+        assert_eq!(report.items.len(), 3, "{fail_at}");
+    }
+}
+
+#[test]
+fn sync_failure_stops_everything() {
+    let log = Log::default();
+    let mut store = FakeStore::new(&log, &FILES);
+    store.sync_fails = true;
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, three());
+    assert_eq!(
+        results(&report),
+        vec![
+            ItemResult::Done,
+            ItemResult::NotStarted,
+            ItemResult::NotStarted
+        ]
+    );
+    assert!(report.has_failure());
+    assert_eq!(store.disk.borrow().quarantine.len(), 1);
+}
+
+#[test]
+fn halt_at_each_step_then_reconcile() {
+    // (étape d'arrêt, enregistrement attendu de la réconciliation pour l'élément 0)
+    let cases: [(&str, Record); 7] = [
+        ("planned", Record::NotExecuted { item: 0 }),
+        ("open", Record::NotExecuted { item: 0 }),
+        ("reread", Record::NotExecuted { item: 0 }),
+        ("move_in", Record::Done { item: 0 }),
+        ("sync_dirs", Record::Done { item: 0 }),
+        ("identity", Record::Done { item: 0 }),
+        ("outcome", Record::Finished),
+    ];
+    for (step, expected) in cases {
+        let log = Log::default();
+        let mut store = FakeStore::new(&log, &FILES[..1]);
+        let mut journal = FakeJournal::new(&log);
+        match step {
+            "planned" => journal.halt_after_planned = true,
+            // L'issue est écrite, puis l'arrêt survient avant `Finished`.
+            "outcome" => journal.fail_at = Some(3),
+            _ => store.halt_after = Some(step),
+        }
+        let halted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            run(&store, &mut journal, three()[..1].to_vec())
+        }));
+        assert_eq!(halted.is_err(), step != "outcome", "{step}");
+        // Nouveau processus : plus d'arrêt simulé.
+        store.halt_after = None;
+        let before = store.disk.borrow().clone();
+        let mut after_halt = FakeJournal::new(&log);
+        let added = reconcile_all(&store, &journal.records, &mut after_halt).unwrap();
+        assert_eq!(added[0], expected, "{step}");
+        assert_eq!(*added.last().unwrap(), Record::Finished, "{step}");
+        assert_eq!(
+            *store.disk.borrow(),
+            before,
+            "aucun fichier ne bouge ({step})"
+        );
+        let mut all = journal.records.clone();
+        all.extend(added);
+        assert!(element_states(&all).is_ok(), "{step}");
+    }
+}
+
+#[test]
+fn reconcile_reports_missing_and_kept() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &[]);
+    store.disk.borrow_mut().quarantine.insert(1, identity(7));
+    let planned = |item, path: &str, file| {
+        Record::Planned(Planned {
+            item,
+            origin: abs(path),
+            identity: identity(file),
+            rule_id: RuleId("temp.user".into()),
+            rule_version: 1,
+        })
+    };
+    let records = vec![
+        Record::Header(header()),
+        planned(0, "/tmp/a.tmp", 1),
+        planned(1, "/tmp/b.tmp", 2),
+    ];
+    let mut journal = FakeJournal::new(&log);
+    let added = reconcile_all(&store, &records, &mut journal).unwrap();
+    assert_eq!(
+        added,
+        vec![
+            Record::Missing { item: 0 },
+            Record::KeptModified {
+                item: 1,
+                identity: identity(7)
+            },
+            Record::Finished,
+        ]
+    );
+    assert_eq!(journal.records, added);
+}
+
+#[test]
+fn inconsistent_journal_is_not_reconciled() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES);
+    let mut journal = FakeJournal::new(&log);
+    let result = reconcile_all(&store, &[Record::Finished], &mut journal);
+    assert!(matches!(result, Err(ReconcileError::Inconsistent(_))));
+    assert!(journal.records.is_empty());
+}
+
+#[test]
+fn four_outcomes_between_verify_and_move() {
+    let cases = [
+        (Twist::Vanish, ItemResult::Ignored(IgnoreReason::Vanished)),
+        (Twist::Replace, ItemResult::PutBack),
+        (Twist::ReplaceAndRetake, ItemResult::KeptModified),
+        (Twist::Occupy, ItemResult::Failed(Failure::Occupied)),
+    ];
+    for (twist, expected) in cases {
+        let log = Log::default();
+        let store = FakeStore::new(&log, &FILES[..1]);
+        store.twist.set(twist);
+        let mut journal = FakeJournal::new(&log);
+        let report = run(&store, &mut journal, three()[..1].to_vec());
+        assert_eq!(results(&report), vec![expected.clone()], "{twist:?}");
+        assert!(element_states(&journal.records).is_ok(), "{twist:?}");
+        // Où est chaque fichier : rien n'est écrasé ni perdu par l'exécution.
+        let disk = store.disk.borrow();
+        let at_origin = disk.origin.get(&abs("/tmp/a.tmp")).cloned();
+        let in_quarantine = disk.quarantine.get(&0).cloned();
+        let expected_disk = match twist {
+            Twist::Vanish => (None, None),
+            Twist::Replace => (Some(identity(900)), None),
+            Twist::ReplaceAndRetake => (Some(identity(901)), Some(identity(900))),
+            Twist::Occupy => (Some(identity(1)), Some(identity(800))),
+            Twist::None => unreachable!(),
+        };
+        assert_eq!((at_origin, in_quarantine), expected_disk, "{twist:?}");
+    }
+}
+
+#[test]
+fn reevaluation_uses_current_time_and_rule() {
+    let cases = [
+        // Horloge revenue avant la modification : date future, un problème signalé.
+        (
+            now() - 60 * DAY,
+            rule(1, 7 * DAY),
+            ItemResult::Failed(Failure::Io("date de modification dans le futur".into())),
+        ),
+        // Règle en version 2 : la version approuvée n'existe plus.
+        (
+            now(),
+            rule(2, 7 * DAY),
+            ItemResult::Ignored(IgnoreReason::NoLongerSelected),
+        ),
+        // Même version, âge minimal relevé au-delà de l'âge actuel.
+        (
+            now(),
+            rule(1, 60 * DAY),
+            ItemResult::Ignored(IgnoreReason::NoLongerSelected),
+        ),
+    ];
+    for (time, rule, expected) in cases {
+        let log = Log::default();
+        let store = FakeStore::new(&log, &FILES[..1]);
+        let mut journal = FakeJournal::new(&log);
+        let env = FakeEnv { now: time };
+        let report = execute(
+            plan(three()[..1].to_vec()),
+            &[rule],
+            &env,
+            &store,
+            &mut journal,
+            header(),
+        );
+        assert_eq!(results(&report), vec![expected]);
+        assert!(store.disk.borrow().quarantine.is_empty());
+    }
+}
+
+#[test]
+fn changed_identity_and_now_protected_are_ignored() {
+    let log = Log::default();
+    let mut store = FakeStore::new(&log, &[("/tmp/a.tmp", 1), ("/tmp/b.tmp", 2)]);
+    store.really_protected.push(abs("/tmp/b.tmp"));
+    store
+        .disk
+        .borrow_mut()
+        .origin
+        .insert(abs("/tmp/a.tmp"), identity(5));
+    let mut journal = FakeJournal::new(&log);
+    let findings = vec![finding("/tmp/a.tmp", 1), finding("/tmp/b.tmp", 2)];
+    let report = run(&store, &mut journal, findings);
+    assert_eq!(
+        results(&report),
+        vec![
+            ItemResult::Ignored(IgnoreReason::Changed),
+            ItemResult::Ignored(IgnoreReason::Protected),
+        ]
+    );
+    assert!(!report.has_failure());
+}
+
+#[test]
+fn quarantined_size_is_not_freed_space() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES);
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, three());
+    assert_eq!(report.quarantined_bytes, 101 + 102 + 103);
+    assert_eq!(report.freed_bytes, 0);
+}
+
+#[test]
+fn failed_item_does_not_stop_others() {
+    let log = Log::default();
+    let mut store = FakeStore::new(&log, &FILES);
+    store.volume = 1;
+    store
+        .disk
+        .borrow_mut()
+        .origin
+        .get_mut(&abs("/tmp/b.tmp"))
+        .unwrap()
+        .volume = 2;
+    let mut findings = three();
+    findings[1].identity.volume = 2;
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, findings);
+    assert_eq!(
+        results(&report),
+        vec![
+            ItemResult::Done,
+            ItemResult::Failed(Failure::OtherVolume),
+            ItemResult::Done,
+        ]
+    );
+    assert!(report.has_failure());
+}
+
+#[test]
+fn unreadable_quarantine_leaves_item_planned_and_stops() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES);
+    store.unreadable.set(true);
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, three());
+    assert_eq!(
+        results(&report),
+        vec![
+            ItemResult::Undecided,
+            ItemResult::NotStarted,
+            ItemResult::NotStarted
+        ]
+    );
+    assert!(report.has_failure());
+    // Prévu, sans issue : seule une réconciliation sur un disque lisible tranchera.
+    assert!(matches!(journal.records.last(), Some(Record::Planned(_))));
+    let added = reconcile_all(&store, &journal.records, &mut FakeJournal::new(&log));
+    assert!(matches!(added, Err(ReconcileError::Read(_))));
+    store.unreadable.set(false);
+    let added = reconcile_all(&store, &journal.records, &mut FakeJournal::new(&log)).unwrap();
+    assert_eq!(added, vec![Record::Done { item: 0 }, Record::Finished]);
+}
+
+#[test]
+fn kept_modified_counts_as_quarantined() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES[..1]);
+    store.twist.set(Twist::ReplaceAndRetake);
+    let mut journal = FakeJournal::new(&log);
+    let report = run(&store, &mut journal, three()[..1].to_vec());
+    assert_eq!(results(&report), vec![ItemResult::KeptModified]);
+    assert_eq!(report.quarantined_bytes, identity(900).size);
+    assert_eq!(report.freed_bytes, 0);
+}

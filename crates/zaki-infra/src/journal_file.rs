@@ -126,6 +126,12 @@ impl JournalFile {
     }
 }
 
+impl zaki_application::Journal for JournalFile {
+    fn append(&mut self, record: &Record) -> io::Result<()> {
+        JournalFile::append(self, record)
+    }
+}
+
 /// Verrou exclusif de la quarantaine, libéré à sa destruction ou à la mort du
 /// processus. Une seule commande à la fois touche la quarantaine.
 #[derive(Debug)]

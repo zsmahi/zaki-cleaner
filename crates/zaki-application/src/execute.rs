@@ -1,0 +1,289 @@
+//! Exécuter un plan approuvé, avec un journal écrit avant chaque déplacement, et
+//! réconcilier une exécution interrompue.
+//!
+//! L'appelant prend le verrou de la quarantaine, réconcilie les exécutions
+//! précédentes, crée le journal de celle-ci, puis appelle `execute`.
+
+use std::io;
+use std::path::PathBuf;
+
+use zaki_domain::{
+    ApprovedPlan, ElementStatus, EvaluationIssue, Failure, Finding, Header, IgnoreReason,
+    Inconsistent, Observed, Planned, Record, Rule, element_states, evaluate, reconcile_quarantine,
+    reconcile_restore,
+};
+
+use crate::ports::{Environment, Journal, Outcome, QuarantineStore, RootCheck};
+
+/// Issue d'un élément du plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemResult {
+    Done,
+    Ignored(IgnoreReason),
+    PutBack,
+    /// Resté en quarantaine : ce n'est pas la cible vérifiée, et sa place est prise.
+    KeptModified,
+    Failed(Failure),
+    /// Introuvable après le déplacement : signalé en évidence.
+    Missing,
+    /// Déplacé, mais illisible en quarantaine : laissé prévu, sans issue, pour
+    /// qu'une réconciliation tranche sur un disque lisible.
+    Undecided,
+    /// Pas traité : l'exécution s'était arrêtée.
+    NotStarted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionReport {
+    pub items: Vec<(PathBuf, ItemResult)>,
+    /// Taille des éléments mis en quarantaine. Ce n'est pas de l'espace libéré.
+    pub quarantined_bytes: u64,
+    /// Toujours zéro en v0.2 : rien n'est purgé.
+    pub freed_bytes: u64,
+    /// Journal non écrit, dossiers non synchronisés ou quarantaine illisible :
+    /// tout s'est arrêté là.
+    pub stopped: Option<String>,
+}
+
+impl ExecutionReport {
+    /// Code 3 : un élément a échoué ou est introuvable, ou l'exécution s'est arrêtée.
+    pub fn has_failure(&self) -> bool {
+        self.stopped.is_some()
+            || self
+                .items
+                .iter()
+                .any(|(_, result)| matches!(result, ItemResult::Failed(_) | ItemResult::Missing))
+    }
+}
+
+/// Pour chaque élément, dans l'ordre du plan : `Planned` écrit et synchronisé, puis
+/// ouverture, relecture et réévaluation (heure et règles actuelles), déplacement,
+/// synchronisation des dossiers, seconde lecture, issue écrite. Fin : `Finished`.
+/// Si le journal ne peut plus être écrit, plus rien n'est déplacé.
+pub fn execute<S: QuarantineStore>(
+    plan: ApprovedPlan,
+    rules: &[Rule],
+    env: &impl Environment,
+    store: &S,
+    journal: &mut impl Journal,
+    header: Header,
+) -> ExecutionReport {
+    let mut report = ExecutionReport {
+        items: Vec::new(),
+        quarantined_bytes: 0,
+        freed_bytes: 0,
+        stopped: None,
+    };
+    let entries = plan.entries();
+    let stop = |report: &mut ExecutionReport, from: usize, error: io::Error| {
+        report.stopped = Some(error.to_string());
+        for finding in &entries[from..] {
+            report
+                .items
+                .push((finding.path.clone(), ItemResult::NotStarted));
+        }
+    };
+    if let Err(error) = journal.append(&Record::Header(header)) {
+        stop(&mut report, 0, error);
+        return report;
+    }
+    for (index, finding) in entries.iter().enumerate() {
+        let item = index as u64;
+        let planned = Record::Planned(Planned {
+            item,
+            origin: finding.path.clone(),
+            identity: finding.identity.clone(),
+            rule_id: finding.rule_id.clone(),
+            rule_version: finding.rule_version,
+        });
+        if let Err(error) = journal.append(&planned) {
+            stop(&mut report, index, error);
+            return report;
+        }
+        let processed = process(finding, item, rules, env, store);
+        let written = match &processed.record {
+            Some(record) => journal.append(record),
+            None => Ok(()),
+        };
+        report.quarantined_bytes += processed.quarantined_bytes;
+        report.items.push((finding.path.clone(), processed.result));
+        if let Err(error) = written.and(processed.stop) {
+            stop(&mut report, index + 1, error);
+            return report;
+        }
+    }
+    if let Err(error) = journal.append(&Record::Finished) {
+        report.stopped = Some(error.to_string());
+    }
+    report
+}
+
+/// Ce que le traitement d'un élément a produit.
+struct Processed {
+    result: ItemResult,
+    /// Enregistrement de l'issue ; aucun si elle n'a pas pu être établie.
+    record: Option<Record>,
+    /// Taille de ce qui est resté en quarantaine.
+    quarantined_bytes: u64,
+    /// Erreur qui arrête tout (synchronisation des dossiers, quarantaine illisible).
+    stop: io::Result<()>,
+}
+
+fn process<S: QuarantineStore>(
+    finding: &Finding,
+    item: u64,
+    rules: &[Rule],
+    env: &impl Environment,
+    store: &S,
+) -> Processed {
+    let recorded = |result, record, quarantined_bytes, stop| Processed {
+        result,
+        record: Some(record),
+        quarantined_bytes,
+        stop,
+    };
+    let not_moved = |outcome: Outcome| match outcome {
+        Outcome::Ignored(reason) => recorded(
+            ItemResult::Ignored(reason),
+            Record::Ignored { item, reason },
+            0,
+            Ok(()),
+        ),
+        Outcome::Failed(reason) => recorded(
+            ItemResult::Failed(reason.clone()),
+            Record::Failed { item, reason },
+            0,
+            Ok(()),
+        ),
+    };
+    let target = match verify(finding, rules, env, store) {
+        Ok(target) => target,
+        Err(outcome) => return not_moved(outcome),
+    };
+    let moved = match store.move_in(target, item) {
+        Ok(moved) => moved,
+        Err(outcome) => return not_moved(outcome),
+    };
+    let synced = store.sync_dirs(&moved);
+    // Illisible (antivirus, droits) : rien n'est décidé ni écrit ; l'élément
+    // reste prévu et tout s'arrête. Jamais « introuvable » sans avoir lu.
+    let found = match store.identity_in_quarantine(item) {
+        Ok(found) => found,
+        Err(error) => {
+            return Processed {
+                result: ItemResult::Undecided,
+                record: None,
+                quarantined_bytes: 0,
+                stop: Err(error),
+            };
+        }
+    };
+    if found.as_ref() == Some(&finding.identity) {
+        let size = finding.identity.size;
+        return recorded(ItemResult::Done, Record::Done { item }, size, synced);
+    }
+    match (store.move_back(moved), found) {
+        (Ok(()), _) => recorded(ItemResult::PutBack, Record::PutBack { item }, 0, synced),
+        (Err(_), Some(identity)) => {
+            let size = identity.size;
+            let record = Record::KeptModified { item, identity };
+            recorded(ItemResult::KeptModified, record, size, synced)
+        }
+        // Rien de lisible comme fichier ordinaire en quarantaine, et rien remis.
+        (Err(_), None) => recorded(ItemResult::Missing, Record::Missing { item }, 0, synced),
+    }
+}
+
+/// Racine recontrôlée, cible ouverte et relue, puis réévaluée par le domaine avec
+/// l'heure et les règles actuelles : même règle, même version, même identité.
+fn verify<S: QuarantineStore>(
+    finding: &Finding,
+    rules: &[Rule],
+    env: &impl Environment,
+    store: &S,
+) -> Result<S::Target, Outcome> {
+    let ignored = Outcome::Ignored;
+    let rule = rules
+        .iter()
+        .find(|rule| rule.id == finding.rule_id && rule.version == finding.rule_version)
+        .filter(|rule| rule.platforms.contains(&env.platform()))
+        .ok_or(ignored(IgnoreReason::NoLongerSelected))?;
+    let protected = env
+        .protected_paths()
+        .map_err(|_| ignored(IgnoreReason::Protected))?;
+    let root = env
+        .resolve(rule.root)
+        .map_err(|_| ignored(IgnoreReason::Protected))?;
+    let allowed = env.allowed_roots(rule.root);
+    if !allowed.iter().any(|a| a.as_os_str() == root.as_os_str()) || !protected.allows_root(&root) {
+        return Err(ignored(IgnoreReason::Protected));
+    }
+    let check = RootCheck { root, protected };
+    let target = store.open_target(&finding.path, &check)?;
+    let candidate = store.reread(&target)?;
+    if candidate.identity != finding.identity {
+        return Err(ignored(IgnoreReason::Changed));
+    }
+    match evaluate(rule, &candidate, &check.protected, env.now()) {
+        Ok(Some(_)) => Ok(target),
+        Ok(None) => Err(ignored(IgnoreReason::NoLongerSelected)),
+        Err(EvaluationIssue::ProtectedTarget) => Err(ignored(IgnoreReason::Protected)),
+        // Un problème, pas un silence (conception, « Déterminisme ») : échec explicite.
+        Err(EvaluationIssue::FutureTimestamp) => Err(Outcome::Failed(Failure::Io(
+            "date de modification dans le futur".into(),
+        ))),
+    }
+}
+
+#[derive(Debug)]
+pub enum ReconcileError {
+    /// Journal incohérent : exécution illisible, rien n'est ajouté.
+    Inconsistent(Inconsistent),
+    Journal(io::Error),
+    /// Disque illisible : rien n'est ajouté, l'exécution reste à réconcilier.
+    Read(io::Error),
+}
+
+/// Remet le journal d'une exécution en accord avec le disque : une issue pour
+/// chaque élément qui n'en a pas, puis `Finished` s'il manque. N'ajoute que des
+/// enregistrements ; aucun fichier ne bouge (ADR 0002). Tout est lu avant d'écrire :
+/// un disque illisible n'ajoute rien. Rend ce qui a été ajouté.
+pub fn reconcile_all<S: QuarantineStore>(
+    store: &S,
+    records: &[Record],
+    journal: &mut impl Journal,
+) -> Result<Vec<Record>, ReconcileError> {
+    let states = element_states(records).map_err(ReconcileError::Inconsistent)?;
+    let mut added = Vec::new();
+    for state in &states {
+        let planned = &state.planned;
+        let observe = || -> Result<Observed, ReconcileError> {
+            Ok(Observed {
+                in_quarantine: store
+                    .identity_in_quarantine(planned.item)
+                    .map_err(ReconcileError::Read)?,
+                at_origin: store
+                    .identity_at(&planned.origin)
+                    .map_err(ReconcileError::Read)?,
+            })
+        };
+        let record = match &state.status {
+            ElementStatus::Pending => reconcile_quarantine(planned, &observe()?),
+            ElementStatus::RestorePending { identity } => {
+                reconcile_restore(planned.item, identity, &observe()?)
+            }
+            _ => continue,
+        };
+        added.push(record);
+    }
+    if !records.contains(&Record::Finished) {
+        added.push(Record::Finished);
+    }
+    for record in &added {
+        journal.append(record).map_err(ReconcileError::Journal)?;
+    }
+    Ok(added)
+}
+
+#[cfg(test)]
+mod tests;

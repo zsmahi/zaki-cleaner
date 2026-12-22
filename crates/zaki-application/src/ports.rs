@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use zaki_domain::{
-    Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, RootVar,
-    TargetIdentity,
+    Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, Record,
+    RootVar, TargetIdentity,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -62,11 +62,21 @@ pub trait QuarantineStore {
     fn reread(&self, target: &Self::Target) -> Result<Candidate, Outcome>;
     /// Déplace la cible sous le numéro `item`, sans écrasement.
     fn move_in(&self, target: Self::Target, item: u64) -> Result<Self::Moved, Outcome>;
-    /// Identité de ce qui porte le numéro `item` ; `None` s'il n'y a rien. Une
-    /// erreur (lien, dossier, illisible) vaut une identité différente.
+    /// Identité de ce qui porte le numéro `item` ; `None` s'il n'y a rien ou si ce
+    /// n'est pas un fichier ordinaire. Une erreur : le disque n'a pas pu être lu.
     fn identity_in_quarantine(&self, item: u64) -> io::Result<Option<TargetIdentity>>;
+    /// Identité de ce qui se trouve au chemin d'origine, sans suivre de lien ;
+    /// `None` s'il n'y a rien ou si ce n'est pas un fichier ordinaire. Sert à la
+    /// réconciliation. Une erreur : le disque n'a pas pu être lu.
+    fn identity_at(&self, path: &Path) -> io::Result<Option<TargetIdentity>>;
     /// Remet l'élément à sa place, sans écrasement.
     fn move_back(&self, moved: Self::Moved) -> Result<(), Outcome>;
     /// Unix : rend durables les deux entrées de dossier touchées.
     fn sync_dirs(&self, moved: &Self::Moved) -> io::Result<()>;
+}
+
+/// Journal d'une exécution, en ajout seul : chaque ajout est synchronisé avant de
+/// rendre la main. Une erreur arrête tout.
+pub trait Journal {
+    fn append(&mut self, record: &Record) -> io::Result<()>;
 }
