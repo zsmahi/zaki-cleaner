@@ -29,7 +29,10 @@ fn assert_usage(output: &Output) {
     assert!(stderr.contains("Usage : zaki scan [--json]"), "{stderr}");
 }
 
-/// Sans scan : rien sur la sortie standard, pas même le refus de la racine.
+/// Sans scan : rien sur la sortie standard, pas même le refus de la racine. Un
+/// usage invalide de `clean` ou `restore` ne va pas plus loin que la lecture
+/// des arguments ; les cas plus proches d'une vraie commande sont éprouvés sur
+/// l'analyseur seul (`arguments_are_exact`), jamais sur le vrai système.
 #[test]
 fn unknown_command_prints_usage() {
     let dir = tempfile::tempdir().unwrap();
@@ -38,6 +41,9 @@ fn unknown_command_prints_usage() {
         &["frobnicate"],
         &["scan", "--jsno"],
         &["scan", "--json", "x"],
+        &["clean", "--yes"],
+        &["restore"],
+        &["restore", "x", "y"],
     ] {
         assert_usage(&zaki_in(dir.path(), &args(list)));
     }

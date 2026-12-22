@@ -7,8 +7,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use zaki_application::{IssueKind, RuleError, ScanIssue, ScanReport};
-use zaki_domain::{EvaluationIssue, ProposedAction, RiskLevel, Rule};
+use zaki_application::{
+    IssueKind, QuarantineRefused, QuarantineUnavailable, ReconcileError, Reconciled, RuleError,
+    ScanIssue, ScanReport,
+};
+use zaki_domain::{
+    EvaluationIssue, Failure, IgnoreReason, ProposedAction, Record, RiskLevel, Rule,
+};
 
 /// Exemples affichés au plus par type de problème.
 const EXAMPLES: usize = 3;
@@ -172,7 +177,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
-fn display_path(path: &Path) -> String {
+pub fn display_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
@@ -287,7 +292,7 @@ fn action_label(action: ProposedAction) -> &'static str {
 
 /// Unités binaires, une décimale, virgule française.
 /// Limite : précision de `f64`, sans effet visible sous 8 Pio.
-fn format_size(bytes: u64) -> String {
+pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["Kio", "Mio", "Gio", "Tio"];
     if bytes < 1024 {
         return format!("{bytes} o");
@@ -300,6 +305,150 @@ fn format_size(bytes: u64) -> String {
         unit += 1;
     }
     format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+}
+
+/// Écrit le message et rend le code ; une sortie fermée ne change pas le code.
+pub fn say(output: &mut dyn std::io::Write, text: &str, code: u8) -> u8 {
+    let _ = output.write_all(text.as_bytes());
+    code
+}
+
+/// Un substitut conservé : jamais restauré par l'outil, à traiter à la main.
+pub fn substitute(in_quarantine: &Path) -> String {
+    format!(
+        "SUBSTITUT CONSERVÉ en quarantaine : {}, à traiter à la main",
+        display_path(in_quarantine)
+    )
+}
+
+pub fn stopped_line(stopped: &str) -> String {
+    format!("ARRÊT : {stopped}. La suite n'a pas été traitée.\n")
+}
+
+/// L'espace libéré, toujours nul en v0.2 : dit en toutes lettres.
+pub fn freed(bytes: u64) -> String {
+    if bytes == 0 {
+        "0 octet".into()
+    } else {
+        format_size(bytes)
+    }
+}
+
+pub fn failure(failure: &Failure) -> String {
+    match failure {
+        Failure::Locked => "fichier verrouillé".into(),
+        Failure::PermissionDenied => "accès refusé".into(),
+        Failure::OtherVolume => "autre volume".into(),
+        Failure::Occupied => "emplacement occupé".into(),
+        Failure::Unsupported => "renommage sans écrasement non pris en charge".into(),
+        Failure::Io(detail) => format!("erreur d'entrée-sortie : {detail}"),
+    }
+}
+
+pub fn ignore_reason(reason: IgnoreReason) -> &'static str {
+    match reason {
+        IgnoreReason::Changed => "le fichier a changé",
+        IgnoreReason::Vanished => "le fichier a disparu",
+        IgnoreReason::Protected => "chemin protégé ou hors de la racine",
+        IgnoreReason::NoLongerSelected => "la règle ne le retient plus",
+    }
+}
+
+pub fn unavailable(error: &QuarantineUnavailable) -> String {
+    match error {
+        QuarantineUnavailable::Locked => {
+            "La quarantaine est utilisée par une autre commande zaki.".into()
+        }
+        QuarantineUnavailable::Io(detail) => format!("Quarantaine inaccessible : {detail}"),
+        QuarantineUnavailable::Refused(refused) => {
+            let (why, path) = match refused {
+                QuarantineRefused::Unresolved => {
+                    return "Quarantaine refusée : dossier personnel introuvable.".into();
+                }
+                QuarantineRefused::NotComparable(path) => ("chemin non comparable", path),
+                QuarantineRefused::OutsideHome(path) => ("hors du dossier personnel", path),
+                QuarantineRefused::OverlapsRoot(path) => ("chevauche une racine nettoyée", path),
+                QuarantineRefused::UnderTemp(path) => ("sous le dossier temporaire", path),
+                QuarantineRefused::NotADirectory(path) => ("pas un dossier ordinaire", path),
+                QuarantineRefused::Moved(path) => ("déplacée pendant le contrôle", path),
+                QuarantineRefused::OwnedByOther(path) => {
+                    ("appartient à un autre utilisateur", path)
+                }
+                QuarantineRefused::OpenToOthers(path) => ("ouverte au groupe ou aux autres", path),
+                QuarantineRefused::Io(path, detail) => {
+                    return format!("Quarantaine refusée ({}) : {detail}", display_path(path));
+                }
+            };
+            format!("Quarantaine refusée, {why} : {}", display_path(path))
+        }
+    }
+}
+
+/// Ce que la réconciliation a ajouté, exécution par exécution ; les problèmes en
+/// évidence, avec les deux chemins. Rien si elle n'a rien ajouté.
+pub fn reconciled(all: &[Reconciled]) -> String {
+    let mut out = String::new();
+    for execution in all {
+        match &execution.outcome {
+            Ok(items) if items.is_empty() => {}
+            Ok(items) => {
+                let _ = writeln!(out, "Exécution {} réconciliée :", execution.execution);
+                for item in items {
+                    let _ = writeln!(
+                        out,
+                        "  {} : {}",
+                        display_path(&item.origin),
+                        reconciled_record(&item.record, &item.in_quarantine)
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = writeln!(
+                    out,
+                    "ATTENTION : exécution {} non réconciliée : {}",
+                    execution.execution,
+                    reconcile_error(error)
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Exhaustif : un nouvel enregistrement ne s'affiche pas sans libellé français.
+fn reconciled_record(record: &Record, in_quarantine: &Path) -> String {
+    let place = display_path(in_quarantine);
+    match record {
+        Record::Done { .. } => format!("en quarantaine ({place})"),
+        Record::KeptModified { .. } => format!("en quarantaine, modifié ({place})"),
+        Record::NotExecuted { .. } => "resté à sa place".into(),
+        Record::Missing { .. } | Record::RestoreMissing { .. } => "INTROUVABLE".into(),
+        Record::KeptSubstitute { .. } => substitute(in_quarantine),
+        Record::Restored { .. } => "restauré".into(),
+        Record::RestoreNotExecuted { .. } => format!("toujours en quarantaine ({place})"),
+        // La réconciliation n'ajoute pas ceux-ci ; libellés pour un rapport complet.
+        Record::PutBack { .. } => "remis en place".into(),
+        Record::Ignored { reason, .. } => format!("ignoré, {}", ignore_reason(*reason)),
+        Record::Failed { reason, .. } | Record::RestoreFailed { reason, .. } => {
+            format!("ÉCHEC, {}", failure(reason))
+        }
+        Record::RestorePlanned { .. } => "restauration prévue".into(),
+        Record::Header(_) | Record::Planned(_) | Record::DirCreated { .. } | Record::Finished => {
+            "prévu".into()
+        }
+    }
+}
+
+fn reconcile_error(error: &ReconcileError) -> String {
+    match error {
+        ReconcileError::Inconsistent(inconsistent) => format!(
+            "journal incohérent (enregistrement {})",
+            inconsistent.record + 1
+        ),
+        ReconcileError::Journal(error) => format!("journal non écrit : {error}"),
+        ReconcileError::Read(error) => format!("disque illisible : {error}"),
+        ReconcileError::Unreadable(reason) => format!("journal illisible : {reason}"),
+    }
 }
 
 #[cfg(test)]
