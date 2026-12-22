@@ -58,6 +58,13 @@ impl LockedFsQuarantine {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exécution inconnue"))?;
         VerifiedFiles::open(&self.dir, name, self.volume)
     }
+
+    /// Pour les tests : un autre volume que le vrai.
+    #[doc(hidden)]
+    pub fn with_volume(mut self, volume: u64) -> Self {
+        self.volume = volume;
+        self
+    }
 }
 
 impl LockedQuarantine for LockedFsQuarantine {

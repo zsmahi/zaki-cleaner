@@ -1,4 +1,4 @@
-//! Seuls appels `unsafe` de Zaki Cleaner : des appels système isolés, une fonction
+//! Appels `unsafe` de Zaki Cleaner, hors de celui de la purge (`destroy`) : des appels système isolés, une fonction
 //! par usage, un commentaire `SAFETY` par bloc.
 //!
 //! Couche basse des adaptateurs : ouverture de dossiers et de cibles sans suivre de
@@ -252,7 +252,7 @@ pub fn darwin_user_temp_dir() -> std::io::Result<std::path::PathBuf> {
     Ok(OsString::from_vec(buffer).into())
 }
 
-/// Handle d'une cible ouverte pour être déplacée (Windows). Le type garantit son
+/// Handle d'une cible ouverte pour être déplacée ou purgée (Windows). Le type garantit son
 /// mode : ouvert par `open_for_move`, donc synchrone (sans `FILE_FLAG_OVERLAPPED`).
 #[cfg(windows)]
 #[derive(Debug)]
@@ -265,7 +265,7 @@ impl MoveHandle {
     }
 }
 
-/// Ouvre une cible pour la déplacer : le lien ou point d'analyse lui-même, jamais sa
+/// Ouvre une cible pour la déplacer ou la purger : le lien ou point d'analyse lui-même, jamais sa
 /// cible ; accès `DELETE` ; partage en lecture seule, donc personne ne peut écrire,
 /// renommer ni supprimer le fichier tant que le handle vit.
 #[cfg(windows)]

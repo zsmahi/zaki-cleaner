@@ -4,12 +4,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-#[cfg(unix)]
-use zaki_application::Outcome;
-use zaki_application::{LockedQuarantine, Quarantine};
-use zaki_domain::Candidate;
+use zaki_application::{LockedQuarantine, Outcome, Quarantine};
+use zaki_domain::{Candidate, Failure, IgnoreReason};
 use zaki_infra::{ElementToDestroy, FsQuarantine, LockedFsQuarantine, Shown, destroy, identity};
 
 mod support;
@@ -203,17 +201,21 @@ fn files_replaced_after_opening() {
     let files = bench.locked.verified_files("1").unwrap();
     files.still_in_place().unwrap();
     let moved = bench.base.join("moved");
+    let witness = snapshot(&bench.witness());
     #[cfg(unix)]
     {
         let element = shown(1, &bench.element(1));
-        let witness = snapshot(&bench.witness());
+        // Ouvert avant le remplacement : `destroy` vérifie les dossiers à son tour.
+        let opened = ElementToDestroy::open(&files, &shown(2, &bench.element(2))).unwrap();
         fs::rename(bench.files(), &moved).unwrap();
         link_dir(&bench.witness().join("1/files"), &bench.files());
         let originals = snapshot(&moved);
         let result = ElementToDestroy::open(&files, &element).map(destroy);
+        let late = destroy(opened);
         assert_eq!(snapshot(&moved), originals, "dossier déplacé entamé");
         assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
         assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
+        late.unwrap_err();
         files.still_in_place().unwrap_err();
     }
     #[cfg(windows)]
@@ -224,5 +226,338 @@ fn files_replaced_after_opening() {
         files.still_in_place().unwrap();
         drop(files);
         fs::rename(bench.files(), &moved).unwrap();
+        assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
+    }
+}
+
+const CHANGED: Outcome = Outcome::Ignored(IgnoreReason::Changed);
+
+/// Ouvre l'élément affiché et le détruit s'il est encore celui-là. L'issue, et la
+/// preuve que ni le témoin ni les autres éléments ne sont touchés.
+fn purge_one(bench: &Bench, shown: &Shown) -> Result<(), Outcome> {
+    let untouched = || {
+        let others = (1..=3).filter(|item| *item != shown.item);
+        let others: Vec<_> = others.map(|i| snapshot(&bench.element(i))).collect();
+        (snapshot(&bench.witness()), others)
+    };
+    let before = untouched();
+    let files = bench.locked.verified_files("1").unwrap();
+    let result = ElementToDestroy::open(&files, shown).and_then(|element| {
+        destroy(element).map_err(|error| Outcome::Failed(Failure::Io(error.to_string())))
+    });
+    assert_eq!(untouched(), before);
+    result
+}
+
+/// Unix : lien vers un fichier du témoin ; Windows : jonction vers son dossier. Ni le
+/// lien ni sa cible ne sont touchés, même si l'affichage a suivi le lien.
+#[test]
+fn element_replaced_by_link_is_ignored() {
+    let bench = bench();
+    let original = shown(1, &bench.element(1));
+    fs::remove_file(bench.element(1)).unwrap();
+    #[cfg(unix)]
+    let target = bench.witness_file(1);
+    #[cfg(windows)]
+    let target = bench.witness().join("1/files");
+    link_dir(&target, &bench.element(1));
+    let followed = shown(1, &bench.witness_file(1));
+    let link = fs::read_link(bench.element(1)).unwrap();
+    for shown in [original, followed] {
+        assert_eq!(purge_one(&bench, &shown), Err(CHANGED));
+        assert_eq!(fs::read_link(bench.element(1)).unwrap(), link);
+    }
+}
+
+#[test]
+fn element_replaced_by_directory_is_ignored() {
+    let bench = bench();
+    let shown = shown(1, &bench.element(1));
+    fs::remove_file(bench.element(1)).unwrap();
+    fs::create_dir(bench.element(1)).unwrap();
+    fs::write(bench.element(1).join("inside"), b"x").unwrap();
+    assert_eq!(purge_one(&bench, &shown), Err(CHANGED));
+    assert_eq!(fs::read(bench.element(1).join("inside")).unwrap(), b"x");
+}
+
+/// Même contenu, même taille, même date : seul l'identifiant diffère.
+#[test]
+fn element_replaced_by_other_file_is_ignored() {
+    let bench = bench();
+    let displayed = shown(1, &bench.element(1));
+    // Créé pendant que l'original existe : il ne peut pas en reprendre l'identifiant.
+    let other = bench.base.join("other");
+    fs::copy(bench.element(1), &other).unwrap();
+    let file = fs::File::options().write(true).open(&other).unwrap();
+    file.set_modified(displayed.identity.modified).unwrap();
+    drop(file);
+    fs::rename(&other, bench.element(1)).unwrap();
+    let now = shown(1, &bench.element(1));
+    assert_eq!(now.identity.size, displayed.identity.size);
+    assert_eq!(now.identity.modified, displayed.identity.modified);
+    let before = snapshot(&bench.element(1));
+    assert_eq!(purge_one(&bench, &displayed), Err(CHANGED));
+    assert_eq!(snapshot(&bench.element(1)), before);
+}
+
+/// Un écart sur un seul champ suffit, dans un sens comme dans l'autre.
+#[test]
+fn any_difference_from_shown_is_ignored() {
+    let bench = bench();
+    let exact = shown(1, &bench.element(1));
+    let before = snapshot(&bench.element(1));
+    let with = |change: fn(&mut Shown)| {
+        let mut shown = exact.clone();
+        change(&mut shown);
+        shown
+    };
+    let cases = [
+        ("volume", with(|s| s.identity.volume ^= 1)),
+        ("identifiant", with(|s| s.identity.file ^= 1)),
+        ("taille plus grande", with(|s| s.identity.size += 1)),
+        ("taille plus petite", with(|s| s.identity.size -= 1)),
+        // 100 ns : le pas des dates de NTFS.
+        (
+            "date plus récente",
+            with(|s| s.identity.modified += Duration::from_nanos(100)),
+        ),
+        (
+            "date plus ancienne",
+            with(|s| s.identity.modified -= Duration::from_nanos(100)),
+        ),
+        ("un lien de plus", with(|s| s.links += 1)),
+        ("un lien de moins", with(|s| s.links -= 1)),
+    ];
+    for (field, shown) in cases {
+        assert_eq!(purge_one(&bench, &shown), Err(CHANGED), "{field}");
+        assert_eq!(snapshot(&bench.element(1)), before, "{field}");
+    }
+    assert_eq!(purge_one(&bench, &exact), Ok(()));
+}
+
+/// Le nom en quarantaine disparaît ; l'autre garde tout le contenu.
+#[test]
+fn hard_link_keeps_content_elsewhere() {
+    let bench = bench();
+    let elsewhere = bench.base.join("elsewhere");
+    fs::hard_link(bench.element(1), &elsewhere).unwrap();
+    let shown = shown(1, &bench.element(1));
+    assert_eq!(shown.links, 2);
+    let before = snapshot(&elsewhere);
+    assert_eq!(purge_one(&bench, &shown), Ok(()));
+    assert!(fs::symlink_metadata(bench.element(1)).is_err());
+    assert_eq!(snapshot(&elsewhere), before);
+    assert_eq!(before[0].1, "élément 1".as_bytes());
+}
+
+/// Deux liens affichés, un seul à la relecture : le contenu annoncé « conservé
+/// ailleurs » ne l'est plus, la purge détruirait le dernier exemplaire.
+#[test]
+fn last_other_name_vanished_is_ignored() {
+    let bench = bench();
+    let elsewhere = bench.base.join("elsewhere");
+    fs::hard_link(bench.element(1), &elsewhere).unwrap();
+    let shown = shown(1, &bench.element(1));
+    fs::remove_file(&elsewhere).unwrap();
+    let before = snapshot(&bench.element(1));
+    assert_eq!(purge_one(&bench, &shown), Err(CHANGED));
+    assert_eq!(snapshot(&bench.element(1)), before);
+}
+
+/// Volume injecté : un dossier qui n'est pas sur le volume attendu est refusé.
+#[test]
+fn files_on_other_volume_is_refused() {
+    let mut bench = bench();
+    let shown = shown(1, &bench.element(1));
+    let volume = shown.identity.volume;
+    let before = snapshot(&bench.quarantine().join("1"));
+    bench.locked = bench.locked.with_volume(volume ^ 1);
+    let error = purge(&bench.locked, std::slice::from_ref(&shown)).unwrap_err();
+    assert!(error.contains("autre volume"), "{error}");
+    assert_eq!(snapshot(&bench.quarantine().join("1")), before);
+    bench.locked = bench.locked.with_volume(volume);
+    assert_eq!(purge(&bench.locked, &[shown]), Ok(1));
+}
+
+/// Un numéro falsifié ne désigne qu'un enfant direct de `files` : absent, rien.
+/// Un nom d'exécution qui n'est pas un numéro n'est même pas ouvert.
+#[test]
+fn forged_number_destroys_nothing() {
+    let bench = bench();
+    let before = snapshot(&bench.quarantine().join("1"));
+    for item in [0, 4, u64::MAX] {
+        let forged = shown(item, &bench.witness_file(1));
+        let vanished = Outcome::Ignored(IgnoreReason::Vanished);
+        assert_eq!(purge_one(&bench, &forged), Err(vanished), "{item}");
+    }
+    for name in ["", ".", "..", "01", "1/../../../witness/1", "2"] {
+        assert!(bench.locked.verified_files(name).is_err(), "{name:?}");
+    }
+    assert_eq!(snapshot(&bench.quarantine().join("1")), before);
+}
+
+/// Ce que seul un handle Windows garantit ou refuse.
+#[cfg(windows)]
+mod windows {
+    use std::fs::{File, OpenOptions};
+    use std::io::{self, Read};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
+    };
+
+    use super::*;
+
+    const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+
+    fn reader(path: &Path, share: u32) -> File {
+        let mut options = OpenOptions::new();
+        options.read(true).share_mode(share).open(path).unwrap()
+    }
+
+    /// Une fois l'élément comparé, personne ne peut l'ouvrir en écriture, même en
+    /// partageant tout ; la destruction réussit ensuite par le même handle.
+    #[test]
+    fn writer_cannot_open_between_comparison_and_destruction() {
+        let bench = bench();
+        let shown = shown(1, &bench.element(1));
+        let files = bench.locked.verified_files("1").unwrap();
+        let element = ElementToDestroy::open(&files, &shown).unwrap();
+        let mut writer = OpenOptions::new();
+        writer.write(true).share_mode(SHARE_ALL);
+        let refused = writer.open(bench.element(1)).unwrap_err();
+        assert_eq!(refused.raw_os_error(), Some(ERROR_SHARING_VIOLATION as i32));
+        destroy(element).unwrap();
+        assert!(fs::symlink_metadata(bench.element(1)).is_err());
+    }
+
+    /// Limite connue du plan : l'ouverture pour les seuls attributs n'est pas arrêtée
+    /// par le partage. Date et liens peuvent changer après la comparaison ; le contenu, non.
+    #[test]
+    fn date_and_links_can_still_change_after_comparison() {
+        let bench = bench();
+        let before = shown(1, &bench.element(1));
+        let files = bench.locked.verified_files("1").unwrap();
+        let element = ElementToDestroy::open(&files, &before).unwrap();
+        let mut attributes = OpenOptions::new();
+        attributes.access_mode(FILE_WRITE_ATTRIBUTES);
+        let file = attributes.open(bench.element(1)).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+        fs::hard_link(bench.element(1), bench.base.join("elsewhere")).unwrap();
+        let after = shown(1, &bench.element(1));
+        assert_eq!(after.identity.modified, SystemTime::UNIX_EPOCH);
+        assert_eq!((before.links, after.links), (1, 2));
+        drop(element);
+    }
+
+    /// Fait d'un dossier vide une jonction sans le remplacer (`FSCTL_SET_REPARSE_POINT`).
+    /// Par PowerShell : aucun `unsafe` dans les tests.
+    const JUNCTION_IN_PLACE: &str = r#"
+        $ErrorActionPreference = 'Stop'
+        Add-Type -TypeDefinition @'
+        using System; using System.IO; using System.Text; using System.Runtime.InteropServices;
+        using Microsoft.Win32.SafeHandles;
+        public static class J {
+            [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+            static extern SafeFileHandle CreateFileW(string p, uint a, uint s, IntPtr x, uint d, uint f, IntPtr t);
+            [DllImport("kernel32", SetLastError = true)]
+            static extern bool DeviceIoControl(SafeFileHandle h, uint c, byte[] i, int n, IntPtr o, int m, out int r, IntPtr v);
+            public static void Set(string dir, string target) {
+                byte[] sub = Encoding.Unicode.GetBytes(@"\??\" + target);
+                var b = new MemoryStream(); var w = new BinaryWriter(b);
+                w.Write(0xA0000003u); w.Write((ushort)(12 + sub.Length)); w.Write((ushort)0);
+                w.Write((ushort)0); w.Write((ushort)sub.Length);
+                w.Write((ushort)(sub.Length + 2)); w.Write((ushort)0);
+                w.Write(sub); w.Write(0);
+                using (var h = CreateFileW(dir, 0x100, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+                    int r; byte[] a = b.ToArray();
+                    if (h.IsInvalid || !DeviceIoControl(h, 0x900A4, a, a.Length, IntPtr.Zero, 0, out r, IntPtr.Zero))
+                        throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+                }
+            }
+        }
+'@
+        [J]::Set($env:ZAKI_TEST_DIR, $env:ZAKI_TEST_TARGET)
+    "#;
+
+    fn junction_in_place(dir: &Path, target: &Path) {
+        let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+        let output = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                JUNCTION_IN_PLACE,
+            ])
+            .env("ZAKI_TEST_DIR", plain(dir))
+            .env("ZAKI_TEST_TARGET", plain(target))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// `files`, tenu ouvert, est vidé puis changé en jonction sur place : son handle n'a
+    /// pas bougé, mais son chemin mène au témoin, où l'élément affiché a été déplacé.
+    #[test]
+    fn files_turned_into_junction_in_place_destroys_nothing() {
+        let bench = bench();
+        let shown = shown(1, &bench.element(1));
+        let files = bench.locked.verified_files("1").unwrap();
+        for item in 1..=3 {
+            fs::remove_file(bench.witness_file(item)).unwrap();
+            fs::rename(bench.element(item), bench.witness_file(item)).unwrap();
+        }
+        junction_in_place(&bench.files(), &bench.witness().join("1/files"));
+        assert_eq!(fs::read(bench.element(1)).unwrap(), "élément 1".as_bytes());
+        let witness = snapshot(&bench.witness());
+        let result = ElementToDestroy::open(&files, &shown).map(destroy);
+        assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
+        assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
+        files.still_in_place().unwrap_err();
+    }
+
+    /// Effet immédiat sur le nom, même si un lecteur qui partage la suppression a le
+    /// fichier ouvert ; il lit encore son contenu.
+    #[test]
+    fn name_is_gone_at_once() {
+        let bench = bench();
+        let shown = shown(1, &bench.element(1));
+        let mut reader = reader(&bench.element(1), SHARE_ALL);
+        assert_eq!(purge_one(&bench, &shown), Ok(()));
+        let gone = fs::symlink_metadata(bench.element(1)).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound, "{gone}");
+        fs::write(bench.element(1), b"nom libre").unwrap();
+        let mut content = String::new();
+        reader.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "élément 1");
+    }
+
+    #[test]
+    fn held_file_fails() {
+        let bench = bench();
+        let shown = shown(1, &bench.element(1));
+        let before = snapshot(&bench.element(1));
+        let held = reader(&bench.element(1), FILE_SHARE_READ);
+        let locked = Outcome::Failed(Failure::Locked);
+        assert_eq!(purge_one(&bench, &shown), Err(locked));
+        drop(held);
+        assert_eq!(snapshot(&bench.element(1)), before);
+    }
+
+    #[test]
+    fn read_only_file_fails_and_keeps_attribute() {
+        let bench = bench();
+        let element = bench.element(1);
+        let mut permissions = fs::metadata(&element).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&element, permissions).unwrap();
+        let shown = shown(1, &element);
+        let before = snapshot(&element);
+        let result = purge_one(&bench, &shown);
+        assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
+        assert_eq!(snapshot(&element), before);
+        assert!(fs::metadata(&element).unwrap().permissions().readonly());
     }
 }

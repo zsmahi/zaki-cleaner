@@ -10,13 +10,17 @@ use std::path::{Path, PathBuf};
 use zaki_application::Outcome;
 use zaki_domain::{Failure, IgnoreReason, TargetIdentity};
 
+#[cfg(windows)]
+use crate::store::is_link;
 use crate::store::{outcome, volume_of};
 use crate::{identity, sys};
 
 /// Dossiers ouverts d'une exécution : la quarantaine, l'exécution, puis `files`,
 /// chacun ouvert sans suivre de lien, sur le volume de la quarantaine, et dont le
 /// chemin réel est celui attendu. Windows : tenus sans partage en suppression, ni eux
-/// ni leurs ancêtres ne peuvent être renommés ou remplacés.
+/// ni leurs ancêtres ne peuvent être renommés ou remplacés ; un dossier vidé peut
+/// encore devenir une jonction sur place, ce que la vérification et le chemin réel de
+/// l'élément révèlent.
 #[derive(Debug)]
 pub struct VerifiedFiles {
     quarantine: OpenDir,
@@ -80,10 +84,11 @@ impl OpenDir {
             && std::fs::canonicalize(&self.path)? == self.path)
     }
 
-    /// Le chemin réel du handle est le chemin attendu.
+    /// Le chemin réel du handle est le chemin attendu, et le dossier n'est pas devenu
+    /// une jonction depuis son ouverture.
     #[cfg(windows)]
     fn is_at_its_path(&self) -> io::Result<bool> {
-        Ok(sys::final_path(&self.dir)? == self.path)
+        Ok(!is_link(&self.dir.metadata()?) && sys::final_path(&self.dir)? == self.path)
     }
 }
 
@@ -124,7 +129,6 @@ pub struct Shown {
 /// handle qui a servi à relire est celui qui détruira ; il ne partage que la lecture.
 #[derive(Debug)]
 pub struct ElementToDestroy<'a> {
-    #[cfg_attr(windows, expect(dead_code, reason = "tient les dossiers ouverts"))]
     files: &'a VerifiedFiles,
     #[cfg(unix)]
     name: std::ffi::OsString,
@@ -135,9 +139,8 @@ pub struct ElementToDestroy<'a> {
 impl<'a> ElementToDestroy<'a> {
     /// Un seul écart avec `shown`, ou autre chose qu'un fichier ordinaire : « changé ».
     pub fn open(files: &'a VerifiedFiles, shown: &Shown) -> Result<Self, Outcome> {
-        files
-            .still_in_place()
-            .map_err(|error| Outcome::Failed(Failure::Io(error.to_string())))?;
+        let moved = |error: io::Error| Outcome::Failed(Failure::Io(error.to_string()));
+        files.still_in_place().map_err(moved)?;
         let name = shown.item.to_string();
         let path = files.files.path.join(&name);
         #[cfg(unix)]
@@ -148,6 +151,11 @@ impl<'a> ElementToDestroy<'a> {
         };
         #[cfg(windows)]
         let handle = sys::open_for_move(&path).map_err(outcome)?;
+        // Ouvert par son chemin : il doit être dans `files`, pas derrière une jonction.
+        #[cfg(windows)]
+        if sys::final_path(handle.as_file()).map_err(outcome)? != path {
+            return Err(moved(files.files.refused("a été déplacé ou remplacé")));
+        }
         #[cfg(windows)]
         let read = identity::read_handle(handle.as_file(), &path);
         let read = read.map_err(outcome)?;
@@ -165,16 +173,18 @@ impl<'a> ElementToDestroy<'a> {
 }
 
 /// Détruit l'élément : son nom dans `files` ouvert, jamais un dossier (drapeau `0`).
+/// Les dossiers sont vérifiés une dernière fois : `files` a pu être déplacé depuis
+/// l'ouverture de l'élément.
 #[cfg(unix)]
 #[allow(unsafe_code)]
 pub fn destroy(element: ElementToDestroy) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let name = sys::c_name(&element.name)?;
-    let files = element.files.files.dir.as_raw_fd();
+    element.files.still_in_place()?;
     // zaki: destruction autorisée (purge, Unix)
-    // SAFETY: `files` est le descripteur d'un `File` que `element` emprunte ; `name` est
+    // SAFETY: le descripteur est celui d'un `File` que `element` emprunte ; `name` est
     // une chaîne C terminée par NUL ; les deux vivent jusqu'à la fin de l'appel.
-    let rc = unsafe { libc::unlinkat(files, name.as_ptr(), 0) };
+    let rc = unsafe { libc::unlinkat(element.files.files.dir.as_raw_fd(), name.as_ptr(), 0) };
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -190,6 +200,7 @@ pub fn destroy(element: ElementToDestroy) -> io::Result<()> {
 pub fn destroy(element: ElementToDestroy) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem;
+    element.files.still_in_place()?;
     // zaki: destruction autorisée (purge, Windows)
     // SAFETY: le handle appartient à `element`, vivant jusqu'au retour ; la structure, de
     // la taille donnée, vit jusqu'à la fin de l'appel, qui ne fait que la lire.
@@ -209,4 +220,51 @@ pub fn destroy(element: ElementToDestroy) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Les contrôles d'ouverture eux-mêmes, sans ceux du verrou qui les précèdent :
+    /// une quarantaine derrière un lien n'est pas ouverte.
+    #[test]
+    fn linked_quarantine_is_not_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (real, link) = (base.join("real"), base.join("link"));
+        std::fs::create_dir_all(real.join("1/files")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(windows)]
+        {
+            let mut mklink = std::process::Command::new("cmd");
+            mklink.args(["/C", "mklink", "/J"]).arg(&link).arg(&real);
+            assert!(mklink.output().unwrap().status.success());
+        }
+        let volume = crate::store::volume_at(&real).unwrap();
+        VerifiedFiles::open(&real, "1", volume).unwrap();
+        VerifiedFiles::open(&link, "1", volume).unwrap_err();
+    }
+
+    /// L'appel système refuse un dossier de lui-même : l'élément est construit ici sans
+    /// la relecture qui l'aurait déjà refusé.
+    #[cfg(unix)]
+    #[test]
+    fn call_refuses_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let quarantine = std::fs::canonicalize(dir.path()).unwrap();
+        let element = quarantine.join("1/files/1");
+        std::fs::create_dir_all(&element).unwrap();
+        let volume = crate::store::volume_at(&quarantine).unwrap();
+        let files = VerifiedFiles::open(&quarantine, "1", volume).unwrap();
+        let result = destroy(ElementToDestroy {
+            files: &files,
+            name: "1".into(),
+        });
+        assert!(element.is_dir());
+        // Linux : EISDIR ; macOS : EPERM.
+        let code = result.unwrap_err().raw_os_error();
+        assert!(matches!(code, Some(libc::EISDIR | libc::EPERM)), "{code:?}");
+    }
 }

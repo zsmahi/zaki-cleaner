@@ -21,28 +21,29 @@ const EXPECTED_DESTROY_USES: usize = 0;
 struct PurgeCall {
     marker: &'static str,
     call: &'static str,
-    /// Contrôle des arguments, sans espaces ni virgule finale.
-    accepts: fn(&str) -> bool,
+    /// Texte exact entre le marqueur et le nom, puis entre les parenthèses, sans espaces
+    /// ni virgule finale : ni boucle, ni autre appel, ni autre drapeau n'y entre.
+    before: &'static str,
+    args: &'static str,
 }
 
 const PURGE_CALLS: [PurgeCall; 2] = [
     PurgeCall {
         marker: "// zaki: destruction autorisée (purge, Unix)",
         call: "unlinkat",
-        accepts: |args| args.rsplit(',').next() == Some("0"),
+        before: "letrc=unsafe{libc::",
+        args: "element.files.files.dir.as_raw_fd(),name.as_ptr(),0",
     },
     PurgeCall {
         marker: "// zaki: destruction autorisée (purge, Windows)",
         call: "SetFileInformationByHandle",
-        // Texte exact : les drapeaux sont écrits dans l'appel, aucun autre n'y entre.
-        accepts: |args| {
-            args == "element.handle.as_file().as_raw_handle(),\
-                     FileSystem::FileDispositionInfoEx,\
-                     std::ptr::from_ref(&FileSystem::FILE_DISPOSITION_INFO_EX{\
-                     Flags:FileSystem::FILE_DISPOSITION_FLAG_DELETE\
-                     |FileSystem::FILE_DISPOSITION_FLAG_POSIX_SEMANTICS}).cast(),\
-                     size_of::<FileSystem::FILE_DISPOSITION_INFO_EX>()asu32"
-        },
+        before: "letok=unsafe{FileSystem::",
+        args: "element.handle.as_file().as_raw_handle(),\
+               FileSystem::FileDispositionInfoEx,\
+               std::ptr::from_ref(&FileSystem::FILE_DISPOSITION_INFO_EX{\
+               Flags:FileSystem::FILE_DISPOSITION_FLAG_DELETE\
+               |FileSystem::FILE_DISPOSITION_FLAG_POSIX_SEMANTICS}).cast(),\
+               size_of::<FileSystem::FILE_DISPOSITION_INFO_EX>()asu32",
     },
 ];
 
@@ -172,14 +173,14 @@ fn purge_call(code: &str, marker_line: usize, allowed: &PurgeCall) -> Option<Ran
         .map(str::len)
         .sum();
     let start = from + code[from..].find(allowed.call)?;
-    if code[from..start].contains([';', '}']) || !is_word_at(code, start, allowed.call.len()) {
+    let compact = |text: &str| -> String { text.split_whitespace().collect() };
+    if compact(&code[from..start]) != allowed.before {
         return None;
     }
     let after_name = &code[start + allowed.call.len()..];
     let args = call_arguments(after_name)?;
-    let compact: String = args.chars().filter(|c| !c.is_whitespace()).collect();
-    let compact = compact.replace(",}", "}");
-    if !(allowed.accepts)(compact.strip_suffix(',').unwrap_or(&compact)) {
+    let found = compact(args).replace(",}", "}");
+    if found.strip_suffix(',').unwrap_or(&found) != allowed.args {
         return None;
     }
     let args_start = args.as_ptr() as usize - code.as_ptr() as usize;
@@ -192,12 +193,17 @@ fn destroy_uses(code: &str) -> usize {
         .filter(|(start, name)| is_word_at(code, *start, name.len()))
         .filter(|(start, name)| {
             let before = code[..*start].trim_end();
-            let after = code[start + name.len()..].trim_start();
-            let statement = &before[before.rfind([';', '}']).map_or(0, |end| end + 1)..];
+            let after: String = code[start + name.len()..].split_whitespace().collect();
+            // `destroy::nom` ou `destroy::{…}` : le module ; `destroy::<…>` : la fonction.
+            let module = after.starts_with("::") && !after.starts_with("::<");
+            let statement = &before[before.rfind([';', '}', ']']).map_or(0, |end| end + 1)..];
+            let imported = ["use ", "pub use "]
+                .iter()
+                .any(|word| statement.trim_start().starts_with(word));
             let declared = ["fn", "mod"].iter().any(|word| {
                 before.ends_with(word) && is_word_at(code, before.len() - word.len(), word.len())
             });
-            !declared && !after.starts_with("::") && !contains_word(statement, "use")
+            !declared && !module && !imported
         })
         .count()
 }
@@ -660,6 +666,12 @@ fn any_other_destruction_in_purge_file_is_refused() {
         "SetFileInformationByHandle(",
         "SetFileInformationByHandle; f(",
     ));
+    refused(source.replace(
+        "name.as_ptr(), 0",
+        "{ std::fs::remove_file(p); name.as_ptr() }, 0",
+    ));
+    refused(source.replace("element.files.files.dir.as_raw_fd()", "libc::AT_FDCWD"));
+    refused(source.replace("let rc = unsafe {", "let rc = unsafe { for name in names {"));
     refused(source.replace(", 0)", ", libc::AT_REMOVEDIR)"));
     refused(source.replace(", 0)", ", 0 | libc::AT_REMOVEDIR)"));
     refused(source.replace("FileDispositionInfoEx", "FileRenameInfo"));
@@ -701,6 +713,8 @@ fn every_use_of_destroy_is_counted() {
         2
     );
     assert_eq!(uses("fn f() { let g = destroy; items.map(destroy); }"), 2);
+    assert_eq!(uses("fn f() { destroy::<>(e); }"), 1);
+    assert_eq!(uses("fn f() -> impl Sized + use<> { destroy(e) }"), 1);
 }
 
 #[test]
