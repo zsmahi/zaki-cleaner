@@ -12,8 +12,8 @@ use zaki_application::{
 use zaki_domain::{PlanRefusal, Rule};
 
 use crate::render::{
-    display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled, rule_error,
-    say, stopped_line, substitute, unavailable,
+    approved, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
+    rule_error, say, stopped_line, substitute, unavailable,
 };
 
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
@@ -102,7 +102,7 @@ pub fn confirm_and_clean(
     {
         return 1;
     }
-    if !approved(input) {
+    if !approved(input, "oui") {
         return say(output, "\nAbandon : rien n'a été touché.\n", 4);
     }
     match clean(plan.approve(), rules, env, quarantine, scanned_at) {
@@ -146,16 +146,6 @@ pub fn confirm_and_clean(
             say(output, &text, if cleaned.has_failure() { 3 } else { 0 })
         }
     }
-}
-
-/// Seule la réponse exacte `oui` approuve, suivie d'une fin de ligne ou de la fin
-/// de l'entrée. Une entrée illisible n'approuve rien.
-fn approved(input: &mut dyn BufRead) -> bool {
-    // Assez pour « oui\r\n » et un caractère de plus : une longue entrée n'est
-    // pas lue en entier, et elle n'approuve rien.
-    let mut line = String::new();
-    std::io::Read::take(input, 6).read_line(&mut line).is_ok()
-        && ["oui", "oui\n", "oui\r\n"].contains(&line.as_str())
 }
 
 fn other_volume(prepared: &Prepared) -> String {

@@ -1,5 +1,6 @@
 //! `zaki` : `scan` simule, `clean` met en quarantaine après confirmation,
-//! `quarantine` liste, `restore` remet en place. Rien n'est jamais supprimé.
+//! `quarantine` liste, `restore` remet en place, `purge` détruit
+//! définitivement des fichiers en quarantaine, après confirmation.
 
 #![forbid(unsafe_code)]
 
@@ -8,18 +9,22 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use zaki_application::{builtin_rules, scan};
-use zaki_cli::{clean, render, restore};
+use zaki_cli::{clean, purge, render, restore};
 use zaki_infra::{FsQuarantine, StdFileSystem, SystemEnvironment};
 
 const USAGE: &str = "Usage : zaki scan [--json]
         zaki clean
         zaki quarantine
         zaki restore <exécution> [<élément>…]
+        zaki purge <exécution> [<élément>…]
   scan        liste ce qu'un nettoyage proposerait, sans rien modifier
   --json      sortie JSON
   clean       met en quarantaine ce que le scan propose, après la réponse « oui »
-  quarantine  liste les exécutions et l'état de leurs éléments
+  quarantine  liste les exécutions, leur durée, leur place sur le disque et
+              l'état de leurs éléments
   restore     remet à leur place les éléments d'une exécution, tous ou ceux nommés
+  purge       détruit DÉFINITIVEMENT des fichiers en quarantaine, tous ceux d'une
+              exécution ou ceux nommés, après la réponse « purger »
 ";
 
 enum Command {
@@ -27,6 +32,7 @@ enum Command {
     Clean,
     Quarantine,
     Restore { execution: String, items: Vec<u64> },
+    Purge { execution: String, items: Vec<u64> },
 }
 
 /// Tout argument inattendu, non Unicode ou non numérique donne l'usage. Un
@@ -45,14 +51,16 @@ fn parse(args: &[OsString]) -> Option<Command> {
         ["scan", "--json"] => Some(Command::Scan { json: true }),
         ["clean"] => Some(Command::Clean),
         ["quarantine"] => Some(Command::Quarantine),
-        ["restore", execution, items @ ..] => {
+        [command @ ("restore" | "purge"), execution, items @ ..] => {
             number(execution)?;
-            Some(Command::Restore {
-                execution: (*execution).to_owned(),
-                items: items
-                    .iter()
-                    .map(|item| number(item))
-                    .collect::<Option<_>>()?,
+            let execution = (*execution).to_owned();
+            let items = items
+                .iter()
+                .map(|item| number(item))
+                .collect::<Option<_>>()?;
+            Some(match *command {
+                "purge" => Command::Purge { execution, items },
+                _ => Command::Restore { execution, items },
             })
         }
         _ => None,
@@ -82,6 +90,14 @@ fn main() -> ExitCode {
             let items = (!items.is_empty()).then_some(items.as_slice());
             restore::run(&execution, items, &env, &FsQuarantine, &mut stdout)
         }
+        Command::Purge { execution, items } => purge::run(
+            &execution,
+            (!items.is_empty()).then_some(items.as_slice()),
+            &env,
+            &FsQuarantine,
+            &mut std::io::stdin().lock(),
+            &mut stdout,
+        ),
     };
     ExitCode::from(code)
 }
@@ -133,6 +149,7 @@ mod tests {
             Command::Clean => "clean".into(),
             Command::Quarantine => "quarantine".into(),
             Command::Restore { execution, items } => format!("restore {execution} {items:?}"),
+            Command::Purge { execution, items } => format!("purge {execution} {items:?}"),
         })
     }
 
@@ -147,6 +164,8 @@ mod tests {
             parsed(&["restore", "12", "0", "3"]).as_deref(),
             Some("restore 12 [0, 3]")
         );
+        assert_eq!(parsed(&["purge", "1"]).as_deref(), Some("purge 1 []"));
+        assert_eq!(parsed(&["purge", "1", "2"]).as_deref(), Some("purge 1 [2]"));
         for list in [
             &["clean", "--yes"][..],
             &["clean", "oui"],
@@ -160,6 +179,12 @@ mod tests {
             &["restore", "1", "00"],
             &["restore", ""],
             &["restore", "99999999999999999999999"],
+            &["purge"],
+            &["purge", "x"],
+            &["purge", "01"],
+            &["purge", "1", "--yes"],
+            &["purge", "1", "purger"],
+            &["purge", "--all"],
         ] {
             assert_eq!(parsed(list), None, "{list:?}");
         }

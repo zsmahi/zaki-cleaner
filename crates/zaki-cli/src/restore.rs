@@ -4,14 +4,13 @@
 use std::fmt::Write;
 
 use zaki_application::{
-    EntryKind, Environment, ExecutionRefused, ListedElement, Quarantine, RestoreResult, list,
-    restore,
+    EntryKind, Environment, ListedElement, Quarantine, RestoreResult, list, restore,
 };
 use zaki_domain::ElementStatus;
 
 use crate::render::{
-    disk_space, display_path, duration, failure, format_size, reconciled, say, stopped_line,
-    substitute, unavailable,
+    disk_space, display_path, duration, failure, format_size, reconciled, refusal, say,
+    stopped_line, substitute, unavailable,
 };
 
 /// Les exécutions et l'état de leurs éléments. Code 0, 1 (refus) ou 3.
@@ -126,21 +125,6 @@ pub fn run(
         text.push_str(&stopped_line(stopped));
     }
     say(output, &text, if report.has_failure() { 3 } else { 0 })
-}
-
-fn refusal(refused: &ExecutionRefused) -> String {
-    match refused {
-        ExecutionRefused::Unavailable(error) => unavailable(error),
-        ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
-        ExecutionRefused::Unreadable(reason) => {
-            format!("Exécution non restaurable, illisible : {reason}")
-        }
-        ExecutionRefused::NotReconciled => "Exécution non réconciliée".into(),
-        ExecutionRefused::UnknownElements(items) => {
-            let items: Vec<String> = items.iter().map(u64::to_string).collect();
-            format!("Éléments inconnus : {}", items.join(", "))
-        }
-    }
 }
 
 fn result(

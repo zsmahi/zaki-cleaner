@@ -4,5 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod clean;
+pub mod purge;
 pub mod render;
 pub mod restore;

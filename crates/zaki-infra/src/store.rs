@@ -532,7 +532,13 @@ impl QuarantineStore for FsQuarantineStore {
     }
 
     fn purge_element(&self, element: ElementToDestroy) -> Result<(), Failure> {
-        destroy(element).map_err(restore_failure)
+        destroy(element).map_err(|error| match error.kind() {
+            // Windows, hors NTFS : pas de suppression immédiate, et aucun repli.
+            io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => Failure::Io(
+                "suppression immédiate non prise en charge par ce système de fichiers".into(),
+            ),
+            _ => restore_failure(error),
+        })
     }
 
     /// Windows : les métadonnées des dossiers sont journalisées par NTFS.

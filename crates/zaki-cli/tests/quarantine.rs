@@ -10,7 +10,7 @@ use zaki_domain::{Header, JOURNAL_SCHEMA, Planned, Record, RuleId, TargetIdentit
 use zaki_infra::{FsQuarantine, JournalFile};
 
 mod support;
-use support::{Bench, TWO, bench};
+use support::{Bench, TWO, assert_labelled, bench};
 
 /// 100 Kio chacun : place sur le disque égale à la taille, par blocs de 4 Kio au plus.
 const BIG: [(&str, &[u8]); 2] = [("a.tmp", &[7; 102_400]), ("b.tmp", &[8; 102_400])];
@@ -195,34 +195,6 @@ fn listing_shows_what_the_disk_holds() {
         line(&output, "  1  ").contains("vérifiez son contenu"),
         "{output}"
     );
-}
-
-/// Chaque chiffre d'octets a son libellé, avant ou après lui, sur sa ligne.
-fn assert_labelled(output: &str) {
-    let units = [" o", " octet", " Kio", " Mio", " Gio", " Tio"];
-    let mut figures = 0;
-    for line in output.lines() {
-        let words: Vec<&str> = line.split(' ').collect();
-        let mut from = 0;
-        let positions: Vec<usize> = (0..words.len().saturating_sub(1))
-            .filter(|&at| {
-                let next = words[at + 1].trim_end_matches(|c: char| !c.is_alphanumeric());
-                words[at].starts_with(|c: char| c.is_ascii_digit())
-                    && units.contains(&format!(" {next}").as_str())
-            })
-            .collect();
-        for (n, &at) in positions.iter().enumerate() {
-            let end = positions.get(n + 1).copied().unwrap_or(words.len());
-            let around = words[from..end].join(" ");
-            assert!(
-                around.contains("taille") || around.contains("place sur le disque"),
-                "chiffre sans libellé : {line}"
-            );
-            from = at + 1;
-            figures += 1;
-        }
-    }
-    assert!(figures > 0, "aucun chiffre :\n{output}");
 }
 
 #[test]

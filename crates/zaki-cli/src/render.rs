@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use zaki_application::{
-    EntryKind, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable, ReconcileError,
-    Reconciled, RuleError, ScanIssue, ScanReport,
+    EntryKind, ExecutionRefused, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable,
+    ReconcileError, Reconciled, RuleError, ScanIssue, ScanReport,
 };
 use zaki_domain::{
     EvaluationIssue, Failure, IgnoreReason, ProposedAction, Record, RiskLevel, Rule,
@@ -424,6 +424,40 @@ pub fn ignore_reason(reason: IgnoreReason) -> &'static str {
         IgnoreReason::Protected => "chemin protégé ou hors de la racine",
         IgnoreReason::NoLongerSelected => "la règle ne le retient plus",
     }
+}
+
+/// Exécution refusée avant toute action.
+pub fn refusal(refused: &ExecutionRefused) -> String {
+    match refused {
+        ExecutionRefused::Unavailable(error) => unavailable(error),
+        ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
+        ExecutionRefused::Unreadable(reason) => {
+            format!(
+                "Exécution illisible, rien n'est fait : {reason}. Son dossier : zaki quarantine"
+            )
+        }
+        ExecutionRefused::NotReconciled => {
+            "Exécution non réconciliée, rien n'est purgé. Détail : zaki quarantine".into()
+        }
+        ExecutionRefused::UnknownElements(items) => {
+            let items: Vec<String> = items.iter().map(u64::to_string).collect();
+            format!("Éléments inconnus : {}", items.join(", "))
+        }
+    }
+}
+
+/// Seule la réponse exacte `word` approuve, suivie d'une fin de ligne ou de la fin de
+/// l'entrée. Une entrée illisible n'approuve rien.
+pub fn approved(input: &mut dyn std::io::BufRead, word: &str) -> bool {
+    use std::io::{BufRead, Read};
+    // Le mot, « \r\n » et un caractère de plus : une longue entrée n'est pas lue en
+    // entier, et elle n'approuve rien.
+    let bound = word.len() as u64 + 3;
+    let mut line = String::new();
+    input.take(bound).read_line(&mut line).is_ok()
+        && line
+            .strip_prefix(word)
+            .is_some_and(|end| ["", "\n", "\r\n"].contains(&end))
 }
 
 pub fn unavailable(error: &QuarantineUnavailable) -> String {

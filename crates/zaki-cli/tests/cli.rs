@@ -44,6 +44,8 @@ fn unknown_command_prints_usage() {
         &["clean", "--yes"],
         &["restore"],
         &["restore", "x", "y"],
+        &["purge"],
+        &["purge", "x", "y"],
     ] {
         assert_usage(&zaki_in(dir.path(), &args(list)));
     }
