@@ -251,13 +251,13 @@ fn files_replaced_after_opening() {
         assert_eq!(snapshot(&moved), originals, "dossier déplacé entamé");
         assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
         assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
-        late.unwrap_err();
-        files.still_in_place().unwrap_err();
+        assert!(late.is_err());
+        assert!(files.still_in_place().is_err());
     }
     #[cfg(windows)]
     {
         for held in [bench.files(), bench.quarantine().join("1")] {
-            fs::rename(&held, &moved).unwrap_err();
+            assert!(fs::rename(&held, &moved).is_err(), "{}", held.display());
         }
         files.still_in_place().unwrap();
         drop(files);
@@ -408,8 +408,11 @@ fn files_on_other_volume_is_refused() {
     let volume = shown.identity.volume;
     let before = snapshot(&bench.quarantine().join("1"));
     bench.locked = bench.locked.with_volume(volume ^ 1);
-    let error = purge(&bench.locked, std::slice::from_ref(&shown)).unwrap_err();
-    assert!(error.contains("autre volume"), "{error}");
+    let result = purge(&bench.locked, std::slice::from_ref(&shown));
+    assert!(
+        result.as_ref().is_err_and(|e| e.contains("autre volume")),
+        "{result:?}"
+    );
     assert_eq!(snapshot(&bench.quarantine().join("1")), before);
     bench.locked = bench.locked.with_volume(volume);
     assert_eq!(purge(&bench.locked, &[shown]), Ok(1));
@@ -545,8 +548,11 @@ mod windows {
         let element = ElementToDestroy::open(&files, &shown).unwrap();
         let mut writer = OpenOptions::new();
         writer.write(true).share_mode(SHARE_ALL);
-        let refused = writer.open(bench.element(1)).unwrap_err();
-        assert_eq!(refused.raw_os_error(), Some(ERROR_SHARING_VIOLATION as i32));
+        let refused = writer.open(bench.element(1)).err();
+        assert_eq!(
+            refused.and_then(|error| error.raw_os_error()),
+            Some(ERROR_SHARING_VIOLATION as i32)
+        );
         destroy(element).unwrap();
         assert!(fs::symlink_metadata(bench.element(1)).is_err());
     }
@@ -633,7 +639,7 @@ mod windows {
         let result = ElementToDestroy::open(&files, &shown).map(destroy);
         assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
         assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
-        files.still_in_place().unwrap_err();
+        assert!(files.still_in_place().is_err());
     }
 
     /// Effet immédiat sur le nom, même si un lecteur qui partage la suppression a le
@@ -644,8 +650,8 @@ mod windows {
         let shown = shown(1, &bench.element(1));
         let mut reader = reader(&bench.element(1), SHARE_ALL);
         assert_eq!(purge_one(&bench, &shown), Ok(()));
-        let gone = fs::symlink_metadata(bench.element(1)).unwrap_err();
-        assert_eq!(gone.kind(), io::ErrorKind::NotFound, "{gone}");
+        let gone = fs::symlink_metadata(bench.element(1)).map_err(|error| error.kind());
+        assert_eq!(gone.err(), Some(io::ErrorKind::NotFound));
         fs::write(bench.element(1), b"nom libre").unwrap();
         let mut content = String::new();
         reader.read_to_string(&mut content).unwrap();

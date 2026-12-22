@@ -141,11 +141,24 @@ pub struct ElementToDestroy<'a> {
     handle: sys::MoveHandle,
 }
 
+/// Un dossier qui n'est plus le bon : un échec, jamais « changé ».
+fn moved(error: io::Error) -> Outcome {
+    Outcome::Failed(Failure::Io(error.to_string()))
+}
+
 impl<'a> ElementToDestroy<'a> {
     /// Un seul écart avec `shown`, ou autre chose qu'un fichier ordinaire : « changé ».
     pub fn open(files: &'a VerifiedFiles, shown: &Shown) -> Result<Self, Outcome> {
-        let moved = |error: io::Error| Outcome::Failed(Failure::Io(error.to_string()));
         files.still_in_place().map_err(moved)?;
+        Self::open_in(files, shown)
+    }
+
+    /// La suite de `open`, une fois les dossiers vérifiés. Windows : le dossier peut
+    /// devenir une jonction entre les deux ; c'est le chemin réel du handle ouvert,
+    /// contrôlé avant toute lecture, qui le révèle. Une fois ce contrôle passé, le
+    /// handle empêche de déplacer l'élément, et `files`, non vide, ne peut plus devenir
+    /// une jonction.
+    fn open_in(files: &'a VerifiedFiles, shown: &Shown) -> Result<Self, Outcome> {
         let name = shown.item.to_string();
         let path = files.files.path.join(&name);
         #[cfg(unix)]
@@ -242,14 +255,47 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, &link).unwrap();
         #[cfg(windows)]
-        {
-            let mut mklink = std::process::Command::new("cmd");
-            mklink.args(["/C", "mklink", "/J"]).arg(&link).arg(&real);
-            assert!(mklink.output().unwrap().status.success());
-        }
+        junction(&real, &link);
         let locked = dir_id(&sys::open_directory(&real).unwrap()).unwrap();
         VerifiedFiles::open(&real, "1", locked).unwrap();
-        VerifiedFiles::open(&link, "1", locked).unwrap_err();
+        assert!(VerifiedFiles::open(&link, "1", locked).is_err());
+    }
+
+    #[cfg(windows)]
+    fn junction(target: &Path, link: &Path) {
+        let mut mklink = std::process::Command::new("cmd");
+        mklink.args(["/C", "mklink", "/J"]).arg(link).arg(target);
+        assert!(mklink.output().unwrap().status.success());
+    }
+
+    /// Le chemin de `files` passe par une jonction juste après la vérification : la
+    /// suite de l'ouverture est appelée seule, sur un chemin qui mène au témoin. Le
+    /// fichier du dehors est refusé d'après le chemin réel de son handle, bien que
+    /// son identité soit celle affichée.
+    #[cfg(windows)]
+    #[test]
+    fn junction_after_verification_opens_nothing_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (quarantine, outside) = (base.join("quarantine"), base.join("outside"));
+        std::fs::create_dir_all(quarantine.join("1/files")).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("1"), b"dehors").unwrap();
+        let locked = dir_id(&sys::open_directory(&quarantine).unwrap()).unwrap();
+        let mut files = VerifiedFiles::open(&quarantine, "1", locked).unwrap();
+        let handle = sys::open_for_identity(&outside.join("1")).unwrap();
+        let read = identity::read_handle(&handle, &outside).unwrap();
+        drop(handle);
+        let shown = Shown {
+            item: 1,
+            identity: read.identity,
+            links: 1,
+        };
+        files.files.path = base.join("link");
+        junction(&outside, &files.files.path);
+        let opened = ElementToDestroy::open_in(&files, &shown).map(|_| "ouvert");
+        assert!(matches!(opened, Err(Outcome::Failed(_))), "{opened:?}");
+        assert_eq!(std::fs::read(outside.join("1")).unwrap(), b"dehors");
     }
 
     /// L'appel système refuse un dossier de lui-même : l'élément est construit ici sans
