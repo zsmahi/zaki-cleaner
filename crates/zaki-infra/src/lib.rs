@@ -30,8 +30,8 @@ pub use quarantine::{FsQuarantine, LockedFsQuarantine};
 // réconciliation. Cachées de la documentation.
 #[doc(hidden)]
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
+#[doc(hidden)]
+pub use store::{Destination, FsQuarantineStore, Moved, OpenTarget, prepare_store};
 #[cfg(unix)]
 #[doc(hidden)]
-pub use store::check_store_metadata;
-#[doc(hidden)]
-pub use store::{FsQuarantineStore, Moved, OpenTarget, prepare_store};
+pub use store::{check_destination_owner, check_store_metadata};

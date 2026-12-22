@@ -331,7 +331,14 @@ fn encode_fields(record: &Record) -> Vec<String> {
         Record::NotExecuted { item: n } => item("N", n),
         Record::Missing { item: n } => item("M", n),
         Record::KeptSubstitute { item: n } => item("KS", n),
-        Record::RestorePlanned { item: n } => item("RP", n),
+        Record::RestorePlanned {
+            item: n,
+            identity: id,
+        } => {
+            let mut fields = item("RP", n);
+            fields.extend(identity(id));
+            fields
+        }
         Record::DirCreated { path } => vec!["DC".into(), hex_path(path)],
         Record::Restored { item: n } => item("R", n),
         Record::RestoreFailed { item: n, reason } => {
@@ -378,7 +385,10 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
         ("N", 2) => Record::NotExecuted { item: item()? },
         ("M", 2) => Record::Missing { item: item()? },
         ("KS", 2) => Record::KeptSubstitute { item: item()? },
-        ("RP", 2) => Record::RestorePlanned { item: item()? },
+        ("RP", 6) => Record::RestorePlanned {
+            item: item()?,
+            identity: parse_identity(&fields[2..6])?,
+        },
         ("DC", 2) => Record::DirCreated {
             path: path(fields[1])?,
         },
@@ -610,7 +620,10 @@ mod tests {
             Record::NotExecuted { item: 6 },
             Record::Missing { item: 7 },
             Record::KeptSubstitute { item: 8 },
-            Record::RestorePlanned { item: 0 },
+            Record::RestorePlanned {
+                item: 0,
+                identity: id(5),
+            },
             Record::DirCreated { path: origin },
             Record::Restored { item: 0 },
             Record::RestoreFailed {

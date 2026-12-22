@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::{Outcome, QuarantineRefused, QuarantineStore, RootCheck};
-use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, is_within};
+use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, TargetIdentity, is_within};
 
 use crate::{identity, sys};
 
@@ -117,6 +117,70 @@ pub struct Moved {
     item: OsString,
     #[cfg(windows)]
     handle: sys::MoveHandle,
+}
+
+/// Dossier ouvert où restaurer un élément, et son nom d'origine.
+#[derive(Debug)]
+pub struct Destination {
+    parent: File,
+    name: OsString,
+}
+
+/// Unix : un dossier existant sous la racine, sur le chemin d'une restauration,
+/// doit appartenir à l'utilisateur courant.
+#[cfg(unix)]
+pub fn check_destination_owner(dir: &Path, owner_uid: u32, euid: u32) -> Result<(), Failure> {
+    if owner_uid == euid {
+        Ok(())
+    } else {
+        Err(Failure::Io(format!(
+            "dossier d'un autre utilisateur : {}",
+            dir.display()
+        )))
+    }
+}
+
+/// Les noms sous la racine du chemin `origin` : ses dossiers, puis son nom.
+/// Uniquement des noms ordinaires (ni `..`, ni `.`, ni préfixe).
+fn names_under<'a>(
+    origin: &'a Path,
+    check: &RootCheck,
+) -> Result<(Vec<&'a std::ffi::OsStr>, &'a std::ffi::OsStr), Failure> {
+    use std::path::Component;
+    let refused = || Failure::Io("hors de la racine acceptée".into());
+    allowed(origin, check).map_err(|_| refused())?;
+    let relative = origin.strip_prefix(&check.root).map_err(|_| refused())?;
+    let mut names = relative
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => Ok(name),
+            _ => Err(refused()),
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    let name = names.pop().ok_or_else(refused)?;
+    Ok((names, name))
+}
+
+const NOT_A_DIRECTORY: &str = "un lien ou un fichier à la place d'un dossier";
+
+/// Erreur système pendant une restauration : toujours un échec explicite.
+fn restore_failure(error: io::Error) -> Failure {
+    match outcome(error) {
+        Outcome::Failed(failure) => failure,
+        Outcome::Ignored(IgnoreReason::Vanished) => Failure::Io("introuvable".into()),
+        Outcome::Ignored(_) => Failure::Io(NOT_A_DIRECTORY.into()),
+    }
+}
+
+/// La source en quarantaine doit être un fichier ordinaire.
+fn source_failure(error: io::Error) -> Failure {
+    match error.kind() {
+        io::ErrorKind::InvalidInput => {
+            Failure::Io("pas un fichier ordinaire en quarantaine".into())
+        }
+        io::ErrorKind::NotFound => Failure::Io("absent de la quarantaine".into()),
+        _ => restore_failure(error),
+    }
 }
 
 impl FsQuarantineStore {
@@ -265,6 +329,134 @@ impl QuarantineStore for FsQuarantineStore {
         let result = sys::rename_handle_noreplace(&moved.handle, &moved.parent, &moved.name);
         // L'élément est en quarantaine : jamais « ignoré ».
         result.map_err(|error| explicit(outcome(error)))
+    }
+
+    type Destination = Destination;
+
+    /// Unix : descente depuis la racine par `openat` sans suivre de lien ; un
+    /// dossier manquant est créé par `mkdirat` (0700) dans son parent ouvert.
+    #[cfg(unix)]
+    fn open_destination(
+        &self,
+        origin: &Path,
+        check: &RootCheck,
+    ) -> (Vec<PathBuf>, Result<Destination, Failure>) {
+        use std::os::unix::fs::MetadataExt;
+        let mut created = Vec::new();
+        let mut open = || -> Result<Destination, Failure> {
+            let (names, name) = names_under(origin, check)?;
+            let mut parent = sys::open_directory(&check.root).map_err(restore_failure)?;
+            let mut path = check.root.clone();
+            let euid = sys::effective_uid();
+            for directory in names {
+                path.push(directory);
+                let dir = match sys::open_dir_at(&parent, directory) {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        sys::mkdir_at(&parent, directory).map_err(restore_failure)?;
+                        created.push(path.clone());
+                        sys::open_dir_at(&parent, directory)
+                    }
+                    opened => opened,
+                }
+                .map_err(restore_failure)?;
+                // Aussi pour un dossier tout juste créé : il a pu être remplacé.
+                let owner = dir.metadata().map_err(restore_failure)?.uid();
+                check_destination_owner(&path, owner, euid)?;
+                parent = dir;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let real = sys::fd_path(&parent).map_err(restore_failure)?.join(name);
+                allowed(&real, check)
+                    .map_err(|_| Failure::Io("chemin réel hors de la racine".into()))?;
+            }
+            Ok(Destination {
+                parent,
+                name: name.into(),
+            })
+        };
+        let result = open();
+        (created, result)
+    }
+
+    /// Windows : descente depuis la racine, chaque dossier ouvert sans partage en
+    /// suppression et gardé ouvert, ce qui empêche de renommer ou remplacer ses
+    /// ancêtres (`held_directory_pins_its_ancestors`) ; un dossier manquant est
+    /// créé dans un parent ainsi tenu ; une jonction ou un fichier est refusé.
+    /// Le chemin réel du parent doit enfin être le chemin attendu.
+    #[cfg(windows)]
+    fn open_destination(
+        &self,
+        origin: &Path,
+        check: &RootCheck,
+    ) -> (Vec<PathBuf>, Result<Destination, Failure>) {
+        let mut created = Vec::new();
+        let mut open = || -> Result<Destination, Failure> {
+            let (names, name) = names_under(origin, check)?;
+            let mut path = check.root.clone();
+            let mut parent = sys::open_directory(&path).map_err(restore_failure)?;
+            // Les dossiers au-dessus du parent, tenus pendant la descente.
+            let mut held = Vec::new();
+            for directory in names {
+                path.push(directory);
+                match fs::symlink_metadata(&path) {
+                    Ok(metadata) if metadata.is_dir() && !is_link(&metadata) => {}
+                    Ok(_) => return Err(Failure::Io(NOT_A_DIRECTORY.into())),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        create_private_dir(&path).map_err(restore_failure)?;
+                        created.push(path.clone());
+                    }
+                    Err(error) => return Err(restore_failure(error)),
+                }
+                let dir = sys::open_directory(&path).map_err(restore_failure)?;
+                held.push(std::mem::replace(&mut parent, dir));
+            }
+            if sys::final_path(&parent).map_err(restore_failure)? != path {
+                return Err(Failure::Io("le chemin réel du dossier a changé".into()));
+            }
+            Ok(Destination {
+                parent,
+                name: name.into(),
+            })
+        };
+        let result = open();
+        (created, result)
+    }
+
+    /// Unix : la source est relue sans suivre de lien, puis renommée sans
+    /// écrasement d'un dossier ouvert à l'autre ; les deux sont synchronisés.
+    #[cfg(unix)]
+    fn move_out(
+        &self,
+        item: u64,
+        destination: Destination,
+    ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
+        let item = OsString::from(item.to_string());
+        let path = self.files_path.join(&item);
+        let source = identity::read_at(&self.files, &item, &path).map_err(source_failure)?;
+        sys::rename_noreplace(&self.files, &item, &destination.parent, &destination.name)
+            .map_err(restore_failure)?;
+        let synced = destination
+            .parent
+            .sync_all()
+            .and_then(|()| self.files.sync_all());
+        Ok((source.identity, synced))
+    }
+
+    /// Windows : la source est ouverte sans suivre de lien et tenue, relue par son
+    /// handle, puis renommée par ce handle sans écrasement.
+    #[cfg(windows)]
+    fn move_out(
+        &self,
+        item: u64,
+        destination: Destination,
+    ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
+        let path = self.files_path.join(item.to_string());
+        let handle = sys::open_for_move(&path).map_err(source_failure)?;
+        let source = identity::read_handle(handle.as_file(), &path).map_err(source_failure)?;
+        sys::rename_handle_noreplace(&handle, &destination.parent, &destination.name)
+            .map_err(restore_failure)?;
+        Ok((source.identity, Ok(())))
     }
 
     fn sync_dirs(&self, moved: &Moved) -> io::Result<()> {

@@ -12,32 +12,41 @@ use zaki_domain::{Planned, RuleId};
 use crate::QuarantineRefused;
 use crate::execute::ItemResult;
 use crate::execute::tests::{
-    DAY, FILES, FakeEnv, FakeJournal, FakeStore, Log, abs, header, identity, now, plan, results,
-    rule, three,
+    DAY, Disk, FILES, FakeEnv, FakeJournal, FakeStore, Log, abs, header, identity, now, plan,
+    results, rule, three,
 };
 use crate::ports::Execution;
 
 /// Exécution déjà sur le disque : son journal et ce que porte sa quarantaine.
-struct Stored {
-    records: std::rc::Rc<RefCell<Vec<Record>>>,
-    quarantine: BTreeMap<u64, u128>,
+pub(crate) struct Stored {
+    pub(crate) records: std::rc::Rc<RefCell<Vec<Record>>>,
+    pub(crate) disk: std::rc::Rc<RefCell<Disk>>,
 }
 
 /// Quarantaine en mémoire ; chaque appel est noté dans le registre commun.
-struct FakeQuarantine {
+pub(crate) struct FakeQuarantine {
     log: Log,
     lock: Result<(), QuarantineUnavailable>,
-    executions: RefCell<BTreeMap<String, Option<Stored>>>,
+    pub(crate) executions: RefCell<BTreeMap<String, Option<Stored>>>,
     create_fails: bool,
+    /// Appliqués aux exécutions ouvertes : arrêt simulé et synchronisation en échec.
+    pub(crate) halt_after: std::cell::Cell<Option<&'static str>>,
+    pub(crate) journal_halt_after: std::cell::Cell<Option<&'static str>>,
+    pub(crate) journal_fail_at: std::cell::Cell<Option<usize>>,
+    pub(crate) sync_fails: std::cell::Cell<bool>,
 }
 
 impl FakeQuarantine {
-    fn new(log: &Log) -> Self {
+    pub(crate) fn new(log: &Log) -> Self {
         Self {
             log: log.clone(),
             lock: Ok(()),
             executions: RefCell::new(BTreeMap::new()),
             create_fails: false,
+            halt_after: std::cell::Cell::new(None),
+            journal_halt_after: std::cell::Cell::new(None),
+            journal_fail_at: std::cell::Cell::new(None),
+            sync_fails: std::cell::Cell::new(false),
         }
     }
 
@@ -47,7 +56,7 @@ impl FakeQuarantine {
 }
 
 /// Le verrou : noté à sa libération.
-struct FakeLocked<'a>(&'a FakeQuarantine);
+pub(crate) struct FakeLocked<'a>(&'a FakeQuarantine);
 
 impl Drop for FakeLocked<'_> {
     fn drop(&mut self) {
@@ -82,14 +91,17 @@ impl LockedQuarantine for FakeLocked<'_> {
         let stored = executions[name].as_ref().ok_or("ligne 3 invalide")?;
         let mut journal = FakeJournal::new(&self.0.log);
         journal.disk = stored.records.clone();
-        let store = FakeStore::new(&self.0.log, &[]);
-        for (item, file) in &stored.quarantine {
-            store
-                .disk
-                .borrow_mut()
-                .quarantine
-                .insert(*item, identity(*file));
-        }
+        journal.halt_after = self.0.journal_halt_after.get();
+        // Les ajouts d'avant celui-ci comptent : `fail_at` vise un rang du journal.
+        journal.fail_at = self
+            .0
+            .journal_fail_at
+            .get()
+            .map(|at| at.saturating_sub(stored.records.borrow().len()));
+        let mut store = FakeStore::new(&self.0.log, &[]);
+        store.disk = stored.disk.clone();
+        store.halt_after = self.0.halt_after.get();
+        store.sync_fails = self.0.sync_fails.get();
         Ok(Execution {
             name: name.into(),
             journal,
@@ -112,7 +124,7 @@ impl LockedQuarantine for FakeLocked<'_> {
 }
 
 /// Exécution « 1 » interrompue : l'élément 0 est en quarantaine, sans issue.
-fn interrupted() -> Stored {
+pub(crate) fn interrupted() -> Stored {
     Stored {
         records: std::rc::Rc::new(RefCell::new(vec![
             Record::Header(header()),
@@ -124,8 +136,17 @@ fn interrupted() -> Stored {
                 rule_version: 1,
             }),
         ])),
-        quarantine: BTreeMap::from([(0, 50)]),
+        disk: std::rc::Rc::new(RefCell::new(disk_with(&Disk::default(), &[(0, 50)]))),
     }
+}
+
+/// Le disque `disk` avec, en quarantaine, les éléments `(numéro, fichier)`.
+pub(crate) fn disk_with(disk: &Disk, items: &[(u64, u128)]) -> Disk {
+    let mut disk = disk.clone();
+    for (item, file) in items {
+        disk.quarantine.insert(*item, identity(*file));
+    }
+    disk
 }
 
 fn run_clean(quarantine: &FakeQuarantine) -> Result<CleanReport, QuarantineUnavailable> {
@@ -133,14 +154,14 @@ fn run_clean(quarantine: &FakeQuarantine) -> Result<CleanReport, QuarantineUnava
     clean(plan(three()), &[rule(1, 7 * DAY)], &env, &quarantine, now())
 }
 
-fn quarantine_dir() -> String {
+pub(crate) fn quarantine_dir() -> String {
     abs("/home/z/.local/share/zaki-cleaner/quarantine")
         .display()
         .to_string()
 }
 
 /// Position de la première ligne du registre qui commence par `prefix`.
-fn position(log: &[String], prefix: &str) -> usize {
+pub(crate) fn position(log: &[String], prefix: &str) -> usize {
     log.iter()
         .position(|line| line.starts_with(prefix))
         .unwrap_or_else(|| panic!("{prefix} absent de {log:?}"))
@@ -195,8 +216,8 @@ fn clean_locks_reconciles_then_creates_and_executes() {
 fn reconciliation_problem_gives_code_three() {
     let log = Log::default();
     let quarantine = FakeQuarantine::new(&log);
-    let mut stored = interrupted();
-    stored.quarantine.clear();
+    let stored = interrupted();
+    stored.disk.borrow_mut().quarantine.clear();
     quarantine
         .executions
         .borrow_mut()

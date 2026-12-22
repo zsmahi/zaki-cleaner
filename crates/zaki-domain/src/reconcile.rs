@@ -63,9 +63,11 @@ pub enum ElementStatus {
     /// Ignoré, échoué, remis en place ou non exécuté : resté à l'origine. Le
     /// rapport relit l'enregistrement pour distinguer ces issues.
     NotMoved,
-    /// Restauration prévue, sans issue : à réconcilier.
+    /// Restauration prévue, sans issue : à réconcilier. `source` : l'identité lue
+    /// en quarantaine au moment de la prévoir.
     RestorePending {
         identity: TargetIdentity,
+        source: TargetIdentity,
     },
     Restored,
     Missing,
@@ -171,12 +173,18 @@ fn transition(planned: &Planned, status: &ElementStatus, record: &Record) -> Opt
         ) => Some(NotMoved),
         (Pending, Record::Missing { .. }) => Some(Missing),
         (Pending, Record::KeptSubstitute { .. }) => Some(KeptSubstitute),
-        (InQuarantine { identity }, Record::RestorePlanned { .. }) => Some(RestorePending {
+        (
+            InQuarantine { identity },
+            Record::RestorePlanned {
+                identity: source, ..
+            },
+        ) => Some(RestorePending {
             identity: identity.clone(),
+            source: source.clone(),
         }),
         (RestorePending { .. }, Record::Restored { .. }) => Some(Restored),
         (
-            RestorePending { identity },
+            RestorePending { identity, .. },
             Record::RestoreFailed { .. } | Record::RestoreNotExecuted { .. },
         ) => Some(InQuarantine {
             identity: identity.clone(),
@@ -352,8 +360,20 @@ mod tests {
             status_after(&[Record::KeptSubstitute { item }]),
             KeptSubstitute
         );
-        let restoring = [Record::Done { item }, Record::RestorePlanned { item }];
-        assert_eq!(status_after(&restoring), RestorePending { identity: id(7) });
+        let restoring = [
+            Record::Done { item },
+            Record::RestorePlanned {
+                item,
+                identity: id(8),
+            },
+        ];
+        assert_eq!(
+            status_after(&restoring),
+            RestorePending {
+                identity: id(7),
+                source: id(8)
+            }
+        );
         for (outcome, expected) in [
             (Record::Restored { item }, Restored),
             (
@@ -373,7 +393,10 @@ mod tests {
         let after_finish = [
             Record::Done { item },
             Record::Finished,
-            Record::RestorePlanned { item },
+            Record::RestorePlanned {
+                item,
+                identity: id(7),
+            },
             Record::Restored { item },
         ];
         assert_eq!(status_after(&after_finish), Restored);
@@ -433,12 +456,24 @@ mod tests {
                 3,
             ),
             // Restauration d'un élément sans issue, ou resté à l'origine.
-            (journal(&[p1(), Record::RestorePlanned { item: 1 }]), 2),
+            (
+                journal(&[
+                    p1(),
+                    Record::RestorePlanned {
+                        item: 1,
+                        identity: id(7),
+                    },
+                ]),
+                2,
+            ),
             (
                 journal(&[
                     p1(),
                     Record::NotExecuted { item: 1 },
-                    Record::RestorePlanned { item: 1 },
+                    Record::RestorePlanned {
+                        item: 1,
+                        identity: id(7),
+                    },
                 ]),
                 3,
             ),
@@ -447,7 +482,10 @@ mod tests {
                 journal(&[
                     p1(),
                     Record::KeptSubstitute { item: 1 },
-                    Record::RestorePlanned { item: 1 },
+                    Record::RestorePlanned {
+                        item: 1,
+                        identity: id(7),
+                    },
                 ]),
                 3,
             ),
@@ -459,9 +497,15 @@ mod tests {
                 journal(&[
                     p1(),
                     done.clone(),
-                    Record::RestorePlanned { item: 1 },
+                    Record::RestorePlanned {
+                        item: 1,
+                        identity: id(7),
+                    },
                     Record::Restored { item: 1 },
-                    Record::RestorePlanned { item: 1 },
+                    Record::RestorePlanned {
+                        item: 1,
+                        identity: id(7),
+                    },
                 ]),
                 5,
             ),

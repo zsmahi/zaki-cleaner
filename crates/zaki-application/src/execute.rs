@@ -305,8 +305,8 @@ pub(crate) fn reconcile_all<S: QuarantineStore>(
         };
         let record = match &state.status {
             ElementStatus::Pending => reconcile_quarantine(planned, &observe()?),
-            ElementStatus::RestorePending { identity } => {
-                reconcile_restore(planned.item, identity, &observe()?)
+            ElementStatus::RestorePending { source, .. } => {
+                reconcile_restore(planned.item, source, &observe()?)
             }
             _ => continue,
         };

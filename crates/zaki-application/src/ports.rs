@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use zaki_domain::{
     Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, Record,
-    RootVar, Seen,
+    RootVar, Seen, TargetIdentity,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -74,6 +74,27 @@ pub trait QuarantineStore {
     fn move_back(&self, moved: Self::Moved) -> Result<(), Outcome>;
     /// Unix : rend durables les deux entrées de dossier touchées.
     fn sync_dirs(&self, moved: &Self::Moved) -> io::Result<()>;
+
+    /// Dossier où restaurer : le parent de `origin`.
+    type Destination;
+    /// Ouvre le parent de `origin` depuis la racine contrôlée, composant par
+    /// composant, sans suivre de lien ; Unix : chaque dossier existant sous la
+    /// racine appartient à l'utilisateur. Un dossier manquant est créé sous la
+    /// racine (Unix : 0700). Rend les dossiers créés, même en cas d'échec.
+    fn open_destination(
+        &self,
+        origin: &Path,
+        check: &RootCheck,
+    ) -> (Vec<PathBuf>, Result<Self::Destination, Failure>);
+    /// Déplace l'élément `item` dans le dossier ouvert, sous son nom d'origine,
+    /// sans écrasement : un fichier ordinaire seulement. Rend son identité lue
+    /// avant le déplacement, et la synchronisation des dossiers (Unix), dont un
+    /// échec arrête tout.
+    fn move_out(
+        &self,
+        item: u64,
+        destination: Self::Destination,
+    ) -> Result<(TargetIdentity, io::Result<()>), Failure>;
 }
 
 /// Journal d'une exécution, en ajout seul : chaque ajout est synchronisé avant de

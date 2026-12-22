@@ -113,17 +113,21 @@ pub(crate) struct Disk {
     pub(crate) origin: BTreeMap<PathBuf, TargetIdentity>,
     pub(crate) quarantine: BTreeMap<u64, TargetIdentity>,
     /// Numéros portés par autre chose qu'un fichier (dossier, lien).
-    substitutes: std::collections::BTreeSet<u64>,
+    pub(crate) substitutes: std::collections::BTreeSet<u64>,
+    /// Dossiers absents sous la racine, à recréer pour une restauration.
+    pub(crate) missing_dirs: std::collections::BTreeSet<PathBuf>,
+    /// Liens à la place d'un dossier sous la racine.
+    pub(crate) link_dirs: std::collections::BTreeSet<PathBuf>,
 }
 
 pub(crate) struct FakeStore {
-    pub(crate) disk: RefCell<Disk>,
+    pub(crate) disk: Rc<RefCell<Disk>>,
     log: Log,
     volume: u64,
     twist: Cell<Twist>,
     /// Étape après laquelle le processus « s'arrête » (panique).
-    halt_after: Option<&'static str>,
-    sync_fails: bool,
+    pub(crate) halt_after: Option<&'static str>,
+    pub(crate) sync_fails: bool,
     /// Chemins que le chemin réel révèle protégés (jonction, forme Unicode…).
     really_protected: Vec<PathBuf>,
     /// La quarantaine ne se lit pas (antivirus, droits).
@@ -137,10 +141,10 @@ impl FakeStore {
             .map(|(path, file)| (abs(path), identity(*file)))
             .collect();
         Self {
-            disk: RefCell::new(Disk {
+            disk: Rc::new(RefCell::new(Disk {
                 origin,
                 ..Disk::default()
-            }),
+            })),
             log: log.clone(),
             volume: 1,
             twist: Cell::new(Twist::None),
@@ -257,6 +261,60 @@ impl QuarantineStore for FakeStore {
     fn path_in_quarantine(&self, item: u64) -> PathBuf {
         abs(&format!("/q/1/files/{item}"))
     }
+    type Destination = PathBuf;
+
+    fn open_destination(
+        &self,
+        origin: &Path,
+        check: &RootCheck,
+    ) -> (Vec<PathBuf>, Result<PathBuf, Failure>) {
+        let mut disk = self.disk.borrow_mut();
+        let parent = origin.parent().unwrap();
+        let mut under_root: Vec<&Path> = parent
+            .ancestors()
+            .filter(|dir| dir.starts_with(&check.root) && *dir != check.root)
+            .collect();
+        under_root.reverse();
+        let mut created = Vec::new();
+        for dir in under_root {
+            if disk.link_dirs.contains(dir) {
+                return (
+                    created,
+                    Err(Failure::Io("lien à la place d'un dossier".into())),
+                );
+            }
+            if disk.missing_dirs.remove(dir) {
+                created.push(dir.to_path_buf());
+            }
+        }
+        drop(disk);
+        self.step("open_destination", origin.display());
+        (created, Ok(origin.to_path_buf()))
+    }
+    fn move_out(
+        &self,
+        item: u64,
+        destination: PathBuf,
+    ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
+        let mut disk = self.disk.borrow_mut();
+        if disk.substitutes.contains(&item) {
+            return Err(Failure::Io("pas un fichier ordinaire".into()));
+        }
+        let identity = disk.quarantine[&item].clone();
+        if disk.origin.contains_key(&destination) {
+            return Err(Failure::Occupied);
+        }
+        disk.quarantine.remove(&item);
+        disk.origin.insert(destination, identity.clone());
+        drop(disk);
+        self.step("move_out", item);
+        let synced = if self.sync_fails {
+            Err(io::Error::other("synchronisation impossible"))
+        } else {
+            Ok(())
+        };
+        Ok((identity, synced))
+    }
     fn move_back(&self, (item, origin): (u64, PathBuf)) -> Result<(), Outcome> {
         let mut disk = self.disk.borrow_mut();
         if disk.origin.contains_key(&origin) {
@@ -276,8 +334,9 @@ pub(crate) struct FakeJournal {
     /// Le fichier « sur disque » : chaque ajout réussi y est recopié.
     pub(crate) disk: Rc<RefCell<Vec<Record>>>,
     log: Log,
-    fail_at: Option<usize>,
-    halt_after_planned: bool,
+    pub(crate) fail_at: Option<usize>,
+    /// Le processus « s'arrête » (panique) après l'ajout de cet enregistrement.
+    pub(crate) halt_after: Option<&'static str>,
 }
 
 impl FakeJournal {
@@ -287,7 +346,7 @@ impl FakeJournal {
             disk: Rc::default(),
             log: log.clone(),
             fail_at: None,
-            halt_after_planned: false,
+            halt_after: None,
         }
     }
 }
@@ -304,8 +363,8 @@ impl Journal for FakeJournal {
         let name = format!("{record:?}");
         let name = name.split([' ', '(']).next().unwrap_or_default().to_owned();
         self.log.borrow_mut().push(format!("append+sync {name}"));
-        if self.halt_after_planned && matches!(record, Record::Planned(_)) {
-            panic!("arrêt simulé après Planned");
+        if self.halt_after == Some(name.as_str()) {
+            panic!("arrêt simulé après {name}");
         }
         Ok(())
     }
@@ -459,7 +518,7 @@ fn halt_at_each_step_then_reconcile() {
         let mut store = FakeStore::new(&log, &FILES[..1]);
         let mut journal = FakeJournal::new(&log);
         match step {
-            "planned" => journal.halt_after_planned = true,
+            "planned" => journal.halt_after = Some("Planned"),
             // L'issue est écrite, puis l'arrêt survient avant `Finished`.
             "outcome" => journal.fail_at = Some(3),
             _ => store.halt_after = Some(step),

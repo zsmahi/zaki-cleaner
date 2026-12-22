@@ -62,6 +62,22 @@ pub fn open_dir_at(dir: &File, name: &OsStr) -> io::Result<File> {
     Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
+/// Crée le sous-dossier `name` du dossier ouvert `dir`, en 0700 (moins l'umask) ;
+/// `name` existant, même un lien, donne `EEXIST` : rien n'est remplacé.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+pub fn mkdir_at(dir: &File, name: &OsStr) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let name = c_name(name)?;
+    // SAFETY: `dir` est emprunté à un `File` vivant ; `name` est une chaîne C terminée
+    // par NUL qui vit jusqu'à la fin de l'appel.
+    let rc = unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Chemin réel du fichier ou dossier ouvert (`F_GETPATH`), firmlinks compris comme
 /// `realpath` : `/Users`, pas `/System/Volumes/Data/Users`.
 #[cfg(target_os = "macos")]

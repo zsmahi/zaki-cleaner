@@ -93,8 +93,11 @@ pub enum Record {
     KeptSubstitute {
         item: u64,
     },
+    /// Restauration prévue, avec l'identité lue en quarantaine juste avant : la
+    /// réconciliation reconnaît à l'origine le fichier déplacé, même modifié.
     RestorePlanned {
         item: u64,
+        identity: TargetIdentity,
     },
     /// Dossier recréé sous la racine pour une restauration.
     DirCreated {
@@ -131,7 +134,7 @@ impl Record {
             | Record::NotExecuted { item }
             | Record::Missing { item }
             | Record::KeptSubstitute { item }
-            | Record::RestorePlanned { item }
+            | Record::RestorePlanned { item, .. }
             | Record::Restored { item }
             | Record::RestoreFailed { item, .. }
             | Record::RestoreNotExecuted { item }

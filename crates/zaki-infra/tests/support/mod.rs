@@ -1,0 +1,87 @@
+//! Environnement d'essai commun : la racine, le dossier personnel et la quarantaine
+//! sont dans le dossier temporaire du test ; le reste vient du vrai système, sauf
+//! l'heure, avancée de 30 jours pour vieillir les fichiers sans attendre.
+
+#![allow(dead_code)] // chaque fichier de test n'en utilise qu'une partie
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use zaki_application::{Environment, QuarantineRefused, ScanIssue};
+use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
+
+pub struct TestEnvironment {
+    pub root: PathBuf,
+    pub home: PathBuf,
+    /// La racine est-elle encore dans la liste blanche ?
+    pub accepted: bool,
+    /// Chemins protégés de l'essai (sous-arbres) ; `None` : ceux du système.
+    pub protected: Option<Vec<PathBuf>>,
+    system: zaki_infra::SystemEnvironment,
+}
+
+impl TestEnvironment {
+    /// Racine `base/root`, dossier personnel `base/home`, quarantaine dessous.
+    pub fn new(base: &Path) -> Self {
+        Self {
+            root: base.join("root"),
+            home: base.join("home"),
+            accepted: true,
+            protected: None,
+            system: zaki_infra::SystemEnvironment::new(),
+        }
+    }
+
+    pub fn quarantine(&self) -> PathBuf {
+        self.home.join("quarantine")
+    }
+}
+
+impl Environment for TestEnvironment {
+    fn platform(&self) -> Platform {
+        self.system.platform()
+    }
+    fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
+        Ok(self.root.clone())
+    }
+    fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
+        if self.accepted {
+            vec![self.root.clone()]
+        } else {
+            Vec::new()
+        }
+    }
+    fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+        match &self.protected {
+            Some(subtrees) => ProtectedPaths::new(Vec::new(), subtrees.clone()),
+            None => self.system.protected_paths(),
+        }
+    }
+    fn now(&self) -> SystemTime {
+        self.system.now() + Duration::from_secs(30 * 24 * 60 * 60)
+    }
+    fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        Ok(self.quarantine())
+    }
+    fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        Ok(self.home.clone())
+    }
+}
+
+/// Lien de dossier : symbolique sous Unix, jonction sous Windows (sans droits
+/// d'administrateur).
+#[cfg(unix)]
+pub fn link_dir(target: &Path, link: &Path) {
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+#[cfg(windows)]
+pub fn link_dir(target: &Path, link: &Path) {
+    let output = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "mklink /J : {output:?}");
+}

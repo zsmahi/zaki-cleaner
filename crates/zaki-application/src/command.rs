@@ -266,4 +266,4 @@ fn summary(name: String, records: &[Record], store: &impl QuarantineStore) -> Ex
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

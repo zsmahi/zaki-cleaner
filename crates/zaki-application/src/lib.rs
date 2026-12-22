@@ -7,6 +7,7 @@ mod execute;
 mod plan;
 mod ports;
 mod quarantine;
+mod restore;
 mod rules;
 mod scan;
 
@@ -21,5 +22,6 @@ pub use ports::{
     QuarantineStore, QuarantineUnavailable, RootCheck,
 };
 pub use quarantine::{QuarantineRefused, validate_quarantine_dir};
+pub use restore::{RestoreRefused, RestoreReport, RestoreResult, RestoredItem, restore};
 pub use rules::{RuleError, builtin_rules, parse_rule};
 pub use scan::{IssueKind, ScanIssue, ScanReport, scan};

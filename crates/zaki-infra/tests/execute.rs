@@ -9,6 +9,9 @@ use zaki_application::{FileSystem, Outcome, QuarantineStore, RootCheck};
 use zaki_domain::{Failure, IgnoreReason, ProtectedPaths, Seen, TargetIdentity};
 use zaki_infra::{FsQuarantine, FsQuarantineStore, StdFileSystem};
 
+mod support;
+use support::link_dir;
+
 struct Bench {
     /// Absent dans le processus fils, qui travaille dans le dossier du parent.
     _dir: Option<tempfile::TempDir>,
@@ -377,68 +380,14 @@ fn target_outside_root_is_ignored() {
     }
 }
 
-#[cfg(unix)]
-fn link_dir(target: &Path, link: &Path) {
-    std::os::unix::fs::symlink(target, link).unwrap();
-}
-
-/// Jonction : le lien de dossier que Windows crée sans droits d'administrateur.
-#[cfg(windows)]
-fn link_dir(target: &Path, link: &Path) {
-    let output = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "mklink /J : {output:?}");
-}
-
 // --- Cas d'usage complet : scan, plan, puis `clean` et `list` sur une vraie
 // quarantaine, dans le dossier du test ---
-
-/// Racine et liste blanche : l'arbre du test ; dossier personnel `home`, et la
-/// quarantaine dessous ; le reste : le vrai système, sauf l'heure, avancée pour
-/// vieillir les fichiers sans attendre.
-struct TestEnvironment {
-    root: PathBuf,
-    home: PathBuf,
-    system: zaki_infra::SystemEnvironment,
-}
-
-impl zaki_application::Environment for TestEnvironment {
-    fn platform(&self) -> zaki_domain::Platform {
-        self.system.platform()
-    }
-    fn resolve(&self, _var: zaki_domain::RootVar) -> Result<PathBuf, zaki_application::ScanIssue> {
-        Ok(self.root.clone())
-    }
-    fn allowed_roots(&self, _var: zaki_domain::RootVar) -> Vec<PathBuf> {
-        vec![self.root.clone()]
-    }
-    fn protected_paths(&self) -> Result<ProtectedPaths, zaki_domain::InvalidProtectedPath> {
-        self.system.protected_paths()
-    }
-    fn now(&self) -> std::time::SystemTime {
-        self.system.now() + std::time::Duration::from_secs(30 * 24 * 60 * 60)
-    }
-    fn quarantine_dir(&self) -> Result<PathBuf, zaki_application::QuarantineRefused> {
-        Ok(self.home.join("quarantine"))
-    }
-    fn home_dir(&self) -> Result<PathBuf, zaki_application::QuarantineRefused> {
-        Ok(self.home.clone())
-    }
-}
 
 const NAMES: [&str; 3] = ["a.tmp", "b.tmp", "c.tmp"];
 
 impl Bench {
-    fn env(&self) -> TestEnvironment {
-        TestEnvironment {
-            root: self.root.clone(),
-            home: self.base.join("home"),
-            system: zaki_infra::SystemEnvironment::new(),
-        }
+    fn env(&self) -> support::TestEnvironment {
+        support::TestEnvironment::new(&self.base)
     }
 
     fn quarantine(&self) -> PathBuf {
