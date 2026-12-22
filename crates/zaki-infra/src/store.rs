@@ -632,7 +632,7 @@ pub(crate) fn volume_at(path: &Path) -> io::Result<u64> {
     Ok(sys::file_id_info(&sys::open_for_identity(path)?)?.0)
 }
 
-/// Volume et identifiant d'un dossier ouvert.
+/// Volume et identifiant d'un dossier ouvert, ou du journal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DirId {
     pub(crate) volume: u64,

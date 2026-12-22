@@ -20,6 +20,7 @@ use zaki_domain::{
 };
 
 use crate::crc32::crc32;
+use crate::store::dir_id;
 
 /// Nom du journal dans le dossier d'une exécution.
 pub const JOURNAL: &str = "journal";
@@ -54,6 +55,7 @@ pub struct JournalContent {
 #[derive(Debug)]
 pub struct JournalFile {
     file: File,
+    path: PathBuf,
     /// Longueur de la partie valide : tout ce qui suit est tronqué avant un ajout.
     valid_len: u64,
     /// Une écriture ou une synchronisation a échoué : plus aucun ajout, car la
@@ -67,11 +69,12 @@ impl JournalFile {
     pub fn create(execution_dir: &Path) -> io::Result<Self> {
         create_private_dir(execution_dir)?;
         create_private_dir(&execution_dir.join(FILES))?;
+        let path = execution_dir.join(JOURNAL);
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
-            .open(execution_dir.join(JOURNAL))?;
+            .open(&path)?;
         file.sync_all()?;
         sync_dir(execution_dir)?;
         if let Some(parent) = execution_dir.parent() {
@@ -79,6 +82,7 @@ impl JournalFile {
         }
         Ok(Self {
             file,
+            path,
             valid_len: 0,
             broken: false,
         })
@@ -86,12 +90,14 @@ impl JournalFile {
 
     /// Ouvre un journal existant pour y ajouter (réconciliation, restauration).
     pub fn open(execution_dir: &Path) -> Result<(Self, JournalContent), Unreadable> {
-        let mut file = open_journal(&execution_dir.join(JOURNAL), true)?;
+        let path = execution_dir.join(JOURNAL);
+        let mut file = open_journal(&path, true)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(Unreadable::Io)?;
         let (content, valid_len) = parse(&bytes)?;
         let journal = Self {
             file,
+            path,
             valid_len,
             broken: false,
         };
@@ -123,7 +129,11 @@ impl JournalFile {
     }
 
     fn write_line(&mut self, line: &str) -> io::Result<()> {
-        if self.file.metadata()?.len() != self.valid_len {
+        let len = self.file.metadata()?.len();
+        if len < self.valid_len {
+            return Err(io::Error::other("journal raccourci par un autre programme"));
+        }
+        if len != self.valid_len {
             self.file.set_len(self.valid_len)?; // zaki: destruction autorisée (troncature du journal)
         }
         self.file.seek(SeekFrom::Start(self.valid_len))?;
@@ -135,6 +145,21 @@ impl JournalFile {
 impl zaki_application::Journal for JournalFile {
     fn append(&mut self, record: &Record) -> io::Result<()> {
         JournalFile::append(self, record)
+    }
+
+    fn still_on_disk(&self) -> io::Result<()> {
+        let lost = |reason: &str| io::Error::other(format!("journal {reason} pendant la purge"));
+        let named = open_journal(&self.path, false).map_err(|error| match error {
+            Unreadable::Io(error) => lost(&format!("devenu illisible ({error})")),
+            _ => lost("remplacé"),
+        })?;
+        if dir_id(&named)? != dir_id(&self.file)? {
+            return Err(lost("remplacé"));
+        }
+        if self.file.metadata()?.len() != self.valid_len {
+            return Err(lost("modifié"));
+        }
+        Ok(())
     }
 }
 
@@ -177,7 +202,8 @@ fn open_journal(path: &Path, write: bool) -> Result<File, Unreadable> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        // `O_NONBLOCK` : un tube nommé mis à sa place est refusé, sans attendre.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(windows)]
     {

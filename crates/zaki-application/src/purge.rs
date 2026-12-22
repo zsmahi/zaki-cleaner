@@ -339,6 +339,10 @@ fn purge_one<S: QuarantineStore>(
             }
         }
         Ok(element) => {
+            // Sans journal, la destruction ne laisserait aucune trace.
+            if let Err(error) = journal.still_on_disk() {
+                return (PurgeResult::NotStarted, Some(error));
+            }
             let allocated = store.allocated(&element);
             let destroyed = store.purge_element(element);
             if destroyed.is_ok()

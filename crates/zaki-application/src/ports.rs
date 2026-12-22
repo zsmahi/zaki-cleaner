@@ -134,6 +134,10 @@ pub enum Inspected {
 /// rendre la main. Une erreur arrête tout.
 pub trait Journal {
     fn append(&mut self, record: &Record) -> io::Result<()>;
+    /// Une erreur : le journal sur le disque n'est plus celui qui est ouvert (effacé,
+    /// déplacé, remplacé), ou n'a plus la longueur écrite. Un ajout n'y laisserait
+    /// aucune trace.
+    fn still_on_disk(&self) -> io::Result<()>;
 }
 
 /// Pourquoi une commande ne peut pas toucher la quarantaine : code 1, rien n'est fait.

@@ -7,8 +7,8 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use zaki_application::{
-    Execution, Inspected, Journal, LockedQuarantine, Outcome, PurgeReport, Quarantine,
-    QuarantineStore, QuarantineUnavailable, RootCheck, prepare_purge, purge,
+    Execution, Inspected, Journal, LockedQuarantine, Outcome, PurgeReport, PurgeResult, PurgedItem,
+    Quarantine, QuarantineStore, QuarantineUnavailable, RootCheck, prepare_purge, purge,
 };
 use zaki_domain::{Candidate, Failure, Record, Seen, Shown, TargetIdentity};
 use zaki_infra::{
@@ -41,6 +41,8 @@ enum Halt {
     Panic,
     /// Le processus l'annonce et se bloque, jusqu'à être tué.
     Block,
+    /// Rien ne s'arrête : le journal est effacé par un autre programme.
+    LoseJournal,
 }
 
 /// La vraie quarantaine, arrêtée juste après `step`.
@@ -62,6 +64,8 @@ impl Halting {
                 println!("REACHED");
                 let _ = io::stdin().read_line(&mut String::new());
             }
+            // Fait par `HaltingStore`, qui connaît le dossier.
+            Halt::LoseJournal => {}
         }
     }
 }
@@ -108,6 +112,9 @@ impl LockedQuarantine for HaltingLocked {
 }
 
 impl Journal for HaltingJournal {
+    fn still_on_disk(&self) -> io::Result<()> {
+        self.0.still_on_disk()
+    }
     fn append(&mut self, record: &Record) -> io::Result<()> {
         self.0.append(record)?;
         match record {
@@ -187,6 +194,10 @@ impl QuarantineStore for HaltingStore {
         let element = self.0.open_for_purge(shown)?;
         if shown.item == HALTED {
             self.1.reached("opened");
+            if matches!(self.1.halt, Halt::LoseJournal) {
+                let files = self.0.path_in_quarantine(shown.item);
+                fs::remove_file(files.ancestors().nth(2).unwrap().join("journal")).unwrap();
+            }
         }
         Ok(element)
     }
@@ -306,6 +317,59 @@ fn halt_at_each_purge_step_then_reconcile() {
         assert!(halted.is_err(), "{step} jamais atteinte");
         bench.assert_reconciled_after(step);
     }
+}
+
+/// Le journal du disque n'est plus celui qui est ouvert, ou a été raccourci, pendant
+/// la question : la trace serait perdue, donc rien n'est détruit, code 3.
+#[test]
+fn journal_changed_during_question_destroys_nothing() {
+    type Change = fn(&Path);
+    let changes: [(&str, Change); 4] = [
+        ("effacé", |journal| fs::remove_file(journal).unwrap()),
+        ("déplacé", |journal| {
+            fs::rename(journal, journal.with_extension("old")).unwrap();
+        }),
+        ("remplacé par sa copie", |journal| {
+            let old = journal.with_extension("old");
+            fs::rename(journal, &old).unwrap();
+            fs::copy(&old, journal).unwrap();
+        }),
+        ("vidé", |journal| fs::write(journal, "").unwrap()),
+    ];
+    for (name, change) in changes {
+        let bench = bench();
+        let _no_spawn = support::no_spawn();
+        let env = TestEnvironment::new(&bench.base);
+        let mut prepared = prepare_purge("1", None, &env, &FsQuarantine).unwrap();
+        let approved = prepared.plan.take().unwrap().approve();
+        change(&bench.base.join("home/quarantine/1/journal"));
+        let report = purge(prepared, approved);
+        assert_eq!(
+            bench.elements(),
+            NAMES.map(|n| Some(n.to_owned())),
+            "{name}"
+        );
+        assert!(report.stopped.is_some() && report.has_failure(), "{name}");
+        let result = |item: &PurgedItem| item.result.clone();
+        let results: Vec<_> = report.items.iter().map(result).collect();
+        assert_eq!(results, vec![PurgeResult::NotStarted; 3], "{name}");
+    }
+}
+
+/// Vérifié avant chaque destruction, pas seulement la première : effacé une fois le
+/// deuxième élément ouvert, seul le premier est détruit.
+#[test]
+fn journal_lost_between_two_destructions_stops_everything() {
+    let bench = bench();
+    let _no_spawn = support::no_spawn();
+    let halting = Halting {
+        step: "opened",
+        halt: Halt::LoseJournal,
+    };
+    let report = run(&bench.base, &halting);
+    let kept = |item: usize| Some(NAMES[item].to_owned());
+    assert_eq!(bench.elements(), [None, kept(1), kept(2)]);
+    assert!(report.stopped.is_some() && report.has_failure());
 }
 
 /// Une purge interrompue n'est reprise par aucune commande : ni par la suivante, ni par

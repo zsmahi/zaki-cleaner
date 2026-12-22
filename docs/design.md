@@ -144,10 +144,12 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 | --- | --- | --- | --- |
 | À l'affichage | La dernière identité notée au journal | Autre volume ou autre identifiant | Ignoré et signalé |
 | À l'affichage | La même | Même fichier, taille ou date changée | « MODIFIÉ », purgeable |
-| Juste avant la destruction | Ce qui a été affiché | Tout écart, nombre de liens physiques compris | Ignoré et signalé |
+| Juste avant la destruction | Ce qui a été affiché | Toujours un fichier, mais tout écart, nombre de liens physiques compris | Ignoré et signalé : code 0 |
+| Juste avant la destruction | La même | Plus rien, ou un dossier, un lien ou une jonction à sa place | Échoué : code 3, comme à l'affichage |
 
 - La dernière identité notée est celle de la conservation pour un élément conservé modifié, pas celle du scan ; il est toujours affiché « MODIFIÉ ».
 - Le nombre de liens compte : si l'autre nom d'un fichier disparaît pendant la question, la purge détruirait le dernier exemplaire de ce qu'on a annoncé conservé ailleurs.
+- Ignoré veut dire : le fichier est resté en quarantaine, rien n'est perdu, et une nouvelle purge l'affichera « MODIFIÉ » ou le refusera comme autre fichier. Échoué veut dire : quelque chose demande l'attention de l'utilisateur.
 - Le verrou ne protège que contre `zaki`. C'est la seconde comparaison qui protège du reste. Rien de ce qui n'a pas été affiché n'est détruit.
 
 ### Ne jamais sortir de la quarantaine
@@ -177,8 +179,9 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 ### Déroulé, arrêt et réconciliation
 
 - Avant la première purge d'une exécution, la ligne « schéma 2 » est ajoutée et synchronisée (ADR 0005).
-- Pour chaque élément : `purge prévue` avec l'identité affichée et synchronisation du journal, dossiers vérifiés, relecture et comparaison, destruction, synchronisation de `files` (Unix), absence constatée, puis l'issue et synchronisation.
+- Pour chaque élément : `purge prévue` avec l'identité affichée et synchronisation du journal, dossiers vérifiés, relecture et comparaison, journal vérifié, destruction, synchronisation de `files` (Unix), absence constatée, puis l'issue et synchronisation.
 - Après une purge ignorée, échouée ou non exécutée, l'élément reste en quarantaine, restaurable et purgeable de nouveau, avec une nouvelle confirmation.
+- Avant chaque destruction, le journal du disque doit être celui qui est ouvert (même volume, même identifiant, un seul lien) et avoir la longueur écrite. Effacé, déplacé, remplacé ou raccourci par un autre programme, il ne garderait aucune trace : tout s'arrête, code 3. Aucune commande n'ajoute à un journal raccourci.
 - Un élément en échec n'arrête pas les autres. Si le journal ne s'écrit plus, plus rien n'est détruit. Si `files` ne se synchronise pas, ou si l'élément est encore visible après sa destruction, aucune issue n'est écrite et tout s'arrête (code 3) : la réconciliation lira le disque.
 - Après un arrêt, la purge n'est jamais reprise (ADR 0002). La réconciliation ne détruit rien et ajoute :
 

@@ -142,11 +142,11 @@ Dossier, lien ou jonction trouvé en quarantaine à la place d'un fichier : il a
 _À éviter_ : élément introuvable, élément perdu, élément modifié
 
 **Action ignorée** :
-Action non faite parce que la cible a changé depuis le scan (identité, protection, règle) ; ce n'est pas un échec.
+Action non faite parce que la cible a changé depuis le scan (identité, protection, règle) ou, pour une purge, parce que le fichier a changé depuis l'affichage mais reste en quarantaine ; ce n'est pas un échec.
 _À éviter_ : action sautée, action échouée
 
 **Action échouée** :
-Action impossible sur une cible inchangée : verrouillage, droits, autre volume, emplacement occupé, système de fichiers incapable de renommer sans écraser, erreur d'entrée-sortie.
+Action impossible sur une cible inchangée : verrouillage, droits, autre volume, emplacement occupé, système de fichiers incapable de renommer sans écraser, erreur d'entrée-sortie. Pour une purge, aussi : élément disparu de la quarantaine, ou remplacé par un substitut, depuis l'affichage.
 _À éviter_ : erreur (seul), action ignorée
 
 **Restauration** :

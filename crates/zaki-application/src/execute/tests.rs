@@ -431,6 +431,8 @@ pub(crate) struct FakeJournal {
     pub(crate) fail_at: Option<usize>,
     /// Le processus « s'arrête » (panique) après l'ajout de cet enregistrement.
     pub(crate) halt_after: Option<&'static str>,
+    /// Le journal n'est plus sur le disque.
+    pub(crate) lost: bool,
 }
 
 impl FakeJournal {
@@ -441,11 +443,20 @@ impl FakeJournal {
             log: log.clone(),
             fail_at: None,
             halt_after: None,
+            lost: false,
         }
     }
 }
 
 impl Journal for FakeJournal {
+    fn still_on_disk(&self) -> io::Result<()> {
+        self.log.borrow_mut().push("journal checked".into());
+        if self.lost {
+            return Err(io::Error::other("journal perdu"));
+        }
+        Ok(())
+    }
+
     fn append(&mut self, record: &Record) -> io::Result<()> {
         let attempt = self.records.len();
         if self.fail_at.is_some_and(|fail_at| attempt >= fail_at) {

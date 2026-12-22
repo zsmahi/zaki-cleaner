@@ -586,6 +586,9 @@ impl zaki_application::LockedQuarantine for PausingLocked {
 }
 
 impl zaki_application::Journal for PausingJournal {
+    fn still_on_disk(&self) -> std::io::Result<()> {
+        self.0.still_on_disk()
+    }
     fn append(&mut self, record: &zaki_domain::Record) -> std::io::Result<()> {
         self.0.append(record)?;
         if matches!(record, zaki_domain::Record::Planned(p) if p.item == 1) {

@@ -205,6 +205,7 @@ fn planned_purge_is_synced_before_destruction() {
         [
             "append+sync PurgePlanned",
             "open_for_purge 0",
+            "journal checked",
             "purge_element 0",
             "sync_files ",
             "identity 0",
