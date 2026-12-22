@@ -247,3 +247,5 @@ Test-Expectation ((Get-Tree $kept) -ceq $keptBefore) 'les vrais fichiers sont in
 Test-Expectation ((Get-Tree $outside) -ceq $outsideBefore) 'le dossier témoin est identique du début à la fin'
 
 Write-Host 'Essai de bout en bout réussi.'
+# Le dernier `zaki` sort en code 1, attendu : ce n'est pas le code de l'essai.
+exit 0
