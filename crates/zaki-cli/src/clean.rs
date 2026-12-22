@@ -12,8 +12,8 @@ use zaki_application::{
 use zaki_domain::{PlanRefusal, Rule};
 
 use crate::render::{
-    display_path, failure, format_size, freed, ignore_reason, reconciled, rule_error, say,
-    stopped_line, substitute, unavailable,
+    display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled, rule_error,
+    say, stopped_line, substitute, unavailable,
 };
 
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
@@ -31,12 +31,8 @@ pub fn run(
     let scanned_at = env.now();
     let report = scan(&rules, env, fs);
     if !report.issues.is_empty() {
-        // Rien n'est écarté en silence : le détail est dans `zaki scan`.
-        let count = report.issues.len();
-        let text = format!(
-            "{count} problème{} au scan : `zaki scan` donne le détail.\n",
-            if count > 1 { "s" } else { "" }
-        );
+        // Rien n'est écarté en silence : détail avant la question, comme `zaki scan`.
+        let text = format!("Problèmes au scan :\n{}", issue_lines(&report.issues));
         say(output, &text, 0);
     }
     let volume = match quarantine_volume(env, quarantine) {
@@ -44,11 +40,9 @@ pub fn run(
         Err(error) => return say(output, &format!("{}\n", unavailable(&error)), 1),
     };
     match prepare(&report, volume) {
-        Err(PrepareError::RefusedRoot) => say(
-            output,
-            "Une racine a été refusée : aucun plan. `zaki scan` donne le détail.\n",
-            1,
-        ),
+        Err(PrepareError::RefusedRoot) => {
+            say(output, "Une racine a été refusée : aucun plan.\n", 1)
+        }
         Ok(prepared) => {
             confirm_and_clean(prepared, &rules, env, quarantine, scanned_at, input, output)
         }

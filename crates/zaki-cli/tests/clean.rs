@@ -51,6 +51,33 @@ fn shows_every_file_before_confirmation() {
     assert!(output.find("a.tmp").unwrap() < question);
 }
 
+/// Les problèmes du scan sont détaillés avant la question, regroupés comme par
+/// `zaki scan` : rien n'est écarté en silence.
+#[test]
+fn scan_issues_are_detailed_before_question() {
+    let bench = bench(&TWO);
+    // L'horloge du banc a 30 jours d'avance : à 60 jours, la date est dans le futur.
+    let future = std::time::SystemTime::now() + std::time::Duration::from_secs(60 * 86_400);
+    let mut shown = Vec::new();
+    for name in ["futur-1.tmp", "futur-2.tmp"] {
+        let path = bench.env.root.join(name);
+        fs::write(&path, b"x").unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(future).unwrap();
+        shown.push(zaki_cli::render::display_path(&path));
+    }
+    let (code, output) = bench.answer("non\n");
+    assert_eq!(code, 4, "{output}");
+    let detail = format!(
+        "Problèmes au scan :\n- date dans le futur (2) : {}\n",
+        shown.join(", ")
+    );
+    let at = output.find(&detail);
+    assert!(at.is_some(), "détail absent :\n{output}");
+    assert!(at < output.find("Tapez « oui »"), "{output}");
+    assert_eq!(displayed(&output).len(), 2, "{output}");
+}
+
 #[test]
 fn displayed_plan_is_executed_plan() {
     let bench = bench(&TWO);

@@ -41,17 +41,8 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
         );
         let _ = writeln!(out, "  {}", rule.explanation);
     }
-    let groups = issue_groups(&report.issues);
-    if !groups.is_empty() {
-        let _ = writeln!(out, "\nProblèmes :");
-    }
-    for (label, (count, examples)) in groups {
-        let _ = write!(out, "- {label} ({count})");
-        if !examples.is_empty() {
-            let more = if count > examples.len() { ", …" } else { "" };
-            let _ = write!(out, " : {}{more}", examples.join(", "));
-        }
-        out.push('\n');
+    if !report.issues.is_empty() {
+        let _ = write!(out, "\nProblèmes :\n{}", issue_lines(&report.issues));
     }
     if links_unknown(report) {
         let _ = writeln!(out, "\n{LINKS_UNKNOWN}");
@@ -242,6 +233,21 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
         issues: Vec::new(),
     };
     (only_rule.findings.len(), only_rule.reclaimable_size())
+}
+
+/// Une ligne par sorte de problème : libellé, compte et premiers exemples. Même
+/// rendu pour `zaki scan` et `zaki clean`.
+pub fn issue_lines(issues: &[ScanIssue]) -> String {
+    let mut out = String::new();
+    for (label, (count, examples)) in issue_groups(issues) {
+        let _ = write!(out, "- {label} ({count})");
+        if !examples.is_empty() {
+            let more = if count > examples.len() { ", …" } else { "" };
+            let _ = write!(out, " : {}{more}", examples.join(", "));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Problèmes regroupés par libellé (ordre stable) : `(compte, exemples)`.
