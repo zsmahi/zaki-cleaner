@@ -9,8 +9,8 @@ use zaki_application::{
 use zaki_domain::ElementStatus;
 
 use crate::render::{
-    disk_space, display_path, duration, failure, format_size, reconciled, refusal, say,
-    stopped_line, substitute, unavailable,
+    disk_space, display_path, duration, format_size, reconciled, refusal, say, still_there,
+    stopped_line, substitute, unavailable, visible,
 };
 
 /// Les exécutions et l'état de leurs éléments. Code 0, 1 (refus) ou 3.
@@ -33,15 +33,14 @@ pub fn quarantine(
             Some(_) => format!("{} en quarantaine", duration(execution.days)),
             None => duration(None),
         };
-        let _ = writeln!(
-            text,
-            "Exécution {} : {since}, {}",
-            execution.name,
-            disk_space(occupied.bytes, occupied.at_least)
-        );
+        let space = match occupied.bytes {
+            0 if occupied.at_least => "place sur le disque inconnue".into(),
+            bytes => disk_space(bytes, occupied.at_least),
+        };
+        let _ = writeln!(text, "Exécution {} : {since}, {space}", execution.name);
         match &execution.elements {
             Err(reason) => {
-                let folder = display_path(&execution.folder);
+                let (reason, folder) = (visible(reason), display_path(&execution.folder));
                 let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
             }
             Ok(elements) => {
@@ -69,11 +68,17 @@ pub fn quarantine(
 fn listed(element: &ListedElement, quarantine: &impl Quarantine) -> String {
     let planned = &element.state.planned;
     let place = display_path(&element.in_quarantine);
+    // Conservé modifié : sa taille n'est plus celle du scan.
+    let size = match &element.state.status {
+        ElementStatus::InQuarantine { identity } => identity.size,
+        _ => planned.identity.size,
+    };
     let status = match &element.state.status {
         // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
         ElementStatus::InQuarantine { .. } => match quarantine.kind_of(&element.in_quarantine) {
             EntryKind::File => format!("en quarantaine ({place})"),
             EntryKind::Nothing => format!("INTROUVABLE en quarantaine ({place})"),
+            EntryKind::Unreadable => format!("ILLISIBLE en quarantaine ({place})"),
             kind => substitute(&element.in_quarantine, kind),
         },
         ElementStatus::NotMoved => "resté à sa place".into(),
@@ -93,7 +98,7 @@ fn listed(element: &ListedElement, quarantine: &impl Quarantine) -> String {
         "{}  {}  taille {}  : {status}",
         planned.item,
         display_path(&planned.origin),
-        format_size(planned.identity.size)
+        format_size(size)
     )
 }
 
@@ -141,13 +146,7 @@ fn result(
         RestoreResult::Refused => {
             "REFUSÉ : hors de toute racine acceptée ou protégé, rien n'est écrit".into()
         }
-        RestoreResult::Failed(reason) => {
-            format!(
-                "ÉCHEC, {} ; il reste en quarantaine ({})",
-                failure(reason),
-                display_path(in_quarantine)
-            )
-        }
+        RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
         RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
             substitute(in_quarantine, quarantine.kind_of(in_quarantine))

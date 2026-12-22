@@ -60,7 +60,8 @@ fn parse(args: &[OsString]) -> Option<Command> {
                 .collect::<Option<_>>()?;
             Some(match *command {
                 "purge" => Command::Purge { execution, items },
-                _ => Command::Restore { execution, items },
+                "restore" => Command::Restore { execution, items },
+                _ => return None,
             })
         }
         _ => None,

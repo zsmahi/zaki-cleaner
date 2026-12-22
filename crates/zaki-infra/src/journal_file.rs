@@ -58,6 +58,9 @@ pub struct JournalFile {
     path: PathBuf,
     /// Longueur de la partie valide : tout ce qui suit est tronqué avant un ajout.
     valid_len: u64,
+    /// Longueur du fichier à l'ouverture, puis après chaque ajout. Une autre longueur
+    /// vient d'un autre programme : rien n'est tronqué ni ajouté.
+    disk_len: u64,
     /// Une écriture ou une synchronisation a échoué : plus aucun ajout, car la
     /// longueur valide n'est plus sûre.
     broken: bool,
@@ -84,6 +87,7 @@ impl JournalFile {
             file,
             path,
             valid_len: 0,
+            disk_len: 0,
             broken: false,
         })
     }
@@ -99,6 +103,7 @@ impl JournalFile {
             file,
             path,
             valid_len,
+            disk_len: bytes.len() as u64,
             broken: false,
         };
         Ok((journal, content))
@@ -122,18 +127,20 @@ impl JournalFile {
         let line = encode_line(record);
         let written = self.write_line(&line);
         match written {
-            Ok(()) => self.valid_len += line.len() as u64,
+            Ok(()) => {
+                self.valid_len += line.len() as u64;
+                self.disk_len = self.valid_len;
+            }
             Err(_) => self.broken = true,
         }
         written
     }
 
     fn write_line(&mut self, line: &str) -> io::Result<()> {
-        let len = self.file.metadata()?.len();
-        if len < self.valid_len {
-            return Err(io::Error::other("journal raccourci par un autre programme"));
+        if self.file.metadata()?.len() != self.disk_len {
+            return Err(io::Error::other("journal modifié par un autre programme"));
         }
-        if len != self.valid_len {
+        if self.disk_len != self.valid_len {
             self.file.set_len(self.valid_len)?; // zaki: destruction autorisée (troncature du journal)
         }
         self.file.seek(SeekFrom::Start(self.valid_len))?;
@@ -156,7 +163,7 @@ impl zaki_application::Journal for JournalFile {
         if dir_id(&named)? != dir_id(&self.file)? {
             return Err(lost("remplacé"));
         }
-        if self.file.metadata()?.len() != self.valid_len {
+        if self.file.metadata()?.len() != self.disk_len {
             return Err(lost("modifié"));
         }
         Ok(())

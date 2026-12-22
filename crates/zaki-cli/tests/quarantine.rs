@@ -81,12 +81,14 @@ fn unreadable_execution_is_counted() {
     assert!(output.contains("ILLISIBLE"), "{output}");
     assert!(output.contains(&display_path(&folder)), "{output}");
     assert!(output.contains("durée inconnue"), "{output}");
+    assert!(!output.contains("disque inconnue"), "{output}");
     assert!(line(&output, "Total :").contains("200,0 Kio"), "{output}");
 
     // `files` absent : sa place est inconnue, le total n'est plus qu'un minimum.
     fs::rename(folder.join("files"), bench.base.join("ailleurs")).unwrap();
     let (code, output) = listing(&bench);
     assert_eq!(code, 3, "{output}");
+    assert!(output.contains("place sur le disque inconnue"), "{output}");
     assert!(line(&output, "Total :").contains("au moins"), "{output}");
 }
 
@@ -114,15 +116,14 @@ fn unexpected_file_in_files_is_reported() {
     assert_eq!(output.matches("INATTENDU").count(), 4, "{output}");
 }
 
-/// L'exécution 1 a un substitut conservé, un dossier, à l'élément 0.
-fn with_substitute(bench: &Bench) -> PathBuf {
+/// L'exécution 1 a un dossier à la place de l'élément 0, dont l'issue est `outcome`.
+fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
     let root = bench.env.quarantine();
-    fs::create_dir_all(&root).unwrap();
+    let mut builder = fs::DirBuilder::new();
+    // Un dossier ouvert au groupe ferait refuser la quarantaine.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(&root).unwrap();
     let mut journal = JournalFile::create(&root.join("1")).unwrap();
     let now = SystemTime::now();
     for record in [
@@ -144,7 +145,7 @@ fn with_substitute(bench: &Bench) -> PathBuf {
             rule_id: RuleId("temp.user".into()),
             rule_version: 1,
         }),
-        Record::KeptSubstitute { item: 0 },
+        outcome,
         Record::Finished,
     ] {
         journal.append(&record).unwrap();
@@ -157,7 +158,7 @@ fn with_substitute(bench: &Bench) -> PathBuf {
 #[test]
 fn substitute_is_described_then_removed() {
     let bench = bench(&[]);
-    let place = with_substitute(&bench);
+    let place = with_directory(&bench, Record::KeptSubstitute { item: 0 });
     let (_, output) = listing(&bench);
     let shown = line(&output, "  0  ");
     assert!(shown.contains("SUBSTITUT CONSERVÉ"), "{output}");
@@ -195,6 +196,36 @@ fn listing_shows_what_the_disk_holds() {
         line(&output, "  1  ").contains("vérifiez son contenu"),
         "{output}"
     );
+}
+
+/// Conservé modifié : sa taille en quarantaine, pas celle du scan (10 octets).
+#[test]
+fn kept_modified_shows_its_size_in_quarantine() {
+    let bench = bench(&[]);
+    let identity = TargetIdentity {
+        volume: 1,
+        file: 1,
+        size: 14,
+        modified: SystemTime::UNIX_EPOCH,
+    };
+    with_directory(&bench, Record::KeptModified { item: 0, identity });
+    let (_, output) = listing(&bench);
+    assert!(line(&output, "  0  ").contains("taille 14 o"), "{output}");
+}
+
+/// Noté en quarantaine, devenu un dossier : la restauration dit ce que c'est.
+#[test]
+fn restore_describes_a_substitute() {
+    let bench = bench(&TWO);
+    assert_eq!(bench.answer("oui\n").0, 0);
+    let place = files(&bench, "1").join("0");
+    fs::rename(&place, bench.base.join("ailleurs")).unwrap();
+    fs::create_dir(&place).unwrap();
+    let mut output = Vec::new();
+    let code = run("1", Some(&[0]), &bench.env, &FsQuarantine, &mut output);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(code, 3, "{output}");
+    assert!(output.contains("vérifiez son contenu"), "{output}");
 }
 
 #[test]

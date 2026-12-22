@@ -172,7 +172,7 @@ fn lock_is_held_until_purge_ends() {
     approve_and_purge(prepared);
     assert_eq!(count(&log, "lock"), 1, "pris une seule fois");
     assert_eq!(log.borrow().last().map(String::as_str), Some("unlock"));
-    let last = log.borrow()[log.borrow().len() - 2].clone();
+    let last = log.borrow()[log.borrow().len() - 3].clone();
     assert_eq!(last, "append+sync Purged");
 }
 
@@ -210,6 +210,7 @@ fn planned_purge_is_synced_before_destruction() {
             "sync_files ",
             "identity 0",
             "append+sync Purged",
+            "journal checked",
             "unlock",
         ]
     );
@@ -292,6 +293,32 @@ fn still_visible_after_destruction_writes_no_outcome() {
     let (quarantine, _) = three(&log);
     quarantine.purge_fault.set(PurgeFault::StillVisible(0));
     assert_undecided(&quarantine, &log, 1);
+}
+
+/// Refusé par le système, et pourtant plus rien : ni purgé, ni toujours là.
+#[test]
+fn refused_but_gone_writes_no_outcome() {
+    let log = Log::default();
+    let (quarantine, _) = three(&log);
+    quarantine.purge_fault.set(PurgeFault::RefusedButGone(0));
+    assert_undecided(&quarantine, &log, 1);
+}
+
+/// Illisible à l'affichage : hors du plan, code 3 ; les autres sont purgés.
+#[test]
+fn unreadable_at_display_is_never_in_the_plan() {
+    let log = Log::default();
+    let (quarantine, disk) = three(&log);
+    quarantine.purge_fault.set(PurgeFault::Unreadable(1));
+    let prepared = prepare(&&quarantine, None).unwrap();
+    assert!(matches!(
+        excluded(&prepared)[..],
+        [(1, NotPurgeable::Unreadable(_))]
+    ));
+    assert!(prepared.has_failure());
+    let report = approve_and_purge(prepared);
+    assert_eq!(results(&report), [purged(1), purged(3)]);
+    assert!(disk.borrow().quarantine.contains_key(&1));
 }
 
 #[test]

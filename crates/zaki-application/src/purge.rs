@@ -109,7 +109,8 @@ pub struct PurgeReport {
     pub excluded: Vec<ExcludedItem>,
     pub items: Vec<PurgedItem>,
     explicit: bool,
-    /// Journal non écrit, dossiers non synchronisés, déplacés ou illisibles, ou élément
+    /// Journal non écrit, effacé ou remplacé sur le disque, dossiers non synchronisés,
+    /// déplacés ou illisibles, ou élément
     /// encore visible après sa destruction : tout s'est arrêté là.
     pub stopped: Option<String>,
 }
@@ -293,7 +294,7 @@ pub fn purge<Q: Quarantine>(prepared: PreparedPurge<Q>, approved: ApprovedPurge)
 }
 
 /// Un élément : son issue, et l'erreur qui arrête tout s'il y en a. Prévu et
-/// synchronisé, relu et comparé, détruit, dossier synchronisé, absence constatée, puis
+/// synchronisé, relu et comparé, journal vérifié sur le disque, détruit, dossier synchronisé, absence constatée, puis
 /// issue synchronisée.
 fn purge_one<S: QuarantineStore>(
     shown: &Shown,
@@ -375,7 +376,11 @@ fn purge_one<S: QuarantineStore>(
             }
         }
     };
-    (result, journal.append(&record).err())
+    // Écrite dans un journal effacé entre-temps, l'issue serait perdue : tout s'arrête.
+    let written = journal
+        .append(&record)
+        .and_then(|()| journal.still_on_disk());
+    (result, written.err())
 }
 
 #[cfg(test)]

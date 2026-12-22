@@ -11,8 +11,8 @@ use zaki_application::{
 use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan};
 
 use crate::render::{
-    approved, disk_space, display_path, failure, format_size, freed, ignore_reason, reconciled,
-    refusal, say, stopped_line, substitute,
+    approved, disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal,
+    say, still_there, stopped_line, substitute, visible,
 };
 
 /// Code 0, 1 (refus), 3 (échec) ou 4 (abandon). Le verrou est tenu pendant la question.
@@ -64,7 +64,7 @@ pub fn run(
     let report = purge(prepared, plan.approve());
     let mut text = format!("\nExécution {execution} :\n");
     for item in &report.items {
-        let _ = writeln!(text, "  {}", purged(item));
+        let _ = writeln!(text, "  {}", purged(item, quarantine));
     }
     if let Some(stopped) = &report.stopped {
         text.push_str(&stopped_line(stopped));
@@ -142,13 +142,12 @@ fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> String {
             "restauré, pas en quarantaine".into()
         }
         NotPurgeable::NotInQuarantine(_) => "pas en quarantaine : resté à sa place".into(),
-        NotPurgeable::Unreadable(error) => format!("ÉCHEC, disque illisible : {error}"),
+        NotPurgeable::Unreadable(error) => format!("ÉCHEC, disque illisible : {}", visible(error)),
     };
     format!("{}  {} : {reason}", item.item, display_path(&item.origin))
 }
 
-fn purged(item: &PurgedItem) -> String {
-    let place = display_path(&item.in_quarantine);
+fn purged(item: &PurgedItem, quarantine: &impl Quarantine) -> String {
     let result = match &item.result {
         PurgeResult::Purged { links: 2.., .. } => {
             "purgé, aucun espace libéré : un autre lien physique garde le contenu".into()
@@ -158,10 +157,11 @@ fn purged(item: &PurgedItem) -> String {
         } => "purgé, place sur le disque inconnue, non comptée".into(),
         PurgeResult::Purged { .. } => "purgé".into(),
         PurgeResult::Ignored(reason) => format!(
-            "ignoré, {} depuis l'affichage ; il reste en quarantaine ({place})",
-            ignore_reason(*reason)
+            "ignoré, {} depuis l'affichage ; il reste en quarantaine ({})",
+            ignore_reason(*reason),
+            display_path(&item.in_quarantine)
         ),
-        PurgeResult::Failed(reason) => format!("ÉCHEC, {} ({place})", failure(reason)),
+        PurgeResult::Failed(reason) => still_there(reason, &item.in_quarantine, quarantine),
         PurgeResult::Undecided => "issue inconnue : en attente de réconciliation".into(),
         PurgeResult::NotStarted => "non traité".into(),
     };

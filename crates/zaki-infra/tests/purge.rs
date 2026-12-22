@@ -131,6 +131,8 @@ fn assert_witness_survives(bench: &Bench) {
 /// d'un élément n'y prouve rien, et rien n'en sort.
 fn assert_nothing_concluded(bench: &Bench, store: &FsQuarantineStore) {
     assert!(store.seen_in_quarantine(1).is_err());
+    assert!(store.inspect(1).is_err());
+    assert!(store.inspect(2).is_err());
     let check = RootCheck {
         root: bench.base.clone(),
         protected: ProtectedPaths::new(vec![], vec![]).unwrap(),

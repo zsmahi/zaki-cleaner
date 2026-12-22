@@ -142,7 +142,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
             .map(|finding| JsonFinding {
                 rule_id: &finding.rule_id.0,
                 rule_version: finding.rule_version,
-                path: display_path(&finding.path),
+                path: plain_path(&finding.path),
                 size: finding.identity.size,
                 modified_unix_seconds: unix_seconds(finding.identity.modified),
                 link_count: finding.link_count,
@@ -155,7 +155,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                 let (kind, detail) = issue_id(&issue.kind);
                 JsonIssue {
                     kind,
-                    path: issue.path.as_deref().map(display_path),
+                    path: issue.path.as_deref().map(plain_path),
                     detail,
                 }
             })
@@ -169,6 +169,28 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
 pub fn display_path(path: &Path) -> String {
+    visible(&plain_path(path))
+}
+
+/// Le texte, ses caractères invisibles écrits `\u{…}` : un nom de fichier ou un journal ne
+/// peut ni effacer ou forger une ligne du rapport, ni en inverser le sens de lecture.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = c.is_control()
+            || matches!(c, '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}' | '\u{FEFF}');
+        if hidden {
+            shown.extend(c.escape_unicode());
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
+/// Comme `display_path`, sans rien échapper : JSON, qui a son propre échappement.
+fn plain_path(path: &Path) -> String {
     let text = path.to_string_lossy();
     if cfg!(windows) {
         if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
@@ -196,7 +218,7 @@ fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
         IssueKind::RootNotAllowed => ("root_not_allowed", None),
         IssueKind::ProtectedRoot => ("protected_root", None),
         IssueKind::InvalidProtectedPath(entry) => {
-            ("invalid_protected_path", Some(display_path(&entry.0)))
+            ("invalid_protected_path", Some(plain_path(&entry.0)))
         }
         IssueKind::UnresolvedRoot => ("unresolved_root", None),
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => ("future_timestamp", None),
@@ -323,7 +345,7 @@ pub fn say(output: &mut dyn std::io::Write, text: &str, code: u8) -> u8 {
 /// `None` : dossier, type inconnu, ou chemin qui ne s'écrit pas fidèlement.
 pub fn removal_command(path: &Path, kind: EntryKind) -> Option<String> {
     let link = matches!(kind, EntryKind::DirectoryLink | EntryKind::FileLink);
-    let faithful = path.to_str()?.chars().all(|c| !c.is_control());
+    let faithful = path.to_str().is_some_and(|text| visible(text) == text);
     if !link || !faithful {
         return None;
     }
@@ -393,11 +415,25 @@ pub fn substitute(in_quarantine: &Path, kind: EntryKind) -> String {
     )
 }
 
+/// `reason`, dit d'un élément resté en quarantaine ; si le disque y montre un dossier ou
+/// un lien, ce que c'est et comment le retirer.
+pub fn still_there(reason: &Failure, in_quarantine: &Path, quarantine: &impl Quarantine) -> String {
+    let kind = quarantine.kind_of(in_quarantine);
+    let place = match kind {
+        EntryKind::Nothing | EntryKind::File | EntryKind::Unreadable => {
+            format!("({})", display_path(in_quarantine))
+        }
+        _ => format!(": {}", substitute(in_quarantine, kind)),
+    };
+    format!("ÉCHEC, {} {place}", failure(reason))
+}
+
 pub fn stopped_line(stopped: &str) -> String {
+    let stopped = visible(stopped);
     format!("ARRÊT : {stopped}. La suite n'a pas été traitée.\n")
 }
 
-/// L'espace libéré, toujours nul en v0.2 : dit en toutes lettres.
+/// L'espace libéré : nul, il est dit en toutes lettres.
 pub fn freed(bytes: u64) -> String {
     if bytes == 0 {
         "0 octet".into()
@@ -413,7 +449,7 @@ pub fn failure(failure: &Failure) -> String {
         Failure::OtherVolume => "autre volume".into(),
         Failure::Occupied => "emplacement occupé".into(),
         Failure::Unsupported => "renommage sans écrasement non pris en charge".into(),
-        Failure::Io(detail) => format!("erreur d'entrée-sortie : {detail}"),
+        Failure::Io(detail) => format!("erreur d'entrée-sortie : {}", visible(detail)),
     }
 }
 
@@ -432,6 +468,7 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
         ExecutionRefused::Unavailable(error) => unavailable(error),
         ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
         ExecutionRefused::Unreadable(reason) => {
+            let reason = visible(reason);
             format!(
                 "Exécution illisible, rien n'est fait : {reason}. Son dossier : zaki quarantine"
             )
@@ -465,7 +502,9 @@ pub fn unavailable(error: &QuarantineUnavailable) -> String {
         QuarantineUnavailable::Locked => {
             "La quarantaine est utilisée par une autre commande zaki.".into()
         }
-        QuarantineUnavailable::Io(detail) => format!("Quarantaine inaccessible : {detail}"),
+        QuarantineUnavailable::Io(detail) => {
+            format!("Quarantaine inaccessible : {}", visible(detail))
+        }
         QuarantineUnavailable::Refused(refused) => {
             let (why, path) = match refused {
                 QuarantineRefused::Unresolved => {
@@ -482,7 +521,11 @@ pub fn unavailable(error: &QuarantineUnavailable) -> String {
                 }
                 QuarantineRefused::OpenToOthers(path) => ("ouverte au groupe ou aux autres", path),
                 QuarantineRefused::Io(path, detail) => {
-                    return format!("Quarantaine refusée ({}) : {detail}", display_path(path));
+                    return format!(
+                        "Quarantaine refusée ({}) : {}",
+                        display_path(path),
+                        visible(detail)
+                    );
                 }
             };
             format!("Quarantaine refusée, {why} : {}", display_path(path))
@@ -570,9 +613,13 @@ fn reconcile_error(error: &ReconcileError) -> String {
             "journal incohérent (enregistrement {})",
             inconsistent.record + 1
         ),
-        ReconcileError::Journal(error) => format!("journal non écrit : {error}"),
-        ReconcileError::Read(error) => format!("disque illisible : {error}"),
-        ReconcileError::Unreadable(reason) => format!("journal illisible : {reason}"),
+        ReconcileError::Journal(error) => {
+            format!("journal non écrit : {}", visible(&error.to_string()))
+        }
+        ReconcileError::Read(error) => {
+            format!("disque illisible : {}", visible(&error.to_string()))
+        }
+        ReconcileError::Unreadable(reason) => format!("journal illisible : {}", visible(reason)),
     }
 }
 

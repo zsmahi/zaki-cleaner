@@ -65,7 +65,7 @@ impl Halting {
                 println!("REACHED");
                 let _ = io::stdin().read_line(&mut String::new());
             }
-            // Fait par `HaltingStore`, qui connaît le dossier.
+            // Fait par `HaltingStore::lose_journal`, qui connaît le dossier.
             Halt::LoseJournal => {}
         }
     }
@@ -135,6 +135,13 @@ impl Journal for HaltingJournal {
 }
 
 impl HaltingStore {
+    fn lose_journal(&self, step: &str) {
+        if matches!(self.1.halt, Halt::LoseJournal) && step == self.1.step {
+            let element = self.0.path_in_quarantine(HALTED);
+            fs::remove_file(element.ancestors().nth(2).unwrap().join("journal")).unwrap();
+        }
+    }
+
     /// L'élément `HALTED` n'est plus là : l'étape le concerne.
     fn reached_once_gone(&self, step: &str) {
         let gone = |item| matches!(self.0.seen_in_quarantine(item), Ok(Seen::Nothing));
@@ -201,10 +208,7 @@ impl QuarantineStore for HaltingStore {
         let element = self.0.open_for_purge(shown)?;
         if shown.item == HALTED {
             self.1.reached("opened");
-            if matches!(self.1.halt, Halt::LoseJournal) {
-                let files = self.0.path_in_quarantine(shown.item);
-                fs::remove_file(files.ancestors().nth(2).unwrap().join("journal")).unwrap();
-            }
+            self.lose_journal("opened");
         }
         Ok(element)
     }
@@ -213,6 +217,7 @@ impl QuarantineStore for HaltingStore {
     }
     fn purge_element(&self, element: ElementToDestroy<'_>) -> Result<(), Failure> {
         self.0.purge_element(element)?;
+        self.lose_journal("destroyed");
         self.reached_once_gone("destroyed");
         Ok(())
     }
@@ -331,7 +336,12 @@ fn halt_at_each_purge_step_then_reconcile() {
 #[test]
 fn journal_changed_during_question_destroys_nothing() {
     type Change = fn(&Path);
-    let changes: [(&str, Change); 4] = [
+    let changes: [(&str, Change); 5] = [
+        ("rallongé", |journal| {
+            let mut options = fs::File::options();
+            let mut file = options.append(true).open(journal).unwrap();
+            io::Write::write_all(&mut file, b"autre").unwrap();
+        }),
         ("effacé", |journal| fs::remove_file(journal).unwrap()),
         ("déplacé", |journal| {
             fs::rename(journal, journal.with_extension("old")).unwrap();
@@ -376,6 +386,24 @@ fn journal_lost_between_two_destructions_stops_everything() {
     let report = run(&bench.base, &halting);
     let kept = |item: usize| Some(NAMES[item].to_owned());
     assert_eq!(bench.elements(), [None, kept(1), kept(2)]);
+    assert!(report.stopped.is_some() && report.has_failure());
+}
+
+/// Effacé une fois le dernier élément détruit : aucune trace ne reste, et le rapport ne
+/// dit pas que tout va bien.
+#[test]
+fn journal_lost_after_last_destruction_is_a_failure() {
+    let bench = bench();
+    let _no_spawn = support::no_spawn();
+    let halting = Halting {
+        step: "destroyed",
+        halt: Halt::LoseJournal,
+    };
+    let env = TestEnvironment::new(&bench.base);
+    let mut prepared = prepare_purge("1", Some(&[HALTED]), &env, &halting).unwrap();
+    let approved = prepared.plan.take().unwrap().approve();
+    let report = purge(prepared, approved);
+    assert_eq!(bench.elements()[HALTED as usize], None);
     assert!(report.stopped.is_some() && report.has_failure());
 }
 

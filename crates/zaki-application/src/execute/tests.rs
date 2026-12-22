@@ -131,6 +131,10 @@ pub(crate) enum PurgeFault {
     Refused(u64),
     /// Le système dit l'avoir détruit, il est encore là.
     StillVisible(u64),
+    /// Le système dit avoir échoué, mais il n'est plus là.
+    RefusedButGone(u64),
+    /// Le disque ne se lit pas à l'affichage.
+    Unreadable(u64),
     /// Les dossiers sont déplacés avant son ouverture.
     MovedBefore(u64),
     /// Les dossiers sont déplacés après sa destruction.
@@ -356,6 +360,9 @@ impl QuarantineStore for FakeStore {
 
     fn inspect(&self, item: u64) -> io::Result<Inspected> {
         self.log.borrow_mut().push(format!("inspect {item}"));
+        if self.purge_fault == PurgeFault::Unreadable(item) {
+            return Err(io::Error::other("lecture refusée"));
+        }
         let disk = self.disk.borrow();
         Ok(match disk.quarantine.get(&item) {
             Some(identity) => Inspected::File {
@@ -405,6 +412,9 @@ impl QuarantineStore for FakeStore {
             self.moved.set(true);
         }
         self.step("purge_element", item);
+        if self.purge_fault == PurgeFault::RefusedButGone(item) {
+            return Err(Failure::PermissionDenied);
+        }
         Ok(())
     }
     fn sync_files(&self) -> io::Result<()> {

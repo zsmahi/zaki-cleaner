@@ -178,8 +178,10 @@ fn display_failure_purges_nothing() {
     let bench = cleaned(&TWO);
     let (journal, files) = (journal_bytes(&bench), elements(&bench));
     let env = &bench.env;
-    let code = run("1", None, env, &FsQuarantine, &mut NeverRead, &mut Closed);
+    let mut input = Cursor::new(b"purger\n");
+    let code = run("1", None, env, &FsQuarantine, &mut input, &mut Closed);
     assert_eq!(code, 1);
+    assert_eq!(input.position(), 0, "rien n'est lu");
     assert_eq!(journal_bytes(&bench), journal);
     assert_eq!(elements(&bench), files);
 }
@@ -218,6 +220,59 @@ fn modified_hard_link_and_substitute_are_announced_before_question() {
     let line = after.lines().find(|l| l.starts_with("  1  ")).unwrap();
     assert!(line.contains("aucun espace libéré"), "{output}");
     assert_labelled(&output);
+}
+
+/// Une entrée qui change le disque au moment où la réponse est lue.
+struct During<F: FnMut()>(F, &'static [u8]);
+
+impl<F: FnMut()> Read for During<F> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.1.read(buffer)
+    }
+}
+
+impl<F: FnMut()> BufRead for During<F> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        (self.0)();
+        Ok(self.1)
+    }
+    fn consume(&mut self, read: usize) {
+        self.1.consume(read);
+    }
+}
+
+#[test]
+fn substitute_set_during_question_is_described() {
+    let bench = cleaned(&TWO);
+    let place = element(&bench, 0);
+    let swap = || {
+        if place.is_file() {
+            fs::rename(&place, bench.base.join("ailleurs")).unwrap();
+            fs::create_dir(&place).unwrap();
+        }
+    };
+    let (code, output) = purge_with(&bench, None, &mut During(swap, b"purger\n"));
+    assert_eq!(code, 3, "{output}");
+    let after = &output[position(&output, QUESTION)..];
+    assert!(after.contains("vérifiez son contenu"), "{output}");
+    assert!(place.is_dir());
+}
+
+/// Un nom ne peut ni effacer sa ligne, ni en forger une, ni inverser le texte : tout ce
+/// qui est affiché avant « purger » se voit.
+#[test]
+fn hidden_characters_are_shown() {
+    let shown = display_path(std::path::Path::new(
+        "/a\r\n\u{1b}[2K\u{9b}\u{202e}\u{2028}é/b",
+    ));
+    assert_eq!(shown, r"/a\u{d}\u{a}\u{1b}[2K\u{9b}\u{202e}\u{2028}é/b");
+    #[cfg(unix)]
+    {
+        let bench = cleaned(&[("a\r\u{1b}[2K.tmp", b"0123456789")]);
+        let (_, output) = purge(&bench, None, "non\n");
+        assert!(!output.contains(['\r', '\u{1b}']), "{output:?}");
+        assert!(output.contains(r"a\u{d}\u{1b}[2K.tmp"), "{output:?}");
+    }
 }
 
 #[test]
