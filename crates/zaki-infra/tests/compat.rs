@@ -1,12 +1,14 @@
 //! Compatibilité avec un journal réel de la v0.2.0, produit par le code du tag sur un
 //! runner jetable (`fixtures/v0.2.0`), un par encodage de chemin. Ses éléments : 0
 //! réussi, 1 ignoré, 2 restauré (dossier recréé), 3 conservé modifié.
+//!
+//! Tout se passe dans un dossier `tempfile` créé par chaque test.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use zaki_application::{RestoreResult, restore};
+use zaki_application::{PurgeResult, RestoreResult, prepare_purge, purge, restore};
 use zaki_domain::{Candidate, ElementStatus, Record, TargetIdentity, element_states};
 use zaki_infra::{FsQuarantine, JournalFile, identity};
 
@@ -187,4 +189,36 @@ fn v0_2_0_journal_is_restored() {
     assert!(!report.has_failure());
     assert_eq!(fs::read(env.root.join("a.tmp")).unwrap(), CONTENTS[0].1);
     assert_eq!(fs::read(env.root.join("z.tmp")).unwrap(), CONTENTS[1].1);
+}
+
+#[test]
+fn v0_2_0_journal_is_purged() {
+    let Bench { _dir, env } = bench();
+    let mut prepared = prepare_purge("1", None, &env, &FsQuarantine).unwrap();
+    let plan = prepared.plan.take().unwrap();
+    let shown: Vec<_> = plan
+        .entries()
+        .iter()
+        .map(|entry| (entry.shown.item, entry.modified))
+        .collect();
+    assert_eq!(shown, [(0, false), (3, true)]);
+    assert!(prepared.excluded.is_empty());
+    let report = purge(prepared, plan.approve());
+    assert!(!report.has_failure(), "{report:?}");
+    for item in &report.items {
+        assert!(matches!(item.result, PurgeResult::Purged { links: 1, .. }));
+    }
+    let execution = env.quarantine().join("1");
+    assert_eq!(fs::read_dir(execution.join("files")).unwrap().count(), 0);
+
+    // L'en-tête et les lignes d'origine n'ont pas changé ; le schéma 2 est ajouté.
+    let records = JournalFile::read(&execution).unwrap().records;
+    assert!(matches!(&records[0], Record::Header(header) if header.schema == 1));
+    assert_eq!(records[13], Record::SchemaRaised);
+    assert_eq!(records.len(), 18);
+    let states = element_states(&records).unwrap();
+    assert_eq!(
+        states[3].status,
+        ElementStatus::Purged { found_gone: false }
+    );
 }
