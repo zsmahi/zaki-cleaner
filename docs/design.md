@@ -127,7 +127,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 `zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.2.3 ; un plan de nettoyage qui contient une suppression reste refusé.
 
-**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément affiché, confirmé par « purger », relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
+**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger », relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
 
 ### Sélection et confirmation
 
@@ -150,7 +150,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 - La dernière identité notée est celle de la conservation pour un élément conservé modifié, pas celle du scan ; il est toujours affiché « MODIFIÉ ».
 - Le nombre de liens compte : si l'autre nom d'un fichier disparaît pendant la question, la purge détruirait le dernier exemplaire de ce qu'on a annoncé conservé ailleurs.
 - Ignoré veut dire : le fichier est resté en quarantaine, rien n'est perdu, et une nouvelle purge l'affichera « MODIFIÉ » ou le refusera comme autre fichier. Échoué veut dire : quelque chose demande l'attention de l'utilisateur.
-- Le verrou ne protège que contre `zaki`. C'est la seconde comparaison qui protège du reste. Rien de ce qui n'a pas été affiché n'est détruit.
+- Le verrou ne protège que contre `zaki`. C'est la seconde comparaison qui protège du reste. Rien n'est détruit hors du plan montré à l'utilisateur.
 
 ### Ne jamais sortir de la quarantaine
 

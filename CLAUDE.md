@@ -9,8 +9,9 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Règles non négociables
 - v0.2.1 : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule
-  destruction est celle d'un élément affiché, confirmé par « purger », relu juste avant et
-  inchangé : un fichier à la fois, jamais un dossier. Elle n'existe que dans
+  destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec
+  sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; confirmé par
+  « purger », relu juste avant et inchangé : un fichier à la fois, jamais un dossier. Elle n'existe que dans
   `zaki-infra/src/destroy.rs` (test `destruction_only_in_purge`). Aucune élévation de privilèges.
   Un original ne quitte sa place que par un renommage sans écrasement vers la quarantaine,
   sur le même volume ; une restauration n'écrase jamais rien. Seule troncature : celle du journal.

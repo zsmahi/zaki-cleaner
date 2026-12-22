@@ -112,7 +112,7 @@ Destruction définitive de fichiers en quarantaine, un par un, après affichage 
 _À éviter_ : vidage, nettoyage final
 
 **Plan de purge** :
-Sélection immuable d'éléments en quarantaine d'une même exécution, tels qu'ils ont été affichés ; rien d'autre n'est détruit.
+Sélection immuable d'éléments en quarantaine d'une même exécution, montrée à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; rien d'autre n'est détruit.
 _En code_ : `PurgePlan`
 _À éviter_ : liste de purge, plan de suppression
 
