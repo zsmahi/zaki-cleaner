@@ -13,6 +13,8 @@ use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 pub struct TestEnvironment {
     pub root: PathBuf,
     pub home: PathBuf,
+    /// Caches de l'essai ; vide par défaut : absents. Jamais ceux du système.
+    pub caches: zaki_infra::CacheRoots,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -22,6 +24,7 @@ impl TestEnvironment {
         Self {
             root: base.join("root"),
             home: base.join("home"),
+            caches: zaki_infra::CacheRoots::default(),
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -35,11 +38,17 @@ impl Environment for TestEnvironment {
     fn platform(&self) -> Platform {
         self.system.platform()
     }
-    fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
-        Ok(self.root.clone())
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        match var {
+            RootVar::UserTemp => Ok(self.root.clone()),
+            cache => self.caches.resolve(cache),
+        }
     }
-    fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
-        vec![self.root.clone()]
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        match var {
+            RootVar::UserTemp => vec![self.root.clone()],
+            cache => self.caches.allowed(cache).into_iter().collect(),
+        }
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         self.system.protected_paths()

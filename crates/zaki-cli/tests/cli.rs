@@ -1,4 +1,7 @@
 //! Tests du binaire `zaki`. Chaque test n'écrit que dans son dossier `tempfile`.
+//!
+//! Sous Windows, le vrai binaire parcourt les vrais caches de développement : ces
+//! tests y sont ignorés, et la CI les lance sur son runner jetable (`--include-ignored`).
 
 #![forbid(unsafe_code)]
 
@@ -34,6 +37,7 @@ fn assert_usage(output: &Output) {
 /// des arguments ; les cas plus proches d'une vraie commande sont éprouvés sur
 /// l'analyseur seul (`arguments_are_exact`), jamais sur le vrai système.
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn unknown_command_prints_usage() {
     let dir = tempfile::tempdir().unwrap();
     for list in [
@@ -52,6 +56,7 @@ fn unknown_command_prints_usage() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn non_unicode_argument_prints_usage() {
     let dir = tempfile::tempdir().unwrap();
     #[cfg(unix)]
@@ -106,6 +111,7 @@ fn old_tree(dir: &Path) {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn refuses_unlisted_temp() {
     let dir = tempfile::tempdir().unwrap();
     old_tree(dir.path());
@@ -145,6 +151,7 @@ fn findings_under(stdout: &[u8], dir: &Path) -> Vec<String> {
 /// sont de vrais constats, listés à l'identique par deux exécutions.
 /// Échoue si `TMP`, `TEMP` ou `TMPDIR` sont redirigés (session Bureau à distance comprise).
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn scan_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     old_tree(dir.path());
@@ -169,6 +176,7 @@ fn scan_changes_nothing() {
 /// Une seule variable redirigée, celle que lit le système : `TMP` sous Windows,
 /// `TMPDIR` sous Unix. Refus et code 1, sans parcours.
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn refuses_single_redirected_variable() {
     let dir = tempfile::tempdir().unwrap();
     old_tree(dir.path());
@@ -187,6 +195,7 @@ fn refuses_single_redirected_variable() {
 /// Dossier redirigé : le vrai dossier temporaire change entre deux exécutions
 /// (tests en parallèle), celui du test non.
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn same_output_twice() {
     let dir = tempfile::tempdir().unwrap();
     old_tree(dir.path());

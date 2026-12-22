@@ -1,0 +1,197 @@
+//! Racines fixes des caches de développement (plan v0.2.2, section 2).
+//!
+//! La base vient de Windows, la fin du chemin est écrite ici. Seule la base est
+//! canonisée : chaque dossier suivant est vérifié et ne doit pas être un lien. Une
+//! variable d'environnement ne donne jamais une racine ; elle peut seulement écarter
+//! la règle, quand l'outil range son cache ailleurs.
+//!
+//! Tout est donné en entrée (bases, variables), pour être éprouvé dans un dossier
+//! temporaire sans toucher à l'environnement du test.
+
+use std::ffi::OsString;
+use std::fs::{self, Metadata};
+use std::io;
+use std::path::{Path, PathBuf};
+
+use zaki_application::{IssueKind, ScanIssue, SkipReason};
+use zaki_domain::{RootVar, is_within};
+
+use crate::env::canonical_ancestor;
+
+/// `(nom, fin de chemin que l'outil ajoute à sa valeur)`.
+type Variable = (&'static str, &'static [&'static str]);
+
+/// Où se trouve un cache, et ce qui le déplace. L'outil lit la première variable
+/// définie et non vide ; les suivantes ne comptent alors plus.
+struct Cache<'a> {
+    base: Option<&'a Path>,
+    folders: &'static [&'static str],
+    variables: &'static [Variable],
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CacheRoots {
+    /// `AppData\Local`.
+    pub local: Option<PathBuf>,
+    /// `AppData\Roaming`.
+    pub roaming: Option<PathBuf>,
+    /// Variables d'environnement, noms comparés sans la casse comme sous Windows.
+    pub variables: Vec<(OsString, OsString)>,
+}
+
+impl CacheRoots {
+    /// Dossiers donnés par Windows, jamais par une variable ; ailleurs, aucun cache.
+    pub fn system() -> Self {
+        if !cfg!(windows) {
+            return Self::default();
+        }
+        Self {
+            local: dirs::data_local_dir(),
+            roaming: dirs::data_dir(),
+            variables: std::env::vars_os().collect(),
+        }
+    }
+
+    /// Racine du cache sous sa forme réelle, ou la raison d'écarter sa règle.
+    pub fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        let skipped = |path, reason| ScanIssue {
+            path,
+            kind: IssueKind::Skipped(reason),
+        };
+        let Some((cache, base)) = self.located(var) else {
+            return Err(skipped(None, SkipReason::Absent));
+        };
+        let found = fixed_folder(base, cache.folders);
+        // Un lien ou un dossier illisible est dit tel quel, où que mène la variable.
+        if let Ok(_) | Err((_, SkipReason::Absent)) = &found
+            && let Some((variable, target)) = self.moved(&cache, base)
+        {
+            return Err(skipped(Some(target), SkipReason::Moved { variable }));
+        }
+        found.map_err(|(path, reason)| skipped(Some(path), reason))
+    }
+
+    /// Seule racine acceptée pour ce cache, présent ou non : son dossier par défaut.
+    pub fn allowed(&self, var: RootVar) -> Option<PathBuf> {
+        let (cache, base) = self.located(var)?;
+        fixed_folder(base, cache.folders)
+            .or_else(|_| expected(base, cache.folders))
+            .ok()
+    }
+
+    fn located(&self, var: RootVar) -> Option<(Cache<'_>, &Path)> {
+        let cache = self.cache(var)?;
+        let base = cache.base?;
+        Some((cache, base))
+    }
+
+    /// Fins de chemin lues dans les sources des outils (plan, tâche 3).
+    fn cache(&self, var: RootVar) -> Option<Cache<'_>> {
+        let (local, roaming) = (self.local.as_deref(), self.roaming.as_deref());
+        Some(match var {
+            RootVar::UserTemp => return None,
+            RootVar::NpmCache => Cache {
+                base: local,
+                folders: &["npm-cache", "_cacache"],
+                variables: &[
+                    ("npm_config_cache", &["_cacache"]),
+                    ("LOCALAPPDATA", &["npm-cache", "_cacache"]),
+                ],
+            },
+            RootVar::NugetHttp => Cache {
+                base: local,
+                folders: &["NuGet", "v3-cache"],
+                variables: &[
+                    ("NUGET_HTTP_CACHE_PATH", &[]),
+                    ("LOCALAPPDATA", &["NuGet", "v3-cache"]),
+                ],
+            },
+            RootVar::VscodeVsix => Cache {
+                base: roaming,
+                folders: &["Code", "CachedExtensionVSIXs"],
+                variables: &[
+                    ("VSCODE_PORTABLE", &["user-data", "CachedExtensionVSIXs"]),
+                    ("VSCODE_APPDATA", &["Code", "CachedExtensionVSIXs"]),
+                    ("APPDATA", &["Code", "CachedExtensionVSIXs"]),
+                ],
+            },
+            // `LOCALAPPDATA` ne compte pas : pip demande le dossier à Windows.
+            RootVar::PipHttp => Cache {
+                base: local,
+                folders: &["pip", "Cache", "http-v2"],
+                variables: &[("PIP_CACHE_DIR", &["http-v2"])],
+            },
+        })
+    }
+
+    /// La variable que l'outil suit et le dossier où elle mène, s'il n'est pas le
+    /// dossier par défaut. Une valeur relative ou illisible mène ailleurs.
+    fn moved(&self, cache: &Cache<'_>, base: &Path) -> Option<(&'static str, PathBuf)> {
+        let (variable, end, value) = cache.variables.iter().find_map(|(name, end)| {
+            let (_, value) = self.variables.iter().find(|(key, value)| {
+                !value.is_empty() && key.to_str().is_some_and(|k| k.eq_ignore_ascii_case(name))
+            })?;
+            Some((*name, *end, value))
+        })?;
+        let mut target = PathBuf::from(value);
+        target.extend(end);
+        let same = target.is_absolute()
+            && match (canonical_ancestor(&target), expected(base, cache.folders)) {
+                (Ok(target), Ok(expected)) => same_path(&target, &expected),
+                _ => false,
+            };
+        (!same).then_some((variable, target))
+    }
+}
+
+/// Base réelle suivie de la fin fixe, sans lire cette fin sur le disque.
+fn expected(base: &Path, folders: &[&str]) -> io::Result<PathBuf> {
+    let mut path = canonical_ancestor(base)?;
+    path.extend(folders);
+    Ok(path)
+}
+
+/// Forme réelle de `base` suivi de `folders`, si chacun est un vrai dossier.
+fn fixed_folder(base: &Path, folders: &[&str]) -> Result<PathBuf, (PathBuf, SkipReason)> {
+    let unreadable =
+        |path: &Path, error: io::Error| (path.into(), SkipReason::Unreadable(error.to_string()));
+    let expected = expected(base, folders).map_err(|error| unreadable(base, error))?;
+    let mut path = canonical_ancestor(base).map_err(|error| unreadable(base, error))?;
+    for folder in folders {
+        path.push(folder);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if is_plain_dir(&metadata) => {}
+            Ok(_) => return Err((path, SkipReason::NotAFolder)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err((expected, SkipReason::Absent));
+            }
+            Err(error) => return Err(unreadable(&path, error)),
+        }
+    }
+    // Casse du disque (`pip\cache`). Un dossier remplacé par un lien depuis la
+    // vérification mène ailleurs : refusé.
+    let real = fs::canonicalize(&path).map_err(|error| unreadable(&path, error))?;
+    if same_path(&real, &expected) {
+        Ok(real)
+    } else {
+        Err((path, SkipReason::NotAFolder))
+    }
+}
+
+/// Égalité de la liste protégée : sans la casse, `\\?\C:` et `C:` confondus.
+fn same_path(a: &Path, b: &Path) -> bool {
+    is_within(a, b) == Some(true) && is_within(b, a) == Some(true)
+}
+
+#[cfg(unix)]
+fn is_plain_dir(metadata: &Metadata) -> bool {
+    metadata.is_dir()
+}
+
+/// Tout point d'analyse est refusé, comme au parcours (`fs`), pas seulement les liens.
+#[cfg(windows)]
+fn is_plain_dir(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}

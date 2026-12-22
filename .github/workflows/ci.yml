@@ -23,6 +23,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Ignorés sous Windows ailleurs qu'ici : ils lisent les vrais caches de la machine.
+      - name: Vrai binaire et vraies racines, sur le runner Windows seulement
+        if: runner.os == 'Windows'
+        run: |
+          cargo test -p zaki-cli --test cli -- --include-ignored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p zaki-infra --test canary real_quarantine_location_is_valid -- --include-ignored --nocapture
       - name: Racines autorisées et dossiers protégés de la machine
         run: cargo test -p zaki-infra --lib roots_table -- --nocapture
       # Seule exception à « aucun test sur le vrai système » : le vrai binaire sur le

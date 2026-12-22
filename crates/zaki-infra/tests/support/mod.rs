@@ -17,6 +17,8 @@ pub struct TestEnvironment {
     pub accepted: bool,
     /// Chemins protégés de l'essai (sous-arbres) ; `None` : ceux du système.
     pub protected: Option<Vec<PathBuf>>,
+    /// Caches de l'essai ; vide par défaut : absents. Jamais ceux du système.
+    pub caches: zaki_infra::CacheRoots,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -28,6 +30,7 @@ impl TestEnvironment {
             home: base.join("home"),
             accepted: true,
             protected: None,
+            caches: zaki_infra::CacheRoots::default(),
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -41,11 +44,16 @@ impl Environment for TestEnvironment {
     fn platform(&self) -> Platform {
         self.system.platform()
     }
-    fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
-        Ok(self.root.clone())
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        match var {
+            RootVar::UserTemp => Ok(self.root.clone()),
+            cache => self.caches.resolve(cache),
+        }
     }
-    fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
-        if self.accepted {
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        if var != RootVar::UserTemp {
+            self.caches.allowed(var).into_iter().collect()
+        } else if self.accepted {
             vec![self.root.clone()]
         } else {
             Vec::new()

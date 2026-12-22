@@ -11,6 +11,8 @@ use std::time::SystemTime;
 use zaki_application::{Environment, IssueKind, QuarantineRefused, ScanIssue};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
+use crate::cache_roots::CacheRoots;
+
 #[derive(Debug, Default)]
 pub struct SystemEnvironment;
 
@@ -40,6 +42,7 @@ impl Environment for SystemEnvironment {
                     kind: IssueKind::UnresolvedRoot,
                 })
             }
+            cache => CacheRoots::system().resolve(cache),
         }
     }
 
@@ -50,6 +53,9 @@ impl Environment for SystemEnvironment {
                 .iter()
                 .filter_map(|path| fs::canonicalize(path).ok())
                 .collect(),
+            // Un cache absent garde son chemin attendu : la quarantaine ne doit pas le
+            // recouvrir le jour où il apparaît.
+            cache => CacheRoots::system().allowed(cache).into_iter().collect(),
         }
     }
 
@@ -91,7 +97,7 @@ fn quarantine_location() -> Option<PathBuf> {
 
 /// Forme canonique d'un chemin qui n'existe peut-être pas encore : son plus
 /// proche ancêtre existant, canonisé, suivi des noms manquants. Rien n'est créé.
-fn canonical_ancestor(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn canonical_ancestor(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             // Un lien dont la cible manque existe : sa cible pourrait apparaître.

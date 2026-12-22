@@ -418,6 +418,7 @@ fn quarantine_is_protected_subtree() {
 
 /// L'emplacement réel de la quarantaine passe le contrôle sur cette machine.
 #[test]
+#[cfg_attr(windows, ignore = "lit les vrais caches : runner de la CI seulement")]
 fn real_quarantine_location_is_valid() {
     let env = zaki_infra::SystemEnvironment::new();
     let quarantine = zaki_application::validate_quarantine_dir(&env).unwrap();

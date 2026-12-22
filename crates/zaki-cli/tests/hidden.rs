@@ -67,6 +67,7 @@ fn hidden_characters_are_visible_in_scan_issues() {
             issue(HIDDEN, IssueKind::PermissionDenied),
             issue("b", IssueKind::Other(format!("{HIDDEN}\r\u{1b}[2K\n"))),
         ],
+        skipped: Vec::new(),
     };
     let lines = render::issue_lines(&report.issues);
     assert_all_visible(&lines);

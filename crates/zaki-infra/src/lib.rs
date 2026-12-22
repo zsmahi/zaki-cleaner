@@ -6,6 +6,7 @@
 #![deny(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod cache_roots;
 mod crc32;
 mod destroy;
 mod env;
@@ -22,6 +23,7 @@ mod store;
 #[doc(hidden)]
 pub mod sys;
 
+pub use cache_roots::CacheRoots;
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
 pub use quarantine::{FsQuarantine, LockedFsQuarantine};

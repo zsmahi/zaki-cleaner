@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use zaki_domain::{RootVar, is_within};
 
 use crate::ports::Environment;
+use crate::scan::IssueKind;
 
 /// Quarantaine refusée : code 1, rien n'est fait.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,9 +53,13 @@ pub fn validate_quarantine_dir(env: &impl Environment) -> Result<PathBuf, Quaran
                 return Err(QuarantineRefused::OverlapsRoot(root));
             }
         }
-        let resolved = env
-            .resolve(var)
-            .map_err(|_| QuarantineRefused::Unresolved)?;
+        let resolved = match env.resolve(var) {
+            Ok(resolved) => resolved,
+            // Cache absent ou déplacé : son dossier attendu vient d'être comparé. Une
+            // exécution ne dépend pas des outils installés.
+            Err(issue) if matches!(issue.kind, IssueKind::Skipped(_)) => continue,
+            Err(_) => return Err(QuarantineRefused::Unresolved),
+        };
         if is_within(&quarantine, &resolved).ok_or_else(not_comparable)? {
             return Err(QuarantineRefused::UnderTemp(resolved));
         }
@@ -69,7 +74,7 @@ mod tests {
     use std::time::SystemTime;
     use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths};
 
-    use crate::scan::ScanIssue;
+    use crate::scan::{ScanIssue, SkipReason};
 
     fn abs(path: &str) -> PathBuf {
         if cfg!(windows) {
@@ -84,17 +89,28 @@ mod tests {
         home: PathBuf,
         temp: PathBuf,
         allowed: Vec<PathBuf>,
+        temp_missing: bool,
+        /// Dossier attendu d'un cache absent.
+        absent_cache: Option<PathBuf>,
     }
 
     impl Environment for FakeEnv {
         fn platform(&self) -> Platform {
             Platform::Linux
         }
-        fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
-            Ok(self.temp.clone())
+        fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+            let refused = |kind| Err(ScanIssue { path: None, kind });
+            match var {
+                RootVar::UserTemp if self.temp_missing => refused(IssueKind::UnresolvedRoot),
+                RootVar::UserTemp => Ok(self.temp.clone()),
+                _ => refused(IssueKind::Skipped(SkipReason::Absent)),
+            }
         }
-        fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
-            self.allowed.clone()
+        fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+            match var {
+                RootVar::UserTemp => self.allowed.clone(),
+                _ => self.absent_cache.clone().into_iter().collect(),
+            }
         }
         fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
             ProtectedPaths::new(vec![], vec![])
@@ -116,6 +132,8 @@ mod tests {
             home: abs("/home/z"),
             temp: abs("/home/z/tmp"),
             allowed: vec![abs("/tmp"), abs("/home/z/tmp")],
+            temp_missing: false,
+            absent_cache: None,
         }
     }
 
@@ -124,6 +142,32 @@ mod tests {
     #[test]
     fn usual_quarantine_is_accepted() {
         assert_eq!(validate_quarantine_dir(&env(USUAL)), Ok(abs(USUAL)));
+    }
+
+    #[test]
+    fn missing_temp_still_refuses_everything() {
+        let mut env = env(USUAL);
+        env.temp_missing = true;
+        assert_eq!(
+            validate_quarantine_dir(&env),
+            Err(QuarantineRefused::Unresolved)
+        );
+    }
+
+    /// Le cache n'existe pas encore : son chemin attendu compte quand même.
+    #[test]
+    fn quarantine_overlapping_absent_cache_is_refused() {
+        for cache in ["/home/z/.local/share", USUAL, &format!("{USUAL}/x")] {
+            let mut env = env(USUAL);
+            env.absent_cache = Some(abs(cache));
+            assert_eq!(
+                validate_quarantine_dir(&env),
+                Err(QuarantineRefused::OverlapsRoot(abs(cache)))
+            );
+        }
+        let mut elsewhere = env(USUAL);
+        elsewhere.absent_cache = Some(abs("/home/z/npm-cache/_cacache"));
+        assert_eq!(validate_quarantine_dir(&elsewhere), Ok(abs(USUAL)));
     }
 
     #[test]

@@ -11,11 +11,25 @@ pub enum Platform {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootVar {
     UserTemp,
+    /// Cache de contenu de npm.
+    NpmCache,
+    /// Cache HTTP de NuGet.
+    NugetHttp,
+    /// Paquets d'extensions téléchargés par VS Code.
+    VscodeVsix,
+    /// Cache HTTP de pip.
+    PipHttp,
 }
 
 impl RootVar {
     /// Toutes les variables : la quarantaine est comparée à chacune de leurs racines.
-    pub const ALL: [RootVar; 1] = [RootVar::UserTemp];
+    pub const ALL: [RootVar; 5] = [
+        RootVar::UserTemp,
+        RootVar::NpmCache,
+        RootVar::NugetHttp,
+        RootVar::VscodeVsix,
+        RootVar::PipHttp,
+    ];
 }
 
 #[cfg(test)]
@@ -25,12 +39,18 @@ mod root_var_tests {
     /// Une nouvelle variante fait échouer la compilation ici : l'ajouter à `ALL`.
     #[test]
     fn all_lists_every_variant() {
-        for var in RootVar::ALL {
-            match var {
-                RootVar::UserTemp => {}
-            }
-        }
-        assert_eq!(RootVar::ALL.len(), 1);
+        let mut ranks: Vec<usize> = RootVar::ALL
+            .iter()
+            .map(|var| match var {
+                RootVar::UserTemp => 0,
+                RootVar::NpmCache => 1,
+                RootVar::NugetHttp => 2,
+                RootVar::VscodeVsix => 3,
+                RootVar::PipHttp => 4,
+            })
+            .collect();
+        ranks.dedup();
+        assert_eq!(ranks, [0, 1, 2, 3, 4]);
     }
 }
 

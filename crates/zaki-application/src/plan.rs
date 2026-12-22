@@ -77,6 +77,7 @@ mod tests {
         ScanReport {
             findings,
             issues: vec![],
+            skipped: vec![],
         }
     }
 

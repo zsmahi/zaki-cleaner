@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use zaki_application::{Environment, QuarantineRefused, ScanIssue, builtin_rules, scan};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
-use zaki_infra::{StdFileSystem, SystemEnvironment};
+use zaki_infra::{CacheRoots, StdFileSystem, SystemEnvironment};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -24,11 +24,18 @@ impl Environment for WitnessEnvironment {
     fn platform(&self) -> Platform {
         self.system.platform()
     }
-    fn resolve(&self, _var: RootVar) -> Result<PathBuf, ScanIssue> {
-        Ok(self.root.clone())
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        match var {
+            RootVar::UserTemp => Ok(self.root.clone()),
+            // Aucun cache : jamais ceux du système.
+            cache => CacheRoots::default().resolve(cache),
+        }
     }
-    fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
-        vec![self.root.clone()]
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        match var {
+            RootVar::UserTemp => vec![self.root.clone()],
+            _ => Vec::new(),
+        }
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         self.system.protected_paths()

@@ -244,6 +244,7 @@ fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
         IssueKind::UnresolvedRoot => ("unresolved_root", None),
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => ("future_timestamp", None),
         IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => ("protected_target", None),
+        IssueKind::Skipped(_) => ("rule_skipped", None),
         IssueKind::Other(message) => ("other", Some(message.clone())),
     }
 }
@@ -274,6 +275,7 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
             .cloned()
             .collect(),
         issues: Vec::new(),
+        skipped: Vec::new(),
     };
     (only_rule.findings.len(), only_rule.reclaimable_size())
 }
@@ -320,6 +322,7 @@ fn issue_label(kind: &IssueKind) -> String {
         IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
         IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
+        IssueKind::Skipped(_) => "règle écartée".into(),
         IssueKind::Other(message) => format!("problème inattendu : {}", visible(message)),
     }
 }
@@ -686,6 +689,7 @@ mod tests {
                 finding("/t/b.tmp", 2, 2048, Some(1)),
             ],
             issues: vec![issue(Some("/t/locked"), IssueKind::PermissionDenied)],
+            skipped: Vec::new(),
         };
         let out = text(&report, &builtin_rules().unwrap());
         let expected = [
@@ -713,6 +717,7 @@ mod tests {
         let report = ScanReport {
             findings: vec![],
             issues: vec![issue(None, IssueKind::InvalidProtectedPath(entry))],
+            skipped: Vec::new(),
         };
         let out = text(&report, &builtin_rules().unwrap());
         assert!(out.contains("liste protégée invalide : relatif"), "{out}");
@@ -725,6 +730,7 @@ mod tests {
         let report = ScanReport {
             findings: vec![],
             issues: vec![issue(Some("/absent"), IssueKind::UnresolvedRoot)],
+            skipped: Vec::new(),
         };
         let out = text(&report, &builtin_rules().unwrap());
         assert!(
@@ -743,6 +749,7 @@ mod tests {
         let report = ScanReport {
             findings: vec![],
             issues,
+            skipped: Vec::new(),
         };
         let out = text(&report, &builtin_rules().unwrap());
         let lines: Vec<&str> = out.lines().filter(|l| l.contains("accès refusé")).collect();
@@ -756,11 +763,13 @@ mod tests {
         let known = ScanReport {
             findings: vec![finding("/t/a.tmp", 1, 10, Some(1))],
             issues: vec![],
+            skipped: Vec::new(),
         };
         assert!(!text(&known, &builtin_rules().unwrap()).contains(warning));
         let unknown = ScanReport {
             findings: vec![finding("/t/a.tmp", 1, 10, None)],
             issues: vec![],
+            skipped: Vec::new(),
         };
         assert!(text(&unknown, &builtin_rules().unwrap()).contains(warning));
     }
@@ -795,6 +804,7 @@ mod tests {
                 finding("/t/b.tmp", 2, 2048, None),
             ],
             issues: vec![issue(Some("/t/locked"), IssueKind::PermissionDenied)],
+            skipped: Vec::new(),
         }
     }
 
@@ -847,6 +857,7 @@ mod tests {
                 path: Some(candidate.path),
                 kind: IssueKind::Vanished,
             }],
+            skipped: Vec::new(),
         };
         let rules = builtin_rules().unwrap();
         let value: serde_json::Value =
@@ -863,6 +874,7 @@ mod tests {
         let one = ScanReport {
             findings: vec![finding("/t/a.tmp", 1, 10, Some(1))],
             issues: vec![],
+            skipped: Vec::new(),
         };
         assert!(text(&one, &rules).contains(": 1 fichier,"));
     }
@@ -877,6 +889,7 @@ mod tests {
                 issue(Some(r"\\?\C:\t\x"), IssueKind::PermissionDenied),
                 issue(Some(r"\\?\UNC\srv\share\y"), IssueKind::Vanished),
             ],
+            skipped: Vec::new(),
         };
         let rules = builtin_rules().unwrap();
         let out = text(&report, &rules);
@@ -903,6 +916,7 @@ mod tests {
         let report = ScanReport {
             findings: vec![],
             issues: vec![issue(Some("/t/x"), IssueKind::PermissionDenied)],
+            skipped: Vec::new(),
         };
         assert_eq!(exit_code(&report), 0);
     }

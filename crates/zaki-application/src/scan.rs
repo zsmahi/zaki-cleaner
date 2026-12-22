@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, evaluate};
+use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate};
 
 use crate::ports::{Environment, FileSystem};
 
@@ -16,7 +16,31 @@ pub enum IssueKind {
     InvalidProtectedPath(InvalidProtectedPath),
     UnresolvedRoot,
     Evaluation(EvaluationIssue),
+    /// La règle est écartée, les autres continuent : pas une racine refusée.
+    Skipped(SkipReason),
     Other(String),
+}
+
+/// Pourquoi une règle de cache est écartée.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SkipReason {
+    /// Dossier absent : outil non installé, ou cache jamais rempli.
+    Absent,
+    /// Une variable d'environnement mène ailleurs.
+    Moved {
+        variable: &'static str,
+    },
+    /// Un lien, une jonction ou un fichier dans la partie fixe du chemin.
+    NotAFolder,
+    Unreadable(String),
+}
+
+/// Règle écartée avant tout parcours, toujours signalée.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedRule {
+    pub rule_id: RuleId,
+    pub path: Option<PathBuf>,
+    pub reason: SkipReason,
 }
 
 /// Problème : signalé pendant le scan, sans l'arrêter.
@@ -30,6 +54,8 @@ pub struct ScanIssue {
 pub struct ScanReport {
     pub findings: Vec<Finding>,
     pub issues: Vec<ScanIssue>,
+    /// Dans l'ordre des règles.
+    pub skipped: Vec<SkippedRule>,
 }
 
 impl ScanReport {
@@ -85,6 +111,17 @@ pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanR
     for rule in rules.iter().filter(|r| r.platforms.contains(&platform)) {
         let root = match env.resolve(rule.root) {
             Ok(root) => root,
+            Err(ScanIssue {
+                path,
+                kind: IssueKind::Skipped(reason),
+            }) => {
+                report.skipped.push(SkippedRule {
+                    rule_id: rule.id.clone(),
+                    path,
+                    reason,
+                });
+                continue;
+            }
             Err(issue) => {
                 report.issues.push(issue);
                 continue;
