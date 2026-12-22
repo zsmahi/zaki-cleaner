@@ -4,7 +4,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
-- `docs/plans/v0.2.md` : plan en cours.
+- `docs/plans/v0.2.md` : plan de la v0.2, close (tag `v0.2.0`). La v0.2.x n'est pas commencée.
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
