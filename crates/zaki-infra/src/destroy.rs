@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::Outcome;
-use zaki_domain::{Failure, IgnoreReason, TargetIdentity};
+use zaki_domain::{Failure, IgnoreReason, Shown};
 
 #[cfg(windows)]
 use crate::store::is_link;
@@ -143,14 +143,6 @@ impl VerifiedFiles {
     }
 }
 
-/// Ce qui a été affiché d'un élément avant la confirmation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shown {
-    pub item: u64,
-    pub identity: TargetIdentity,
-    pub links: u64,
-}
-
 /// Élément ouvert dans `files`, relu et identique à ce qui a été affiché. Windows : le
 /// handle qui a servi à relire est celui qui détruira ; il ne partage que la lecture.
 #[derive(Debug)]
@@ -172,6 +164,17 @@ impl<'a> ElementToDestroy<'a> {
     pub fn open(files: &'a VerifiedFiles, shown: &Shown) -> Result<Self, Outcome> {
         files.still_in_place().map_err(moved)?;
         Self::open_in(files, shown)
+    }
+
+    /// Place sur le disque, lue sur l'élément ouvert.
+    pub(crate) fn allocated(&self) -> io::Result<u64> {
+        #[cfg(unix)]
+        {
+            let stat = sys::stat_at(self.files.dir(), &self.name)?;
+            Ok(sys::allocated_size(&stat))
+        }
+        #[cfg(windows)]
+        sys::allocated_size(self.handle.as_file())
     }
 
     /// La suite de `open`, une fois les dossiers vérifiés. Windows : le dossier peut

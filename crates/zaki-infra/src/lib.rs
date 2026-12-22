@@ -30,7 +30,7 @@ pub use quarantine::{FsQuarantine, LockedFsQuarantine};
 // CLI passe par `FsQuarantine` et les cas d'usage, qui tiennent le verrou et la
 // réconciliation. Cachées de la documentation.
 #[doc(hidden)]
-pub use destroy::{ElementToDestroy, Shown, VerifiedFiles, destroy};
+pub use destroy::{ElementToDestroy, VerifiedFiles, destroy};
 #[doc(hidden)]
 pub use journal_file::{JournalContent, JournalFile, LockError, QuarantineLock, Unreadable};
 #[doc(hidden)]

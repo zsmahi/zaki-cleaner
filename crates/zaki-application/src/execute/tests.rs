@@ -10,10 +10,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use zaki_domain::{
     Candidate, CleaningPlan, InvalidProtectedPath, Platform, ProposedAction, ProtectedPaths,
-    RiskLevel, RootVar, RuleId, TargetIdentity,
+    RiskLevel, RootVar, RuleId, Shown, TargetIdentity,
 };
 
 use crate::QuarantineRefused;
+use crate::ports::Inspected;
 use crate::scan::ScanIssue;
 
 pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -118,6 +119,27 @@ pub(crate) struct Disk {
     pub(crate) missing_dirs: std::collections::BTreeSet<PathBuf>,
     /// Liens à la place d'un dossier sous la racine.
     pub(crate) link_dirs: std::collections::BTreeSet<PathBuf>,
+    /// Liens physiques d'un élément en quarantaine, s'il en a d'autres que lui.
+    pub(crate) links: BTreeMap<u64, u64>,
+}
+
+/// Ce qui tourne mal pendant une purge, à l'élément donné.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PurgeFault {
+    None,
+    /// Le système refuse de le détruire.
+    Refused(u64),
+    /// Le système dit l'avoir détruit, il est encore là.
+    StillVisible(u64),
+    /// Les dossiers sont déplacés avant son ouverture.
+    MovedBefore(u64),
+    /// Les dossiers sont déplacés après sa destruction.
+    MovedAfter(u64),
+}
+
+/// Place sur le disque simulée d'un élément.
+pub(crate) fn allocated(identity: &TargetIdentity) -> u64 {
+    identity.size * 10
 }
 
 pub(crate) struct FakeStore {
@@ -132,6 +154,8 @@ pub(crate) struct FakeStore {
     really_protected: Vec<PathBuf>,
     /// La quarantaine ne se lit pas (antivirus, droits).
     unreadable: Cell<bool>,
+    pub(crate) purge_fault: PurgeFault,
+    moved: Cell<bool>,
 }
 
 impl FakeStore {
@@ -152,6 +176,8 @@ impl FakeStore {
             sync_fails: false,
             really_protected: Vec::new(),
             unreadable: Cell::new(false),
+            purge_fault: PurgeFault::None,
+            moved: Cell::new(false),
         }
     }
 
@@ -240,6 +266,7 @@ impl QuarantineStore for FakeStore {
         if self.unreadable.get() {
             return Err(io::Error::other("lecture refusée"));
         }
+        self.still_in_place()?;
         let disk = self.disk.borrow();
         let seen = match disk.quarantine.get(&item) {
             Some(identity) => Seen::File(identity.clone()),
@@ -324,6 +351,68 @@ impl QuarantineStore for FakeStore {
         disk.origin.insert(origin, moving);
         drop(disk);
         self.step("move_back", item);
+        Ok(())
+    }
+
+    fn inspect(&self, item: u64) -> io::Result<Inspected> {
+        self.log.borrow_mut().push(format!("inspect {item}"));
+        let disk = self.disk.borrow();
+        Ok(match disk.quarantine.get(&item) {
+            Some(identity) => Inspected::File {
+                identity: identity.clone(),
+                links: disk.links.get(&item).copied().unwrap_or(1),
+                allocated: Some(allocated(identity)),
+            },
+            None if disk.substitutes.contains(&item) => Inspected::NotAFile,
+            None => Inspected::Nothing,
+        })
+    }
+    type Element<'a> = Shown;
+
+    fn open_for_purge(&self, shown: &Shown) -> Result<Shown, Outcome> {
+        if self.purge_fault == PurgeFault::MovedBefore(shown.item) {
+            self.moved.set(true);
+        }
+        self.still_in_place()
+            .map_err(|error| Outcome::Failed(Failure::Io(error.to_string())))?;
+        let disk = self.disk.borrow();
+        let links = disk.links.get(&shown.item).copied().unwrap_or(1);
+        let same = disk.quarantine.get(&shown.item) == Some(&shown.identity);
+        drop(disk);
+        if !same || links != shown.links {
+            return Err(Outcome::Ignored(IgnoreReason::Changed));
+        }
+        self.step("open_for_purge", shown.item);
+        Ok(shown.clone())
+    }
+    fn allocated(&self, element: &Shown) -> Option<u64> {
+        Some(allocated(&element.identity))
+    }
+    fn purge_element(&self, element: Shown) -> Result<(), Failure> {
+        let item = element.item;
+        if self.purge_fault == PurgeFault::Refused(item) {
+            return Err(Failure::PermissionDenied);
+        }
+        if self.purge_fault != PurgeFault::StillVisible(item) {
+            self.disk.borrow_mut().quarantine.remove(&item);
+        }
+        if self.purge_fault == PurgeFault::MovedAfter(item) {
+            self.moved.set(true);
+        }
+        self.step("purge_element", item);
+        Ok(())
+    }
+    fn sync_files(&self) -> io::Result<()> {
+        self.step("sync_files", "");
+        if self.sync_fails {
+            return Err(io::Error::other("synchronisation impossible"));
+        }
+        Ok(())
+    }
+    fn still_in_place(&self) -> io::Result<()> {
+        if self.moved.get() {
+            return Err(io::Error::other("dossier déplacé"));
+        }
         Ok(())
     }
 }

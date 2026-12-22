@@ -6,25 +6,11 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ElementState, ElementStatus, Failure, Planned, Record, RootVar, Seen, TargetIdentity,
-    element_states, is_within,
+    ElementStatus, Failure, Planned, Record, RootVar, Seen, TargetIdentity, is_within,
 };
 
-use crate::command::{Reconciled, begin};
-use crate::ports::{
-    Environment, Journal, LockedQuarantine, Quarantine, QuarantineStore, QuarantineUnavailable,
-    RootCheck,
-};
-
-/// Restauration refusée avant tout déplacement : code 1.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RestoreRefused {
-    Unavailable(QuarantineUnavailable),
-    UnknownExecution(String),
-    /// Journal illisible ou incohérent : l'exécution n'est pas restaurable.
-    Unreadable(String),
-    UnknownElements(Vec<u64>),
-}
+use crate::command::{ExecutionRefused, Opened, Reconciled, open_execution, select};
+use crate::ports::{Environment, Journal, Quarantine, QuarantineStore, RootCheck};
 
 /// Issue de la restauration d'un élément.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,22 +83,15 @@ pub fn restore<Q: Quarantine>(
     items: Option<&[u64]>,
     env: &impl Environment,
     quarantine: &Q,
-) -> Result<RestoreReport, RestoreRefused> {
-    let (locked, reconciled) = begin(env, quarantine).map_err(RestoreRefused::Unavailable)?;
-    let names = locked.executions().map_err(|error| {
-        RestoreRefused::Unavailable(QuarantineUnavailable::Io(error.to_string()))
-    })?;
-    if !names.iter().any(|name| name == execution) {
-        return Err(RestoreRefused::UnknownExecution(execution.into()));
-    }
-    let mut opened = locked.open(execution).map_err(RestoreRefused::Unreadable)?;
-    let states = element_states(&opened.records).map_err(|inconsistent| {
-        RestoreRefused::Unreadable(format!(
-            "journal incohérent (enregistrement {})",
-            inconsistent.record + 1
-        ))
-    })?;
-    let selected = select(&states, items)?;
+) -> Result<RestoreReport, ExecutionRefused> {
+    let Opened {
+        _locked, // lié en premier, donc rendu en dernier
+        reconciled,
+        execution: mut opened,
+        states,
+    } = open_execution(execution, env, quarantine)?;
+    // Sans liste, ceux qui ont quitté leur place.
+    let selected = select(&states, items, |status| *status != ElementStatus::NotMoved)?;
     let mut report = RestoreReport {
         reconciled,
         items: Vec::new(),
@@ -143,39 +122,6 @@ pub fn restore<Q: Quarantine>(
         });
     }
     Ok(report)
-}
-
-/// Les éléments nommés, dans l'ordre donné et sans doublon ; sans liste, ceux qui
-/// ont quitté leur place.
-fn select<'a>(
-    states: &'a [ElementState],
-    items: Option<&[u64]>,
-) -> Result<Vec<&'a ElementState>, RestoreRefused> {
-    let Some(items) = items else {
-        return Ok(states
-            .iter()
-            .filter(|state| state.status != ElementStatus::NotMoved)
-            .collect());
-    };
-    let find = |item: &u64| states.iter().find(|state| state.planned.item == *item);
-    let unknown: Vec<u64> = items
-        .iter()
-        .filter(|item| find(item).is_none())
-        .copied()
-        .collect();
-    if !unknown.is_empty() {
-        return Err(RestoreRefused::UnknownElements(unknown));
-    }
-    let mut selected: Vec<&ElementState> = Vec::new();
-    for state in items.iter().filter_map(find) {
-        if !selected
-            .iter()
-            .any(|s| s.planned.item == state.planned.item)
-        {
-            selected.push(state);
-        }
-    }
-    Ok(selected)
 }
 
 /// Un élément en quarantaine : son issue, et l'erreur qui arrête tout s'il y en a.
@@ -264,4 +210,4 @@ fn destination_check(planned: &Planned, env: &impl Environment) -> Option<RootCh
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

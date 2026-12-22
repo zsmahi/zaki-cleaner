@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use zaki_application::{LockedQuarantine, Outcome, Quarantine, QuarantineStore, RootCheck};
-use zaki_domain::{Candidate, Failure, IgnoreReason, ProtectedPaths};
+use zaki_domain::{Candidate, Failure, IgnoreReason, ProtectedPaths, Shown};
 use zaki_infra::{
-    ElementToDestroy, FsQuarantine, FsQuarantineStore, LockedFsQuarantine, Shown, destroy, identity,
+    ElementToDestroy, FsQuarantine, FsQuarantineStore, LockedFsQuarantine, destroy, identity,
 };
 
 mod support;

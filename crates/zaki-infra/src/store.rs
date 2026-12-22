@@ -5,10 +5,10 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zaki_application::{Outcome, QuarantineRefused, QuarantineStore, RootCheck};
-use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, TargetIdentity, is_within};
+use zaki_application::{Inspected, Outcome, QuarantineRefused, QuarantineStore, RootCheck};
+use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, Shown, TargetIdentity, is_within};
 
-use crate::destroy::VerifiedFiles;
+use crate::destroy::{ElementToDestroy, VerifiedFiles, destroy};
 use crate::{identity, sys};
 
 /// Prépare la quarantaine validée : son dossier parent puis elle, un niveau à la
@@ -163,7 +163,7 @@ fn names_under<'a>(
 
 const NOT_A_DIRECTORY: &str = "un lien ou un fichier à la place d'un dossier";
 
-/// Erreur système pendant une restauration : toujours un échec explicite.
+/// Erreur système pendant une restauration ou une purge : toujours un échec explicite.
 fn restore_failure(error: io::Error) -> Failure {
     match outcome(error) {
         Outcome::Failed(failure) => failure,
@@ -483,6 +483,68 @@ impl QuarantineStore for FsQuarantineStore {
         #[cfg(windows)]
         let _ = moved;
         Ok(())
+    }
+
+    /// Identité, liens et place lus sur la même ouverture ; les dossiers sont
+    /// vérifiés après, comme pour `seen_in_quarantine`.
+    fn inspect(&self, item: u64) -> io::Result<Inspected> {
+        let path = self.path_in_quarantine(item);
+        #[cfg(unix)]
+        let read = {
+            let name = OsString::from(item.to_string());
+            identity::read_at(self.files.dir(), &name, &path).map(|candidate| {
+                let stat = sys::stat_at(self.files.dir(), &name);
+                (candidate, stat.ok().map(|stat| sys::allocated_size(&stat)))
+            })
+        };
+        #[cfg(windows)]
+        let read = sys::open_for_identity(&path).and_then(|file| {
+            let candidate = identity::read_handle(&file, &path)?;
+            Ok((candidate, sys::allocated_size(&file).ok()))
+        });
+        self.files.still_in_place()?;
+        let (candidate, allocated) = match read {
+            Ok(read) => read,
+            Err(error) => {
+                return Ok(match seen(Err(error))? {
+                    Seen::Nothing => Inspected::Nothing,
+                    Seen::File(_) | Seen::NotAFile => Inspected::NotAFile,
+                });
+            }
+        };
+        let links = candidate
+            .link_count
+            .ok_or_else(|| io::Error::other("nombre de liens physiques inconnu"))?;
+        Ok(Inspected::File {
+            identity: candidate.identity,
+            links,
+            allocated,
+        })
+    }
+
+    type Element<'a> = ElementToDestroy<'a>;
+
+    fn open_for_purge(&self, shown: &Shown) -> Result<ElementToDestroy<'_>, Outcome> {
+        ElementToDestroy::open(&self.files, shown)
+    }
+
+    fn allocated(&self, element: &ElementToDestroy) -> Option<u64> {
+        element.allocated().ok()
+    }
+
+    fn purge_element(&self, element: ElementToDestroy) -> Result<(), Failure> {
+        destroy(element).map_err(restore_failure)
+    }
+
+    /// Windows : les métadonnées des dossiers sont journalisées par NTFS.
+    fn sync_files(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        self.files.dir().sync_all()?;
+        Ok(())
+    }
+
+    fn still_in_place(&self) -> io::Result<()> {
+        self.files.still_in_place()
     }
 }
 

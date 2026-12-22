@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use zaki_application::{
-    Environment, ListedElement, Quarantine, RestoreRefused, RestoreResult, list, restore,
+    Environment, ExecutionRefused, ListedElement, Quarantine, RestoreResult, list, restore,
 };
 use zaki_domain::ElementStatus;
 
@@ -95,14 +95,15 @@ pub fn run(
     say(output, &text, if report.has_failure() { 3 } else { 0 })
 }
 
-fn refusal(refused: &RestoreRefused) -> String {
+fn refusal(refused: &ExecutionRefused) -> String {
     match refused {
-        RestoreRefused::Unavailable(error) => unavailable(error),
-        RestoreRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
-        RestoreRefused::Unreadable(reason) => {
+        ExecutionRefused::Unavailable(error) => unavailable(error),
+        ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
+        ExecutionRefused::Unreadable(reason) => {
             format!("Exécution non restaurable, journal illisible : {reason}")
         }
-        RestoreRefused::UnknownElements(items) => {
+        ExecutionRefused::NotReconciled => "Exécution non réconciliée".into(),
+        ExecutionRefused::UnknownElements(items) => {
             let items: Vec<String> = items.iter().map(u64::to_string).collect();
             format!("Éléments inconnus : {}", items.join(", "))
         }

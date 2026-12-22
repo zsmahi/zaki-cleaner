@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use zaki_application::{RestoreRefused, RestoreReport, RestoreResult};
+use zaki_application::{ExecutionRefused, RestoreReport, RestoreResult};
 use zaki_domain::{Failure, Record};
 use zaki_infra::{FsQuarantine, JournalFile, StdFileSystem};
 
@@ -170,7 +170,7 @@ fn restore_refuses_linked_files() {
     link_dir(&moved, &bench.files());
     let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine);
     assert!(
-        matches!(result, Err(RestoreRefused::Unreadable(_))),
+        matches!(result, Err(ExecutionRefused::Unreadable(_))),
         "{result:?}"
     );
     assert_eq!(bench.journal(), before);
@@ -419,7 +419,7 @@ fn unreadable_journal_is_not_restored() {
         .unwrap();
     let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine);
     assert!(
-        matches!(result, Err(RestoreRefused::Unreadable(_))),
+        matches!(result, Err(ExecutionRefused::Unreadable(_))),
         "{result:?}"
     );
     assert!(!bench.root.join("a.tmp").exists());

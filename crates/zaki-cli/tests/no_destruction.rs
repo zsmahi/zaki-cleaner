@@ -15,7 +15,7 @@ const EXPECTED_MARKERS: usize = 1;
 /// Seul fichier où la purge peut détruire.
 const DESTROY_FILE: &str = "crates/zaki-infra/src/destroy.rs";
 /// Appels de `destroy` attendus dans l'arbre : 0 avant la tâche 6 du plan v0.2.1, 1 ensuite.
-const EXPECTED_DESTROY_USES: usize = 0;
+const EXPECTED_DESTROY_USES: usize = 1;
 
 /// Appel destructeur permis dans `DESTROY_FILE`, juste après la ligne de son marqueur.
 struct PurgeCall {

@@ -8,12 +8,13 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_domain::{
-    ApprovedPlan, ElementState, Header, JOURNAL_SCHEMA, Record, Rule, Seen, element_states,
+    ApprovedPlan, ElementState, ElementStatus, Header, JOURNAL_SCHEMA, Record, Rule, Seen,
+    element_states,
 };
 
 use crate::execute::{ExecutionReport, ReconcileError, execute, reconcile_all};
 use crate::ports::{
-    Environment, LockedQuarantine, Quarantine, QuarantineStore, QuarantineUnavailable,
+    Environment, Execution, LockedQuarantine, Quarantine, QuarantineStore, QuarantineUnavailable,
 };
 use crate::quarantine::validate_quarantine_dir;
 
@@ -99,6 +100,95 @@ pub(crate) fn begin<Q: Quarantine>(
         })
         .collect();
     Ok((locked, reconciled))
+}
+
+/// Exécution refusée avant toute action : code 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecutionRefused {
+    Unavailable(QuarantineUnavailable),
+    UnknownExecution(String),
+    /// Journal ou dossiers illisibles, ou journal incohérent.
+    Unreadable(String),
+    /// Purge seulement : le journal n'est pas en accord avec le disque.
+    NotReconciled,
+    UnknownElements(Vec<u64>),
+}
+
+/// Exécution ouverte, sa réconciliation faite, sous le verrou.
+pub(crate) struct Opened<Q: Quarantine> {
+    pub(crate) reconciled: Vec<Reconciled>,
+    pub(crate) execution: OpenedExecution<Q>,
+    pub(crate) states: Vec<ElementState>,
+    // En dernier : le verrou est rendu après la fermeture de l'exécution.
+    pub(crate) _locked: Q::Locked,
+}
+
+pub(crate) type OpenedExecution<Q> = Execution<
+    <<Q as Quarantine>::Locked as LockedQuarantine>::Journal,
+    <<Q as Quarantine>::Locked as LockedQuarantine>::Store,
+>;
+
+/// Début d'une commande sur une seule exécution : `begin`, puis l'exécution `name`,
+/// relue après sa réconciliation.
+pub(crate) fn open_execution<Q: Quarantine>(
+    name: &str,
+    env: &impl Environment,
+    quarantine: &Q,
+) -> Result<Opened<Q>, ExecutionRefused> {
+    let (locked, reconciled) = begin(env, quarantine).map_err(ExecutionRefused::Unavailable)?;
+    let names = locked
+        .executions()
+        .map_err(|error| ExecutionRefused::Unavailable(io_unavailable(error)))?;
+    if !names.iter().any(|known| known == name) {
+        return Err(ExecutionRefused::UnknownExecution(name.into()));
+    }
+    let execution = locked.open(name).map_err(ExecutionRefused::Unreadable)?;
+    let states = element_states(&execution.records).map_err(|inconsistent| {
+        ExecutionRefused::Unreadable(format!(
+            "journal incohérent (enregistrement {})",
+            inconsistent.record + 1
+        ))
+    })?;
+    Ok(Opened {
+        reconciled,
+        execution,
+        states,
+        _locked: locked,
+    })
+}
+
+/// Les éléments nommés, dans l'ordre donné et sans doublon ; sans liste, ceux dont
+/// l'état est `concerned`.
+pub(crate) fn select<'a>(
+    states: &'a [ElementState],
+    items: Option<&[u64]>,
+    concerned: impl Fn(&ElementStatus) -> bool,
+) -> Result<Vec<&'a ElementState>, ExecutionRefused> {
+    let Some(items) = items else {
+        return Ok(states
+            .iter()
+            .filter(|state| concerned(&state.status))
+            .collect());
+    };
+    let find = |item: &u64| states.iter().find(|state| state.planned.item == *item);
+    let unknown: Vec<u64> = items
+        .iter()
+        .filter(|item| find(item).is_none())
+        .copied()
+        .collect();
+    if !unknown.is_empty() {
+        return Err(ExecutionRefused::UnknownElements(unknown));
+    }
+    let mut selected: Vec<&ElementState> = Vec::new();
+    for state in items.iter().filter_map(find) {
+        if !selected
+            .iter()
+            .any(|s| s.planned.item == state.planned.item)
+        {
+            selected.push(state);
+        }
+    }
+    Ok(selected)
 }
 
 /// Les issues ajoutées, avec le chemin d'origine (lu dans `Planned`) et le chemin

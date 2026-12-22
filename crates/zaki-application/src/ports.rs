@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use zaki_domain::{
     Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, Record,
-    RootVar, Seen, TargetIdentity,
+    RootVar, Seen, Shown, TargetIdentity,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -95,6 +95,39 @@ pub trait QuarantineStore {
         item: u64,
         destination: Self::Destination,
     ) -> Result<(TargetIdentity, io::Result<()>), Failure>;
+
+    /// Ce qui porte le numéro `item`, avec ce qu'une purge affiche. Une erreur : le
+    /// disque n'a pas pu être lu.
+    fn inspect(&self, item: u64) -> io::Result<Inspected>;
+    /// Élément ouvert pour être détruit.
+    type Element<'a>
+    where
+        Self: 'a;
+    /// Vérifie les dossiers, ouvre l'élément et le relit : le moindre écart avec ce qui
+    /// a été affiché est « changé ».
+    fn open_for_purge(&self, shown: &Shown) -> Result<Self::Element<'_>, Outcome>;
+    /// Place sur le disque de l'élément ouvert, lue maintenant.
+    fn allocated(&self, element: &Self::Element<'_>) -> Option<u64>;
+    /// Détruit l'élément ouvert, et lui seul.
+    fn purge_element(&self, element: Self::Element<'_>) -> Result<(), Failure>;
+    /// Unix : rend durable l'entrée retirée du dossier des fichiers.
+    fn sync_files(&self) -> io::Result<()>;
+    /// Une erreur : un dossier de la quarantaine a été déplacé ou remplacé.
+    fn still_in_place(&self) -> io::Result<()>;
+}
+
+/// Ce que montre un numéro du dossier des fichiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inspected {
+    Nothing,
+    File {
+        identity: TargetIdentity,
+        links: u64,
+        /// `None` : la place sur le disque n'a pas pu être lue.
+        allocated: Option<u64>,
+    },
+    /// Dossier, lien, jonction ou autre.
+    NotAFile,
 }
 
 /// Journal d'une exécution, en ajout seul : chaque ajout est synchronisé avant de

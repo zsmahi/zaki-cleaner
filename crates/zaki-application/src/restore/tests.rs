@@ -11,7 +11,7 @@ use crate::command::list;
 use crate::command::tests::{FakeQuarantine, Stored, disk_with, position};
 use crate::execute::tests::{Disk, FakeEnv, Log, abs, header, identity, now};
 
-fn planned(item: u64, path: &str, file: u128) -> Record {
+pub(crate) fn planned(item: u64, path: &str, file: u128) -> Record {
     Record::Planned(Planned {
         item,
         origin: abs(path),
@@ -23,7 +23,7 @@ fn planned(item: u64, path: &str, file: u128) -> Record {
 
 /// Exécution « 1 » terminée : chaque élément `(numéro, chemin, fichier)` est en
 /// quarantaine, et son origine est libre.
-fn finished(items: &[(u64, &str, u128)]) -> Stored {
+pub(crate) fn finished(items: &[(u64, &str, u128)]) -> Stored {
     let mut records = vec![Record::Header(header())];
     records.extend(
         items
@@ -44,14 +44,14 @@ fn finished(items: &[(u64, &str, u128)]) -> Stored {
     }
 }
 
-const THREE: [(u64, &str, u128); 3] = [
+pub(crate) const THREE: [(u64, &str, u128); 3] = [
     (0, "/tmp/a.tmp", 1),
     (1, "/tmp/sub/b.tmp", 2),
     (2, "/tmp/c.tmp", 3),
 ];
 
 /// La quarantaine et le disque de son exécution « 1 ».
-fn bench(log: &Log, stored: Stored) -> (FakeQuarantine, Rc<RefCell<Disk>>) {
+pub(crate) fn bench(log: &Log, stored: Stored) -> (FakeQuarantine, Rc<RefCell<Disk>>) {
     let quarantine = FakeQuarantine::new(log);
     let disk = stored.disk.clone();
     quarantine
@@ -64,7 +64,7 @@ fn bench(log: &Log, stored: Stored) -> (FakeQuarantine, Rc<RefCell<Disk>>) {
 fn run(
     quarantine: &FakeQuarantine,
     items: Option<&[u64]>,
-) -> Result<RestoreReport, RestoreRefused> {
+) -> Result<RestoreReport, ExecutionRefused> {
     restore("1", items, &FakeEnv { now: now() }, &quarantine)
 }
 
@@ -76,7 +76,7 @@ fn results(report: &RestoreReport) -> Vec<RestoreResult> {
         .collect()
 }
 
-fn records(quarantine: &FakeQuarantine) -> Vec<Record> {
+pub(crate) fn records(quarantine: &FakeQuarantine) -> Vec<Record> {
     let executions = quarantine.executions.borrow();
     let stored = executions["1"].as_ref().unwrap();
     stored.records.borrow().clone()
@@ -266,7 +266,7 @@ fn named_and_unnamed_selection() {
 
     assert_eq!(
         run(&quarantine, Some(&[1, 9, 7])).unwrap_err(),
-        RestoreRefused::UnknownElements(vec![9, 7])
+        ExecutionRefused::UnknownElements(vec![9, 7])
     );
     let report = run(&quarantine, None).unwrap();
     let items: Vec<u64> = report.items.iter().map(|item| item.item).collect();
@@ -292,12 +292,12 @@ fn unknown_or_unreadable_execution_is_refused() {
     let env = FakeEnv { now: now() };
     assert_eq!(
         restore("2", None, &env, &&quarantine).unwrap_err(),
-        RestoreRefused::UnknownExecution("2".into())
+        ExecutionRefused::UnknownExecution("2".into())
     );
     quarantine.executions.borrow_mut().insert("1".into(), None);
     assert_eq!(
         run(&quarantine, None).unwrap_err(),
-        RestoreRefused::Unreadable("ligne 3 invalide".into())
+        ExecutionRefused::Unreadable("ligne 3 invalide".into())
     );
 }
 

@@ -12,8 +12,8 @@ use zaki_domain::{Planned, RuleId};
 use crate::QuarantineRefused;
 use crate::execute::ItemResult;
 use crate::execute::tests::{
-    DAY, Disk, FILES, FakeEnv, FakeJournal, FakeStore, Log, abs, header, identity, now, plan,
-    results, rule, three,
+    DAY, Disk, FILES, FakeEnv, FakeJournal, FakeStore, Log, PurgeFault, abs, header, identity, now,
+    plan, results, rule, three,
 };
 use crate::ports::Execution;
 
@@ -34,6 +34,7 @@ pub(crate) struct FakeQuarantine {
     pub(crate) journal_halt_after: std::cell::Cell<Option<&'static str>>,
     pub(crate) journal_fail_at: std::cell::Cell<Option<usize>>,
     pub(crate) sync_fails: std::cell::Cell<bool>,
+    pub(crate) purge_fault: std::cell::Cell<PurgeFault>,
 }
 
 impl FakeQuarantine {
@@ -47,6 +48,7 @@ impl FakeQuarantine {
             journal_halt_after: std::cell::Cell::new(None),
             journal_fail_at: std::cell::Cell::new(None),
             sync_fails: std::cell::Cell::new(false),
+            purge_fault: std::cell::Cell::new(PurgeFault::None),
         }
     }
 
@@ -102,6 +104,7 @@ impl LockedQuarantine for FakeLocked<'_> {
         store.disk = stored.disk.clone();
         store.halt_after = self.0.halt_after.get();
         store.sync_fails = self.0.sync_fails.get();
+        store.purge_fault = self.0.purge_fault.get();
         Ok(Execution {
             name: name.into(),
             journal,
