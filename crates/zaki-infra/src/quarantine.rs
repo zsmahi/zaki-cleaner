@@ -91,10 +91,14 @@ impl LockedQuarantine for LockedFsQuarantine {
 
     fn open(&self, name: &str) -> Result<Execution<JournalFile, FsQuarantineStore>, String> {
         execution_number(name).ok_or_else(|| format!("exécution inconnue : {name}"))?;
-        let dir = self.dir.join(name);
-        let (journal, content) = JournalFile::open(&dir).map_err(|error| unreadable(&error))?;
-        let store = FsQuarantineStore::open(&dir.join(crate::journal_file::FILES))
-            .map_err(|error| format!("dossier des fichiers illisible : {error}"))?;
+        let refused = |error: io::Error| format!("dossier des fichiers illisible : {error}");
+        // Dossiers d'abord, vérifiés de nouveau une fois le journal ouvert par son
+        // chemin : le journal est bien celui de ces fichiers.
+        let files = self.verified_files(name).map_err(refused)?;
+        let (journal, content) =
+            JournalFile::open(&self.dir.join(name)).map_err(|error| unreadable(&error))?;
+        files.still_in_place().map_err(refused)?;
+        let store = FsQuarantineStore::new(files).map_err(refused)?;
         Ok(Execution {
             name: name.into(),
             journal,
@@ -116,9 +120,8 @@ impl LockedQuarantine for LockedFsQuarantine {
             .checked_add(1)
             .ok_or_else(|| io::Error::other("plus aucun numéro d'exécution libre"))?
             .to_string();
-        let dir = self.dir.join(&name);
-        let journal = JournalFile::create(&dir)?;
-        let store = FsQuarantineStore::open(&dir.join(crate::journal_file::FILES))?;
+        let journal = JournalFile::create(&self.dir.join(&name))?;
+        let store = FsQuarantineStore::new(self.verified_files(&name)?)?;
         Ok(Execution {
             name,
             journal,

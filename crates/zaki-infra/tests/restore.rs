@@ -101,6 +101,83 @@ fn results(report: &RestoreReport) -> Vec<RestoreResult> {
 
 const RESTORED: RestoreResult = RestoreResult::Restored { modified: false };
 
+impl Bench {
+    /// Une purge de l'élément `item` prévue, puis un arrêt.
+    fn purge_planned(&self, item: u64) {
+        let execution = self.env().quarantine().join("1");
+        let (mut journal, content) = JournalFile::open(&execution).unwrap();
+        let identity = content.records.iter().find_map(|record| match record {
+            Record::Planned(planned) if planned.item == item => Some(planned.identity.clone()),
+            _ => None,
+        });
+        journal.append(&Record::SchemaRaised).unwrap();
+        journal
+            .append(&Record::PurgePlanned {
+                item,
+                identity: identity.unwrap(),
+            })
+            .unwrap();
+    }
+
+    /// `files`, déplacé dans `moved`, est remplacé par un lien vers un dossier vide.
+    fn link_files_to_empty_dir(&self) -> PathBuf {
+        let (moved, empty) = (self.base.join("moved"), self.base.join("empty"));
+        fs::rename(self.files(), &moved).unwrap();
+        fs::create_dir(&empty).unwrap();
+        link_dir(&empty, &self.files());
+        moved
+    }
+}
+
+/// Derrière un lien, « plus rien » ne prouve pas une purge : rien n'est conclu.
+#[test]
+fn gone_is_concluded_only_with_verified_files() {
+    let bench = quarantined();
+    bench.purge_planned(0);
+    let before = bench.journal();
+    let moved = bench.link_files_to_empty_dir();
+    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    assert!(listing.reconciled[0].outcome.is_err());
+    assert!(listing.has_failure(), "code 3");
+    assert_eq!(bench.journal(), before);
+    assert_eq!(fs::read_dir(moved).unwrap().count(), 3);
+}
+
+#[test]
+fn gone_after_planned_purge_is_found_gone() {
+    let bench = quarantined();
+    bench.purge_planned(0);
+    // Un autre processus le retire ; pour le journal, la purge a eu lieu.
+    fs::rename(bench.files().join("0"), bench.base.join("gone")).unwrap();
+    let listing = zaki_application::list(&bench.env(), &FsQuarantine).unwrap();
+    let items = listing.reconciled[0].outcome.as_ref().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].record, Record::PurgeFoundGone { item: 0 });
+    assert!(!listing.has_failure(), "code 0");
+    assert_eq!(
+        bench.journal().last(),
+        Some(&Record::PurgeFoundGone { item: 0 })
+    );
+}
+
+/// Les fichiers d'un dossier mis derrière `files` ne sont pas ceux du journal.
+#[test]
+fn restore_refuses_linked_files() {
+    let bench = quarantined();
+    let before = bench.journal();
+    let moved = bench.base.join("moved");
+    fs::rename(bench.files(), &moved).unwrap();
+    link_dir(&moved, &bench.files());
+    let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine);
+    assert!(
+        matches!(result, Err(RestoreRefused::Unreadable(_))),
+        "{result:?}"
+    );
+    assert_eq!(bench.journal(), before);
+    assert_eq!(fs::read_dir(&moved).unwrap().count(), 3);
+    assert!(!bench.root.join("a.tmp").exists());
+}
+
 fn occupied() -> Vec<RestoreResult> {
     vec![RestoreResult::Failed(Failure::Occupied)]
 }

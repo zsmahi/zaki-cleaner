@@ -15,7 +15,7 @@ use crate::store::is_link;
 use crate::store::{DirId, dir_id, outcome};
 use crate::{identity, sys};
 
-/// Dossiers ouverts d'une exécution : la quarantaine, l'exécution, puis `files`,
+/// Dossiers ouverts d'une exécution, pour toute commande qui lit ou touche `files` : la quarantaine, l'exécution, puis `files`,
 /// chacun ouvert sans suivre de lien, sur le volume de la quarantaine, et dont le
 /// chemin réel est celui attendu. Windows : tenus sans partage en suppression, ni eux
 /// ni leurs ancêtres ne peuvent être renommés ou remplacés ; un dossier vidé peut
@@ -112,6 +112,27 @@ impl VerifiedFiles {
         })
     }
 
+    /// `files` ouvert.
+    pub(crate) fn dir(&self) -> &File {
+        &self.files.dir
+    }
+
+    pub(crate) fn element_path(&self, item: u64) -> PathBuf {
+        self.files.path.join(item.to_string())
+    }
+
+    /// L'élément, ouvert par son chemin et tenu : refusé, avant toute lecture, si son
+    /// chemin réel le montre hors de `files` (dossier devenu une jonction).
+    #[cfg(windows)]
+    pub(crate) fn open_element(&self, item: u64) -> io::Result<sys::MoveHandle> {
+        let path = self.element_path(item);
+        let handle = sys::open_for_move(&path)?;
+        if sys::final_path(handle.as_file())? != path {
+            return Err(self.files.refused("a été déplacé ou remplacé"));
+        }
+        Ok(handle)
+    }
+
     /// Refait la vérification de l'ouverture : sous Unix, un dossier ouvert peut être
     /// déplacé ou son chemin remplacé.
     pub fn still_in_place(&self) -> io::Result<()> {
@@ -159,21 +180,15 @@ impl<'a> ElementToDestroy<'a> {
     /// handle empêche de déplacer l'élément, et `files`, non vide, ne peut plus devenir
     /// une jonction.
     fn open_in(files: &'a VerifiedFiles, shown: &Shown) -> Result<Self, Outcome> {
-        let name = shown.item.to_string();
-        let path = files.files.path.join(&name);
+        let path = files.element_path(shown.item);
         #[cfg(unix)]
         let (name, read) = {
-            let name = std::ffi::OsString::from(name);
+            let name = std::ffi::OsString::from(shown.item.to_string());
             let read = identity::read_at(&files.files.dir, &name, &path);
             (name, read)
         };
         #[cfg(windows)]
-        let handle = sys::open_for_move(&path).map_err(outcome)?;
-        // Ouvert par son chemin : il doit être dans `files`, pas derrière une jonction.
-        #[cfg(windows)]
-        if sys::final_path(handle.as_file()).map_err(outcome)? != path {
-            return Err(moved(files.files.refused("a été déplacé ou remplacé")));
-        }
+        let handle = files.open_element(shown.item).map_err(outcome)?;
         #[cfg(windows)]
         let read = identity::read_handle(handle.as_file(), &path);
         let read = read.map_err(outcome)?;

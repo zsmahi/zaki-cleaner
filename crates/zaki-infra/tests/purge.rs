@@ -6,9 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use zaki_application::{LockedQuarantine, Outcome, Quarantine};
-use zaki_domain::{Candidate, Failure, IgnoreReason};
-use zaki_infra::{ElementToDestroy, FsQuarantine, LockedFsQuarantine, Shown, destroy, identity};
+use zaki_application::{LockedQuarantine, Outcome, Quarantine, QuarantineStore, RootCheck};
+use zaki_domain::{Candidate, Failure, IgnoreReason, ProtectedPaths};
+use zaki_infra::{
+    ElementToDestroy, FsQuarantine, FsQuarantineStore, LockedFsQuarantine, Shown, destroy, identity,
+};
 
 mod support;
 use support::link_dir;
@@ -123,6 +125,31 @@ fn assert_witness_survives(bench: &Bench) {
     let result = purge(&bench.locked, &shown);
     assert_eq!(snapshot(&bench.witness()), before, "témoin entamé");
     assert!(result.is_err(), "{result:?}");
+}
+
+/// `files` ouvert puis remplacé (Windows : changé en jonction sur place) : l'absence
+/// d'un élément n'y prouve rien, et rien n'en sort.
+fn assert_nothing_concluded(bench: &Bench, store: &FsQuarantineStore) {
+    assert!(store.seen_in_quarantine(1).is_err());
+    let check = RootCheck {
+        root: bench.base.clone(),
+        protected: ProtectedPaths::new(vec![], vec![]).unwrap(),
+    };
+    let (_, destination) = store.open_destination(&bench.base.join("restored"), &check);
+    let result = store.move_out(2, destination.unwrap());
+    assert!(result.is_err(), "{result:?}");
+    assert!(!bench.base.join("restored").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn files_replaced_after_opening_concludes_nothing() {
+    let bench = bench();
+    let store = bench.locked.open("1").unwrap().store;
+    fs::rename(bench.files(), bench.base.join("moved")).unwrap();
+    fs::create_dir(bench.files()).unwrap();
+    fs::rename(bench.base.join("moved/1"), bench.base.join("gone")).unwrap();
+    assert_nothing_concluded(&bench, &store);
 }
 
 /// Sans cette réussite, les refus des autres tests ne prouveraient rien.
@@ -640,6 +667,20 @@ mod windows {
         assert_eq!(snapshot(&bench.witness()), witness, "témoin entamé");
         assert!(matches!(result, Err(Outcome::Failed(_))), "{result:?}");
         assert!(files.still_in_place().is_err());
+    }
+
+    #[test]
+    fn files_turned_into_junction_in_place_concludes_nothing() {
+        let bench = bench();
+        let store = bench.locked.open("1").unwrap().store;
+        let moved = bench.base.join("moved");
+        fs::create_dir(&moved).unwrap();
+        for item in 1..=3 {
+            fs::rename(bench.element(item), moved.join(item.to_string())).unwrap();
+        }
+        fs::rename(moved.join("1"), bench.base.join("gone")).unwrap();
+        junction_in_place(&bench.files(), &moved);
+        assert_nothing_concluded(&bench, &store);
     }
 
     /// Effet immédiat sur le nom, même si un lecteur qui partage la suppression a le

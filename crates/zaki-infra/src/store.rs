@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use zaki_application::{Outcome, QuarantineRefused, QuarantineStore, RootCheck};
 use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, TargetIdentity, is_within};
 
+use crate::destroy::VerifiedFiles;
 use crate::{identity, sys};
 
 /// Prépare la quarantaine validée : son dossier parent puis elle, un niveau à la
@@ -87,12 +88,11 @@ pub(crate) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-/// Dossier des fichiers d'une exécution, tenu ouvert pour toute sa durée (Windows :
-/// sans partage en suppression, il ne peut être ni renommé ni remplacé).
+/// Dossier des fichiers d'une exécution, ouvert et vérifié niveau par niveau, et tenu
+/// pour toute sa durée.
 #[derive(Debug)]
 pub struct FsQuarantineStore {
-    files: File,
-    files_path: PathBuf,
+    files: VerifiedFiles,
     volume: u64,
 }
 
@@ -184,14 +184,21 @@ fn source_failure(error: io::Error) -> Failure {
 }
 
 impl FsQuarantineStore {
+    pub(crate) fn new(files: VerifiedFiles) -> io::Result<Self> {
+        let volume = dir_id(files.dir())?.volume;
+        Ok(Self { files, volume })
+    }
+
+    /// Pour les tests, sans verrou : `<quarantaine>/<exécution>/files`.
+    #[doc(hidden)]
     pub fn open(files_path: &Path) -> io::Result<Self> {
-        let files = sys::open_directory(files_path)?;
-        let volume = dir_id(&files)?.volume;
-        Ok(Self {
-            files,
-            files_path: files_path.into(),
-            volume,
-        })
+        let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+        let execution = files_path.parent().ok_or_else(invalid)?;
+        let quarantine = execution.parent().ok_or_else(invalid)?;
+        let name = execution.file_name().and_then(|name| name.to_str());
+        let locked = dir_id(&sys::open_directory(quarantine)?)?;
+        let name = name.ok_or_else(invalid)?;
+        Self::new(VerifiedFiles::open(quarantine, name, locked)?)
     }
 
     /// Pour les tests : un autre volume que le vrai.
@@ -276,9 +283,9 @@ impl QuarantineStore for FsQuarantineStore {
         }
         let item = OsString::from(item.to_string());
         #[cfg(unix)]
-        let result = sys::rename_noreplace(&target.parent, &target.name, &self.files, &item);
+        let result = sys::rename_noreplace(&target.parent, &target.name, self.files.dir(), &item);
         #[cfg(windows)]
-        let result = sys::rename_handle_noreplace(&target.handle, &self.files, &item);
+        let result = sys::rename_handle_noreplace(&target.handle, self.files.dir(), &item);
         // Disparue juste avant : ignorée ; toute autre erreur est un échec explicite.
         result.map_err(|error| match outcome(error) {
             Outcome::Ignored(IgnoreReason::Vanished) => Outcome::Ignored(IgnoreReason::Vanished),
@@ -294,14 +301,19 @@ impl QuarantineStore for FsQuarantineStore {
         })
     }
 
+    /// Les dossiers sont vérifiés après la lecture : « rien » n'est cru que si `files`
+    /// est encore le dossier ouvert.
     fn seen_in_quarantine(&self, item: u64) -> io::Result<Seen> {
-        let name = OsString::from(item.to_string());
-        let path = self.files_path.join(&name);
+        let path = self.path_in_quarantine(item);
         #[cfg(unix)]
-        let candidate = identity::read_at(&self.files, &name, &path);
+        let candidate = {
+            let name = OsString::from(item.to_string());
+            identity::read_at(self.files.dir(), &name, &path)
+        };
         #[cfg(windows)]
         let candidate =
             sys::open_for_identity(&path).and_then(|file| identity::read_handle(&file, &path));
+        self.files.still_in_place()?;
         seen(candidate)
     }
 
@@ -317,14 +329,15 @@ impl QuarantineStore for FsQuarantineStore {
     }
 
     fn path_in_quarantine(&self, item: u64) -> PathBuf {
-        self.files_path.join(item.to_string())
+        self.files.element_path(item)
     }
 
     /// Unix : ce qui porte le numéro revient à sa place. Windows : notre handle,
     /// que personne n'a pu remplacer puisqu'il refuse le partage en suppression.
     fn move_back(&self, moved: Moved) -> Result<(), Outcome> {
         #[cfg(unix)]
-        let result = sys::rename_noreplace(&self.files, &moved.item, &moved.parent, &moved.name);
+        let result =
+            sys::rename_noreplace(self.files.dir(), &moved.item, &moved.parent, &moved.name);
         #[cfg(windows)]
         let result = sys::rename_handle_noreplace(&moved.handle, &moved.parent, &moved.name);
         // L'élément est en quarantaine : jamais « ignoré ».
@@ -431,15 +444,17 @@ impl QuarantineStore for FsQuarantineStore {
         item: u64,
         destination: Destination,
     ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
+        self.files.still_in_place().map_err(source_failure)?;
+        let path = self.path_in_quarantine(item);
         let item = OsString::from(item.to_string());
-        let path = self.files_path.join(&item);
-        let source = identity::read_at(&self.files, &item, &path).map_err(source_failure)?;
-        sys::rename_noreplace(&self.files, &item, &destination.parent, &destination.name)
+        let files = self.files.dir();
+        let source = identity::read_at(files, &item, &path).map_err(source_failure)?;
+        sys::rename_noreplace(files, &item, &destination.parent, &destination.name)
             .map_err(restore_failure)?;
         let synced = destination
             .parent
             .sync_all()
-            .and_then(|()| self.files.sync_all());
+            .and_then(|()| files.sync_all());
         Ok((source.identity, synced))
     }
 
@@ -451,8 +466,8 @@ impl QuarantineStore for FsQuarantineStore {
         item: u64,
         destination: Destination,
     ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
-        let path = self.files_path.join(item.to_string());
-        let handle = sys::open_for_move(&path).map_err(source_failure)?;
+        let path = self.path_in_quarantine(item);
+        let handle = self.files.open_element(item).map_err(source_failure)?;
         let source = identity::read_handle(handle.as_file(), &path).map_err(source_failure)?;
         sys::rename_handle_noreplace(&handle, &destination.parent, &destination.name)
             .map_err(restore_failure)?;
@@ -463,7 +478,7 @@ impl QuarantineStore for FsQuarantineStore {
         #[cfg(unix)]
         {
             moved.parent.sync_all()?;
-            self.files.sync_all()?;
+            self.files.dir().sync_all()?;
         }
         #[cfg(windows)]
         let _ = moved;
