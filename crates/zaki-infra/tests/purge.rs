@@ -396,6 +396,88 @@ fn forged_number_destroys_nothing() {
     assert_eq!(snapshot(&bench.quarantine().join("1")), before);
 }
 
+/// Place sur le disque, lue comme le fera la purge.
+fn allocated(path: &Path) -> u64 {
+    #[cfg(unix)]
+    {
+        let dir = fs::File::open(path.parent().unwrap()).unwrap();
+        let stat = zaki_infra::sys::stat_at(&dir, path.file_name().unwrap()).unwrap();
+        zaki_infra::sys::allocated_size(&stat)
+    }
+    #[cfg(windows)]
+    {
+        let file = zaki_infra::sys::open_for_identity(path).unwrap();
+        zaki_infra::sys::allocated_size(&file).unwrap()
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+#[cfg(windows)]
+fn run(program: &str, args: &[&str], path: &Path) {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{program} : {output:?}");
+}
+
+/// Un octet au bout de 64 Mio : la taille ne dit rien de la place.
+#[test]
+fn allocated_size_of_sparse_file() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sparse");
+    let mut file = fs::File::create_new(&path).unwrap();
+    #[cfg(windows)]
+    run("fsutil", &["sparse", "setflag"], &path);
+    file.seek(SeekFrom::Start(64 * MIB - 1)).unwrap();
+    file.write_all(b"x").unwrap();
+    file.sync_all().unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().len(), 64 * MIB);
+    let allocated = allocated(&path);
+    assert!((1..=MIB).contains(&allocated), "{allocated}");
+}
+
+/// NTFS : un fichier compressible, compressé par le test.
+#[cfg(windows)]
+#[test]
+fn allocated_size_of_compressed_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("compressed");
+    fs::write(&path, b"zaki cleaner ".repeat(100_000)).unwrap();
+    let size = fs::metadata(&path).unwrap().len();
+    assert!(allocated(&path) >= size);
+    run("compact", &["/C"], &path);
+    let allocated = allocated(&path);
+    assert!((1..size / 2).contains(&allocated), "{allocated} / {size}");
+}
+
+/// Un fichier ordinaire : au moins sa taille, à un bloc près.
+#[test]
+fn allocated_size_of_plain_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plain");
+    // Contenu varié, qu'un système de fichiers ne réduirait pas à un trou.
+    let content: Vec<u8> = (0..300_001u32)
+        .map(|i| (i.wrapping_mul(i) >> 7) as u8)
+        .collect();
+    fs::write(&path, &content).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .sync_all()
+        .unwrap();
+    let allocated = allocated(&path);
+    // 64 Kio : au-delà des blocs usuels des trois systèmes.
+    assert!(
+        (300_001..=300_001 + 65_536).contains(&allocated),
+        "{allocated}"
+    );
+}
+
 /// Ce que seul un handle Windows garantit ou refuse.
 #[cfg(windows)]
 mod windows {

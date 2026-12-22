@@ -446,8 +446,31 @@ pub fn open_for_identity(path: &Path) -> io::Result<File> {
 
 /// Nombre de liens physiques du fichier ouvert (`FileStandardInfo`).
 #[cfg(windows)]
-#[allow(unsafe_code)]
 pub fn link_count(file: &File) -> io::Result<u32> {
+    Ok(standard_info(file)?.NumberOfLinks)
+}
+
+/// Place sur le disque du fichier ouvert (`FileStandardInfo`), juste aussi pour un
+/// fichier creux ou compressé par NTFS (`allocated_size_of_compressed_file`).
+#[cfg(windows)]
+pub fn allocated_size(file: &File) -> io::Result<u64> {
+    u64::try_from(standard_info(file)?.AllocationSize).map_err(io::Error::other)
+}
+
+/// Place sur le disque d'après `stat` : `st_blocks` compte des blocs de 512 octets,
+/// quel que soit le bloc du système de fichiers.
+#[cfg(unix)]
+pub fn allocated_size(stat: &libc::stat) -> u64 {
+    u64::try_from(stat.st_blocks)
+        .unwrap_or(0)
+        .saturating_mul(512)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn standard_info(
+    file: &File,
+) -> io::Result<windows_sys::Win32::Storage::FileSystem::FILE_STANDARD_INFO> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx,
@@ -467,7 +490,7 @@ pub fn link_count(file: &File) -> io::Result<u32> {
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(info.NumberOfLinks)
+    Ok(info)
 }
 
 /// Chemin réel du fichier ou dossier ouvert (`GetFinalPathNameByHandleW`), forme
