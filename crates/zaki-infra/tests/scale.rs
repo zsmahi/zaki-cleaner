@@ -1,0 +1,391 @@
+//! Mesure à grande échelle, journal compris, sur des fichiers fabriqués dans un dossier
+//! `tempfile` : jamais un vrai cache. La mesure est lancée à la demande :
+//!
+//! `cargo test --release -p zaki-infra --test scale -- --ignored --nocapture`
+//!
+//! Trois passages par taille, ou `ZAKI_SCALE_PASSES`. Compter plusieurs minutes par passage.
+//!
+//! Elle affiche des temps et ne les juge pas : ils dépendent du disque. Elle vérifie que
+//! tout a été fait, et le nombre d'ajouts au journal, chacun synchronisé.
+
+use std::cell::Cell;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime};
+
+use zaki_application::{
+    EntryKind, Environment, Execution, FoundEntry, ItemResult, Journal, LockedQuarantine,
+    PurgeResult, Quarantine, QuarantineRefused, QuarantineUnavailable, RestoreResult, ScanIssue,
+    builtin_rules, clean, list, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
+};
+use zaki_domain::{
+    ApprovedPlan, InvalidProtectedPath, Platform, ProtectedPaths, Record, RootVar, Rule,
+};
+use zaki_infra::{FsQuarantine, FsQuarantineStore, JournalFile, LockedFsQuarantine, StdFileSystem};
+
+mod support;
+use support::TestEnvironment;
+
+const SIZES: [usize; 2] = [1_100, 11_000];
+const CONTENT: [u8; 1024] = [b'z'; 1024];
+
+/// Nombre d'appels et temps passé.
+#[derive(Clone, Copy)]
+struct Reading {
+    calls: usize,
+    time: Duration,
+}
+
+#[derive(Default)]
+struct Meter {
+    calls: Cell<usize>,
+    time: Cell<Duration>,
+}
+
+impl Meter {
+    fn measure<T>(&self, action: impl FnOnce() -> T) -> T {
+        let start = Instant::now();
+        let result = action();
+        self.time.set(self.time.get() + start.elapsed());
+        self.calls.set(self.calls.get() + 1);
+        result
+    }
+
+    fn take(&self) -> Reading {
+        Reading {
+            calls: self.calls.take(),
+            time: self.time.take(),
+        }
+    }
+}
+
+/// L'environnement d'essai, dont la liste protégée, celle du système, est chronométrée.
+struct MeteredEnvironment {
+    inner: TestEnvironment,
+    protected: Meter,
+}
+
+impl Environment for MeteredEnvironment {
+    fn platform(&self) -> Platform {
+        self.inner.platform()
+    }
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+        self.inner.resolve(var)
+    }
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        self.inner.allowed_roots(var)
+    }
+    fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+        self.protected.measure(|| self.inner.protected_paths())
+    }
+    fn now(&self) -> SystemTime {
+        self.inner.now()
+    }
+    fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        self.inner.quarantine_dir()
+    }
+    fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
+        self.inner.home_dir()
+    }
+}
+
+/// La vraie quarantaine, dont les ajouts au journal sont chronométrés.
+#[derive(Clone, Default)]
+struct MeteredQuarantine {
+    journal: Rc<Meter>,
+    /// Contrôles du journal sur le disque, avant et après chaque destruction.
+    on_disk: Rc<Meter>,
+    /// Les issues d'une mise en quarantaine ne sont pas écrites : tous les éléments
+    /// restent « prévus », le pire cas d'une réconciliation.
+    lose_outcomes: bool,
+}
+
+struct MeteredLocked(LockedFsQuarantine, MeteredQuarantine);
+struct MeteredJournal(JournalFile, MeteredQuarantine);
+
+type MeteredExecution = Execution<MeteredJournal, FsQuarantineStore>;
+
+impl Quarantine for MeteredQuarantine {
+    type Locked = MeteredLocked;
+    fn volume(&self, dir: &Path) -> io::Result<u64> {
+        FsQuarantine.volume(dir)
+    }
+    fn lock(&self, dir: &Path) -> Result<MeteredLocked, QuarantineUnavailable> {
+        Ok(MeteredLocked(FsQuarantine.lock(dir)?, self.clone()))
+    }
+    fn kind_of(&self, path: &Path) -> EntryKind {
+        FsQuarantine.kind_of(path)
+    }
+}
+
+impl MeteredLocked {
+    fn wrap(&self, execution: Execution<JournalFile, FsQuarantineStore>) -> MeteredExecution {
+        Execution {
+            name: execution.name,
+            journal: MeteredJournal(execution.journal, self.1.clone()),
+            records: execution.records,
+            store: execution.store,
+        }
+    }
+}
+
+impl LockedQuarantine for MeteredLocked {
+    type Store = FsQuarantineStore;
+    type Journal = MeteredJournal;
+    fn executions(&self) -> io::Result<Vec<String>> {
+        self.0.executions()
+    }
+    fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
+        self.0.contents(name)
+    }
+    fn open(&self, name: &str) -> Result<MeteredExecution, String> {
+        self.0.open(name).map(|execution| self.wrap(execution))
+    }
+    fn create(&self) -> io::Result<MeteredExecution> {
+        self.0.create().map(|execution| self.wrap(execution))
+    }
+}
+
+impl Journal for MeteredJournal {
+    fn append(&mut self, record: &Record) -> io::Result<()> {
+        if self.1.lose_outcomes && matches!(record, Record::Done { .. } | Record::Finished) {
+            return Ok(());
+        }
+        self.1.journal.measure(|| self.0.append(record))
+    }
+    fn still_on_disk(&self) -> io::Result<()> {
+        self.1.on_disk.measure(|| self.0.still_on_disk())
+    }
+}
+
+/// Une commande mesurée une fois.
+struct Sample {
+    command: &'static str,
+    total: Duration,
+    journal: Reading,
+    on_disk: Reading,
+    protected: Reading,
+}
+
+struct Bench {
+    // Supprimé avec tout son contenu à la fin du passage.
+    _dir: tempfile::TempDir,
+    files: usize,
+    env: MeteredEnvironment,
+    quarantine: MeteredQuarantine,
+    rules: Vec<Rule>,
+    samples: Vec<Sample>,
+}
+
+impl Bench {
+    /// `files` fichiers dans deux niveaux de 256 dossiers, comme le cache de npm. Leur
+    /// âge vient de l'horloge de l'essai, avancée de 30 jours.
+    fn new(files: usize) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let env = TestEnvironment::new(&fs::canonicalize(dir.path()).unwrap());
+        for index in 0..files {
+            // Multiplicateur impair : répartit sans hasard, donc toujours pareil.
+            let spread = u32::try_from(index).unwrap().wrapping_mul(2_654_435_761);
+            let [first, second, ..] = spread.to_be_bytes();
+            let folder = env
+                .root
+                .join(format!("{first:02x}"))
+                .join(format!("{second:02x}"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{index:0>40}")), CONTENT).unwrap();
+        }
+        let mut rules = builtin_rules().unwrap();
+        rules.retain(|rule| rule.id.0 == "temp.user");
+        assert_eq!(rules.len(), 1);
+        Self {
+            _dir: dir,
+            files,
+            env: MeteredEnvironment {
+                inner: env,
+                protected: Meter::default(),
+            },
+            quarantine: MeteredQuarantine::default(),
+            rules,
+            samples: Vec::new(),
+        }
+    }
+
+    fn record<T>(&mut self, command: &'static str, action: impl FnOnce(&Self) -> T) -> T {
+        self.quarantine.journal.take();
+        self.quarantine.on_disk.take();
+        self.env.protected.take();
+        let start = Instant::now();
+        let result = action(self);
+        self.samples.push(Sample {
+            command,
+            total: start.elapsed(),
+            journal: self.quarantine.journal.take(),
+            on_disk: self.quarantine.on_disk.take(),
+            protected: self.env.protected.take(),
+        });
+        result
+    }
+
+    /// Ajouts au journal de la dernière commande.
+    fn appended(&self) -> usize {
+        self.samples.last().unwrap().journal.calls
+    }
+
+    fn approved_plan(&self) -> ApprovedPlan {
+        let report = scan(&self.rules, &self.env, &StdFileSystem);
+        assert!(report.issues.is_empty(), "{:?}", report.issues);
+        let volume = quarantine_volume(&self.env, &self.quarantine).unwrap();
+        let plan = prepare(&report, volume).unwrap().plan.unwrap();
+        assert_eq!(plan.entries().len(), self.files);
+        plan.approve()
+    }
+
+    fn clean(&self, plan: ApprovedPlan, quarantine: &MeteredQuarantine) -> String {
+        let cleaned = clean(plan, &self.rules, &self.env, quarantine, self.env.now()).unwrap();
+        let done = |(_, result): &(PathBuf, ItemResult)| *result == ItemResult::Done;
+        assert_eq!(cleaned.report.stopped, None);
+        assert_eq!(cleaned.report.items.len(), self.files);
+        assert!(cleaned.report.items.iter().all(done));
+        cleaned.execution.unwrap()
+    }
+
+    fn journal_bytes(&self, execution: &str) -> u64 {
+        let journal = self.env.inner.quarantine().join(execution).join("journal");
+        fs::metadata(journal).unwrap().len()
+    }
+
+    /// Scan, mise en quarantaine, liste et restauration de tous les fichiers. Rend la
+    /// taille du journal de la mise en quarantaine.
+    fn clean_then_restore(&mut self) -> u64 {
+        let files = self.files;
+        let plan = self.record("scan", Self::approved_plan);
+        let first = self.record("clean", |bench| bench.clean(plan, &bench.quarantine));
+        // En-tête, prévu et issue par fichier, fin.
+        assert_eq!(self.appended(), 2 * files + 2);
+        let journal_bytes = self.journal_bytes(&first);
+
+        let listing = self.record("quarantine", |bench| {
+            list(&bench.env, &bench.quarantine).unwrap()
+        });
+        assert_eq!(
+            listing.executions[0].elements.as_ref().unwrap().len(),
+            files
+        );
+
+        let restored = self.record("restore", |bench| {
+            restore(&first, None, &bench.env, &bench.quarantine).unwrap()
+        });
+        let back = RestoreResult::Restored { modified: false };
+        assert_eq!(restored.items.len(), files);
+        assert!(restored.items.iter().all(|item| item.result == back));
+        assert_eq!(self.appended(), 2 * files);
+        journal_bytes
+    }
+
+    /// Une exécution dont aucune issue n'est écrite, réconciliée puis purgée.
+    fn reconcile_then_purge(&mut self) {
+        let files = self.files;
+        let plan = self.approved_plan();
+        let losing = MeteredQuarantine {
+            lose_outcomes: true,
+            ..self.quarantine.clone()
+        };
+        let execution = self.clean(plan, &losing);
+        let listing = self.record("réconciliation", |bench| {
+            list(&bench.env, &bench.quarantine).unwrap()
+        });
+        assert!(!listing.has_failure());
+        assert_eq!(self.appended(), files + 1);
+
+        let report = self.record("purge", |bench| {
+            let mut prepared =
+                prepare_purge(&execution, None, &bench.env, &bench.quarantine).unwrap();
+            let plan = prepared.plan.take().unwrap();
+            purge(prepared, plan.approve())
+        });
+        let purged = |result: &PurgeResult| matches!(result, PurgeResult::Purged { .. });
+        assert_eq!(report.stopped, None);
+        assert_eq!(report.items.len(), files);
+        assert!(report.items.iter().all(|item| purged(&item.result)));
+        // Schéma 2, puis prévu et issue par fichier.
+        assert_eq!(self.appended(), 2 * files + 1);
+    }
+}
+
+/// Un passage complet : chaque suite de commandes dans son dossier neuf, pour qu'aucune
+/// ne relise l'historique d'une autre.
+fn pass(files: usize) -> (Vec<Sample>, u64) {
+    let (mut samples, journal_bytes) = {
+        let mut bench = Bench::new(files);
+        let journal_bytes = bench.clean_then_restore();
+        (bench.samples, journal_bytes)
+    };
+    let mut bench = Bench::new(files);
+    bench.reconcile_then_purge();
+    samples.append(&mut bench.samples);
+    (samples, journal_bytes)
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values[values.len() / 2]
+}
+
+/// L'outillage lui-même, à petite échelle, avec les tests ordinaires.
+#[test]
+fn every_command_handles_every_file() {
+    let _guard = support::no_spawn();
+    let (samples, journal_bytes) = pass(40);
+    assert_eq!(samples.len(), 6);
+    assert!(journal_bytes > 0);
+}
+
+#[test]
+#[ignore = "mesure : à lancer seule, en --release"]
+fn measure() {
+    let passes_asked: usize = match std::env::var("ZAKI_SCALE_PASSES") {
+        Ok(passes) => passes.parse().unwrap(),
+        Err(_) => 3,
+    };
+    // Impair : la médiane est un vrai passage.
+    assert!(passes_asked % 2 == 1);
+    let _guard = support::no_spawn();
+    println!(
+        "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels)"
+    );
+    for files in SIZES {
+        let mut passes = Vec::new();
+        let mut journal_bytes = 0;
+        for _ in 0..passes_asked {
+            let (samples, bytes) = pass(files);
+            journal_bytes = bytes;
+            passes.push(samples);
+        }
+        for index in 0..passes[0].len() {
+            let column = |value: fn(&Sample) -> Duration| -> Vec<f64> {
+                passes
+                    .iter()
+                    .map(|pass| value(&pass[index]).as_secs_f64())
+                    .collect()
+            };
+            let totals = column(|sample| sample.total);
+            let min = totals.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = totals.iter().copied().fold(0.0, f64::max);
+            let sample = &passes[0][index];
+            println!(
+                "{files:>8} | {:<14} | {:>8.2} ({min:.2} à {max:.2}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({})",
+                sample.command,
+                median(totals),
+                median(column(|sample| sample.journal.time)),
+                sample.journal.calls,
+                median(column(|sample| sample.on_disk.time)),
+                sample.on_disk.calls,
+                median(column(|sample| sample.protected.time)),
+                sample.protected.calls,
+            );
+        }
+        println!("{files:>8} | journal après clean : {journal_bytes} octets");
+    }
+}

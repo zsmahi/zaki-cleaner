@@ -75,7 +75,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 - Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire.
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
-- Seule la réponse exacte `oui` approuve. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
+- Seule la réponse exacte `oui` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
 - Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
 - Un scan qui a une racine refusée ne produit aucun plan. Un cache absent, déplacé par une variable d’environnement, ou atteint par un lien (v0.2.2) n’est pas une racine refusée : sa seule règle est écartée et signalée, et la liste blanche ne s’élargit pas.
 - Les constats situés sur un autre volume que la quarantaine n’entrent pas dans le plan : ils sont affichés à part, avec leurs chemins, « non pris en charge en v0.2 ».
@@ -131,11 +131,11 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ### Sélection et confirmation
 
-- Une exécution, ou des éléments nommés de cette exécution. Ni sélection par durée, ni « tout ».
+- Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Ni sélection par durée, ni « tout ».
 - La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question (résumé par règle au-delà de 50 éléments, voir Plan et approbation) : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
-- Seule la réponse exacte `purger` approuve. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
-- La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). `clean` et `purge` partagent cette fonction.
+- Seule la réponse exacte `purger` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
+- La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). Avec `liste <règle>` (v0.2.2), la borne suit la plus longue réponse possible ; une réponse trop longue abandonne, et son reste n'est jamais lu comme une réponse. `clean` et `purge` partagent cette fonction.
 - Le plan de purge n'existe qu'en mémoire (même raison que l'ADR 0001). S'il est vide, aucune question n'est posée.
 
 ### Deux comparaisons d'identité
@@ -206,7 +206,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ### `zaki quarantine`
 
-- Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À la fin : le total de la taille occupée.
+- Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À partir de la v0.2.2, `zaki quarantine` résume les éléments par règle, et `zaki quarantine <exécution>` les donne tous. À la fin : le total de la taille occupée.
 - La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien.
 - Codes de sortie. 0 : la liste est donnée, même si elle montre un problème déjà noté au journal (introuvable, substitut conservé), ou un élément disparu, ou remplacé par autre chose qu'un fichier, depuis sa mise en quarantaine. 3 : la réconciliation faite par cette commande découvre un problème (un élément introuvable ou un substitut conservé ; une fois noté, il ne donne plus que 0) ou en rencontre un (exécution illisible ou non réconciliée ; code 3 tant que cela dure). 1 : quarantaine invalide ou verrouillée. 2 : usage.
 
