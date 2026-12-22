@@ -67,13 +67,16 @@ fn displayed_plan_is_executed_plan() {
     assert_eq!(shown, executed);
 }
 
-/// Une longue entrée sans fin de ligne n'est pas lue en entier : refusée.
+/// Une longue entrée sans fin de ligne n'est pas lue en entier : refusée, et
+/// six octets au plus sont consommés (« oui\r\n » et un de plus).
 #[test]
 fn long_answer_is_refused() {
     let bench = bench(&TWO);
     let long = format!("oui{}", " ".repeat(1 << 20));
-    let (code, output) = bench.answer(&long);
+    let mut input = std::io::Cursor::new(long.as_bytes());
+    let (code, output) = bench.clean(&mut input);
     assert_eq!(code, 4, "{output}");
+    assert!(input.position() <= 6, "lus : {} octets", input.position());
     assert!(!bench.env.quarantine().exists());
 }
 
