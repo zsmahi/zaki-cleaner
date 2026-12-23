@@ -903,3 +903,24 @@ fn kept_modified_counts_as_quarantined() {
     assert_eq!(report.quarantined_bytes, identity(900).size);
     assert_eq!(report.freed_bytes, 0);
 }
+
+/// Pour chaque fichier, une écriture synchronisée avant le renommage et une après.
+#[test]
+fn two_syncs_per_file_in_order() {
+    let log = Log::default();
+    let store = FakeStore::new(&log, &FILES);
+    let mut journal = FakeJournal::new(&log);
+    run(&store, &mut journal, three());
+    let mut steps = log.borrow().clone();
+    steps.retain(|line| line.starts_with("append+sync") || line.starts_with("move_in"));
+    let file = |item: u64| {
+        [
+            "append+sync Planned".to_owned(),
+            format!("move_in {item}"),
+            "append+sync Done".to_owned(),
+        ]
+    };
+    assert_eq!(steps[0], "append+sync Header");
+    assert_eq!(steps[1..10], [file(0), file(1), file(2)].concat());
+    assert_eq!(steps[10..], ["append+sync Finished"]);
+}

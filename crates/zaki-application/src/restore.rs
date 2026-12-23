@@ -2,6 +2,7 @@
 //! revalidé maintenant, sans jamais rien écraser. Pas de confirmation : une
 //! restauration ne peut rien détruire.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 
@@ -9,7 +10,7 @@ use zaki_domain::{
     ElementStatus, Failure, Planned, Record, RootVar, RuleId, Seen, TargetIdentity, is_within,
 };
 
-use crate::command::{ExecutionRefused, Opened, Reconciled, open_execution, select};
+use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
 use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
 
 /// Issue de la restauration d'un élément.
@@ -23,6 +24,9 @@ pub enum RestoreResult {
     /// Chemin d'origine sous aucune racine acceptée maintenant, ou protégé : rien
     /// n'est écrit, pas même au journal.
     Refused,
+    /// Son dossier de racine est absent, déplacé ou devenu un lien : rien n'est écrit, et
+    /// Zaki ne le recrée pas.
+    RootGone { expected: PathBuf },
     /// Échec explicite ; l'élément reste en quarantaine.
     Failed(Failure),
     /// Absent de la quarantaine.
@@ -51,8 +55,8 @@ pub struct RestoredItem {
 pub struct RestoreReport {
     pub reconciled: Vec<Reconciled>,
     pub items: Vec<RestoredItem>,
-    /// Les éléments ont été nommés : un élément non restaurable est un échec.
-    pub explicit: bool,
+    /// Désignés par leur numéro : un élément non restaurable est alors un échec.
+    named: HashSet<u64>,
     /// Journal non écrit, dossiers non synchronisés ou quarantaine illisible :
     /// tout s'est arrêté là.
     pub stopped: Option<String>,
@@ -72,7 +76,7 @@ impl RestoreReport {
                 RestoreResult::NotRestorable(
                     ElementStatus::Missing | ElementStatus::KeptSubstitute,
                 ) => true,
-                RestoreResult::NotRestorable(_) => self.explicit,
+                RestoreResult::NotRestorable(_) => self.named.contains(&item.item),
                 _ => true,
             })
     }
@@ -85,7 +89,7 @@ impl RestoreReport {
 /// déplacement sans écrasement, synchronisation, issue synchronisée.
 pub fn restore<Q: Quarantine>(
     execution: &str,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
     env: &impl Environment,
     quarantine: &Q,
     progress: Progress,
@@ -101,11 +105,11 @@ pub fn restore<Q: Quarantine>(
     let mut report = RestoreReport {
         reconciled,
         items: Vec::new(),
-        explicit: items.is_some(),
+        named: selected.named,
         stopped: None,
     };
-    let total = selected.len();
-    for state in selected {
+    let total = selected.states.len();
+    for state in selected.states {
         let planned = &state.planned;
         let result = if report.stopped.is_some() {
             RestoreResult::NotStarted
@@ -150,8 +154,9 @@ fn restore_one<S: QuarantineStore>(
     journal: &mut impl Journal,
 ) -> (RestoreResult, Option<io::Error>) {
     let item = planned.item;
-    let Some(check) = destination_check(planned, env) else {
-        return (RestoreResult::Refused, None);
+    let check = match destination_check(planned, env) {
+        Ok(check) => check,
+        Err(refused) => return (refused, None),
     };
     let source = match store.seen_in_quarantine(item) {
         Err(error) => return (RestoreResult::NotStarted, Some(error)),
@@ -205,25 +210,38 @@ fn restore_one<S: QuarantineStore>(
 /// Le chemin d'origine doit être sous une racine acceptée maintenant (liste
 /// blanche exacte, non protégée), sans l'être, et hors des chemins protégés. Un
 /// journal ne fait jamais écrire ailleurs.
-fn destination_check(planned: &Planned, env: &impl Environment) -> Option<RootCheck> {
+fn destination_check(
+    planned: &Planned,
+    env: &impl Environment,
+) -> Result<RootCheck, RestoreResult> {
     let origin = &planned.origin;
-    let protected = env.protected_paths().ok()?;
+    let protected = env.protected_paths().map_err(|_| RestoreResult::Refused)?;
     // Redondant tant qu'une racine acceptée ne contient aucun chemin protégé
     // (`allows_root`) : gardé si cette règle change.
     if !protected.allows_target(origin) {
-        return None;
+        return Err(RestoreResult::Refused);
     }
-    let root = RootVar::ALL.into_iter().find_map(|var| {
-        let root = env.resolve(var).ok()?;
-        let accepted = env
-            .allowed_roots(var)
-            .iter()
-            .any(|allowed| allowed.as_os_str() == root.as_os_str())
-            && protected.allows_root(&root);
-        let under = is_within(origin, &root)? && origin != &root;
-        (accepted && under).then_some(root)
-    })?;
-    Some(RootCheck { root, protected })
+    let mut expected = None;
+    for var in RootVar::ALL {
+        let allowed = env.allowed_roots(var);
+        let under = |root: &&PathBuf| origin != *root && is_within(origin, root) == Some(true);
+        let Some(home) = allowed.iter().find(under) else {
+            continue;
+        };
+        match env.resolve(var) {
+            Ok(root) if root.as_os_str() == home.as_os_str() => {
+                if protected.allows_root(&root) {
+                    return Ok(RootCheck { root, protected });
+                }
+            }
+            _ => expected = Some(home.clone()),
+        }
+    }
+    Err(
+        expected.map_or(RestoreResult::Refused, |expected| RestoreResult::RootGone {
+            expected,
+        }),
+    )
 }
 
 #[cfg(test)]

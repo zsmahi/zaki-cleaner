@@ -133,7 +133,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ### Sélection et confirmation
 
-- Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Ni sélection par durée, ni « tout ».
+- Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Une plage est comparée aux éléments connus, jamais développée ; une borne ou une règle inconnue, ou une plage inversée, refuse tout. Un élément désigné par son numéro et qui n'est pas en quarantaine est un échec (code 3) ; une plage ou une règle le passe. Ni sélection par durée, ni « tout ».
 - La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question (résumé par règle au-delà de 50 éléments, voir Plan et approbation) : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
 - Seule la réponse exacte `purger` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.

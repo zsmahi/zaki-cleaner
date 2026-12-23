@@ -188,6 +188,7 @@ fn delete_plan_is_refused_with_reason() {
     let path = bench.env.root.join("x.tmp");
     let plan = CleaningPlan::new(vec![finding(path.clone(), 1, ProposedAction::Delete)]);
     let prepared = Prepared {
+        skipped: Vec::new(),
         plan,
         other_volume: Vec::new(),
     };
@@ -211,6 +212,7 @@ fn other_volume_section() {
     let here = bench.env.root.join("a.tmp");
     let elsewhere = bench.base.join("ailleurs.tmp");
     let prepared = Prepared {
+        skipped: Vec::new(),
         plan: CleaningPlan::new(vec![finding(here, 1, ProposedAction::Quarantine)]),
         other_volume: vec![finding(elsewhere.clone(), 2, ProposedAction::Quarantine)],
     };
@@ -233,6 +235,7 @@ fn hidden_name_is_visible_in_other_volume_and_refusal() {
     let bench = bench(&TWO);
     let hidden = bench.base.join(support::HIDDEN);
     let prepared = Prepared {
+        skipped: Vec::new(),
         plan: CleaningPlan::new(vec![finding(hidden.clone(), 1, ProposedAction::Delete)]),
         other_volume: vec![finding(hidden, 2, ProposedAction::Quarantine)],
     };

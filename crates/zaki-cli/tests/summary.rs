@@ -8,13 +8,17 @@ use std::io::{self, Cursor, Write};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use zaki_application::{Environment, Prepared, prepare, quarantine_volume, rules_for, scan};
+use zaki_application::{
+    Environment, Prepared, SkipReason, SkippedRule, prepare, quarantine_volume, rules_for, scan,
+};
 use zaki_cli::clean::confirm_and_clean;
 use zaki_cli::purge::plan_text;
 use zaki_cli::render::display_path;
 use zaki_cli::{purge, restore};
 use zaki_domain::{PurgeEntry, PurgePlan, Record, Rule, RuleId, Shown, TargetIdentity};
 use zaki_infra::{FsQuarantine, JournalFile, StdFileSystem};
+
+use zaki_application::Selector;
 
 mod support;
 use support::{Bench, HIDDEN, assert_all_visible, assert_labelled, bench};
@@ -185,6 +189,12 @@ fn summary_equals_sum_of_list() {
     {
         fs::write(&path.0, vec![1; n + 1]).unwrap();
     }
+    // Place sur le disque de chaque règle, lue par le scan.
+    let plan = prepared(&bench).0.plan.unwrap();
+    let place = |rule: &str| -> String {
+        let entries = plan.entries().iter().filter(|e| e.rule_id.0 == rule);
+        zaki_cli::render::format_size(entries.map(|e| e.allocated.unwrap()).sum())
+    };
     let mut all = Vec::new();
     let mut bytes = 0;
     for rule in RULES {
@@ -214,6 +224,9 @@ fn summary_equals_sum_of_list() {
         let size_text = zaki_cli::render::format_size(size);
         let expected = format!("  {rule}  {} fichiers, taille {size_text}, ", lines.len());
         assert!(summary.starts_with(&expected), "{summary} / {expected}");
+        assert_ne!(place(rule), size_text);
+        let expected = format!("place sur le disque {}", place(rule));
+        assert!(summary.ends_with(&expected), "{summary} / {expected}");
         bytes += size;
         all.extend(listed(&output).into_iter().map(str::to_owned));
     }
@@ -404,6 +417,33 @@ fn question_is_asked_again_after_list() {
     }
 }
 
+/// Une règle écartée est redite avec la question, pas seulement avant la liste.
+#[test]
+fn skipped_rules_are_repeated_with_the_question() {
+    let bench = with_files(60);
+    let (mut prepared, rules) = prepared(&bench);
+    prepared.skipped = vec![SkippedRule {
+        rule_id: RuleId("pip.http".into()),
+        path: None,
+        reason: SkipReason::NotAFolder,
+    }];
+    let (env, mut output) = (&bench.env, Vec::new());
+    let mut input = &b"liste\n\nnon\n"[..];
+    let now = env.now();
+    let code = confirm_and_clean(
+        prepared,
+        &rules,
+        env,
+        &FsQuarantine,
+        now,
+        &mut input,
+        &mut output,
+    );
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!((code, output.matches(CLEAN).count()), (4, 2), "{output}");
+    assert_eq!(output.matches("pip.http").count(), 2, "{output}");
+}
+
 /// « liste temp.user », sa fin de ligne et un caractère de trop : jamais plus.
 #[test]
 fn answer_bound_still_holds() {
@@ -451,6 +491,107 @@ fn every_failure_is_listed() {
         2,
         "{output}"
     );
+}
+
+/// 60 introuvables avant « purger », puis 60 échecs après : autant de lignes entières.
+#[test]
+fn every_purge_problem_is_listed() {
+    let bench = with_files(180);
+    assert_eq!(clean(&bench, "oui\n").0, 0);
+    let files = bench.env.quarantine().join("1").join("files");
+    let gone = |item: usize| fs::remove_file(files.join(item.to_string())).unwrap();
+    (0..60).for_each(gone);
+    let origins: Vec<String> = records(&bench)
+        .iter()
+        .filter_map(|record| match record {
+            Record::Planned(planned) => Some(display_path(&planned.origin)),
+            _ => None,
+        })
+        .collect();
+    let (_, output) = purged(&bench, "non\n");
+    for (item, origin) in origins.iter().enumerate() {
+        let line = format!("  {item}  {origin} : INTROUVABLE en quarantaine");
+        assert_eq!(output.contains(&line), item < 60, "{line}");
+    }
+
+    /// Répond « purger » après avoir retiré 60 fichiers montrés.
+    struct Late<F: FnMut()>(F, &'static [u8]);
+    impl<F: FnMut()> io::Read for Late<F> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            (self.0)();
+            self.1.read(buffer)
+        }
+    }
+    let mut removed = false;
+    let late = Late(
+        || {
+            if !std::mem::replace(&mut removed, true) {
+                (60..120).for_each(gone);
+            }
+        },
+        b"purger\n",
+    );
+    let (mut output, mut input) = (Vec::new(), io::BufReader::new(late));
+    let code = purge::run(
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut input,
+        &mut output,
+    );
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(code, 3, "{output}");
+    let report = output.split(PURGE).nth(1).unwrap();
+    for (item, origin) in origins.iter().enumerate() {
+        let line = format!("  {item}  {origin} : ");
+        assert_eq!(report.contains(&line), (60..120).contains(&item), "{line}");
+    }
+    assert_eq!(in_quarantine(&bench), 0);
+}
+
+/// Un cache dont le dossier a disparu : le refus nomme le dossier attendu, une fois.
+#[test]
+fn missing_root_is_named() {
+    let mut bench = with_files(0);
+    bench.env.caches.local = Some(bench.base.join("Local"));
+    let folder = bench.base.join("Local").join("npm-cache").join("_cacache");
+    fs::create_dir_all(&folder).unwrap();
+    for n in 0..60 {
+        fs::write(folder.join(format!("{n}.tmp")), "x").unwrap();
+    }
+    let mut rule = rules_for(bench.env.platform()).unwrap().remove(0);
+    rule.root = zaki_domain::RootVar::NpmCache;
+    let report = scan(std::slice::from_ref(&rule), &bench.env, &StdFileSystem);
+    let volume = quarantine_volume(&bench.env, &FsQuarantine).unwrap();
+    let prepared = prepare(&report, volume).unwrap();
+    let (env, mut output) = (&bench.env, Vec::new());
+    let now = env.now();
+    let mut input = &b"oui\n"[..];
+    let rules = [rule];
+    let code = confirm_and_clean(
+        prepared,
+        &rules,
+        env,
+        &FsQuarantine,
+        now,
+        &mut input,
+        &mut output,
+    );
+    assert_eq!(code, 0);
+    fs::remove_dir_all(bench.base.join("Local").join("npm-cache")).unwrap();
+    let mut output = Vec::new();
+    let code = restore::run("1", None, env, &FsQuarantine, &mut output);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(code, 3);
+    let line = format!("Dossier attendu : {}.", display_path(&folder));
+    assert_eq!(output.matches(&line).count(), 1, "{output}");
+    assert_eq!(
+        output.matches("REFUSÉ, dossier attendu").count(),
+        60,
+        "{output}"
+    );
+    assert_eq!(in_quarantine(&bench), 60);
 }
 
 fn entry(item: u64, modified: bool, links: u64, allocated: Option<u64>) -> PurgeEntry {
@@ -573,7 +714,13 @@ fn quarantine_summary_and_detail() {
     let mut output = Vec::new();
     let env = &bench.env;
     assert_eq!(
-        restore::run("1", Some(&[1]), env, &FsQuarantine, &mut output),
+        restore::run(
+            "1",
+            Some(&[1].map(Selector::Item)),
+            env,
+            &FsQuarantine,
+            &mut output
+        ),
         0
     );
     let files = env.quarantine().join("1").join("files");

@@ -80,13 +80,16 @@ impl Environment for TestEnvironment {
 /// ouverts des autres tests du même binaire ; sous Unix, le verrou de la
 /// quarantaine (`flock`) suit le descripteur et survit un instant à sa fermeture
 /// ici (constaté sur la CI macOS, run 22). Un test qui lance un processus, et un
-/// test qui prend le verrou pour le reprendre ensuite, tiennent ce garde.
+/// test qui prend le verrou pour le reprendre ensuite, tiennent ce garde. Windows
+/// n'hérite que des descripteurs désignés : rien à garder.
 static SPAWNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn no_spawn() -> std::sync::MutexGuard<'static, ()> {
-    SPAWNS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+pub fn no_spawn() -> Option<std::sync::MutexGuard<'static, ()>> {
+    cfg!(unix).then(|| {
+        SPAWNS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    })
 }
 
 /// Lien de dossier : symbolique sous Unix, jonction sous Windows (sans droits

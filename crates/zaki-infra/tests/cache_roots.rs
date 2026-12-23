@@ -544,3 +544,86 @@ fn no_base_means_no_cache() {
         ));
     }
 }
+
+/// Le cache pip d'un essai, nettoyé : `(fichier, élément en quarantaine)`.
+fn cleaned_pip(bench: &Bench) -> (PathBuf, PathBuf) {
+    let (_, file) = bench.fill(RootVar::PipHttp);
+    let rules = [rule(RootVar::PipHttp)];
+    let cleaned = bench.clean(&bench.scan(&rules), &rules);
+    assert_eq!(cleaned.len(), 1);
+    assert_eq!(cleaned[0].1, ItemResult::Done);
+    assert!(!file.exists());
+    (file, bench.env.quarantine().join("1/files/0"))
+}
+
+/// Rien n'est restauré, le dossier attendu est nommé, l'élément reste entier.
+fn assert_root_gone(bench: &Bench, kept: &Path, expected: &Path) {
+    let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    assert!(restored.has_failure());
+    assert_eq!(
+        restored.items[0].result,
+        RestoreResult::RootGone {
+            expected: expected.into()
+        }
+    );
+    assert!(kept.is_file());
+}
+
+#[test]
+fn missing_root_is_named() {
+    let _guard = no_spawn();
+    let bench = bench();
+    let (file, kept) = cleaned_pip(&bench);
+    fs::remove_dir_all(bench.base.join("Local/pip")).unwrap();
+    assert_root_gone(&bench, &kept, &bench.folder(RootVar::PipHttp));
+    assert!(!bench.base.join("Local/pip").exists(), "jamais recréé");
+    // Recréé par l'outil : la même commande rend le fichier.
+    fs::create_dir_all(bench.folder(RootVar::PipHttp)).unwrap();
+    let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    assert!(!restored.has_failure() && file.is_file(), "{restored:?}");
+}
+
+/// Dossier déplacé, déplacé puis remplacé par un lien, ou cache réglé ailleurs : rien
+/// n'arrive dans l'autre dossier.
+#[test]
+fn moved_root_restores_nothing() {
+    let _guard = no_spawn();
+    for case in ["déplacé", "lien", "variable"] {
+        let mut bench = bench();
+        let (_, kept) = cleaned_pip(&bench);
+        let (folder, moved) = (bench.folder(RootVar::PipHttp), bench.base.join("ailleurs"));
+        if case == "variable" {
+            fs::create_dir_all(moved.join("http-v2")).unwrap();
+            bench.set("PIP_CACHE_DIR", moved.clone());
+        } else {
+            fs::rename(&folder, &moved).unwrap();
+        }
+        if case == "lien" {
+            link_dir(&moved, &folder);
+        }
+        assert_root_gone(&bench, &kept, &folder);
+        assert!(contents(&moved).is_empty(), "{case}");
+    }
+}
+
+/// Pris sous `pip\\cache`, dossier supprimé, puis recréé `pip\\Cache` par l'outil.
+#[cfg(windows)]
+#[test]
+fn restore_ignores_folder_case() {
+    let _guard = no_spawn();
+    let bench = bench();
+    let lower = bench.base.join(r"Local\pip\cache");
+    write(&lower.join(r"http-v2\ab\entry"));
+    let (file, _) = cleaned_pip(&bench);
+    let records = zaki_infra::JournalFile::read(&bench.env.quarantine().join("1")).unwrap();
+    let planned = format!("{records:?}");
+    assert!(planned.contains(r"\\pip\\cache\\http-v2"), "{planned}");
+    fs::remove_dir_all(&lower).unwrap();
+    // Le sous-dossier aussi revient dans une autre casse.
+    let upper = bench.base.join(r"Local\pip\Cache\HTTP-v2\AB");
+    fs::create_dir_all(&upper).unwrap();
+    let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    assert!(!restored.has_failure(), "{restored:?}");
+    assert_eq!(contents(&bench.base.join("Local")).len(), 1);
+    assert!(upper.join("entry").is_file() && file.is_file());
+}

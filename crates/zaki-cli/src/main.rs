@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-use zaki_application::{Environment, rules_for, scan};
+use zaki_application::{Environment, Selector, rules_for, scan};
 use zaki_cli::{clean, purge, render, restore};
 use zaki_infra::{FsQuarantine, StdFileSystem, SystemEnvironment};
 
@@ -29,17 +29,31 @@ const USAGE: &str = "Usage : zaki scan [--json]
   restore     remet à leur place les éléments d'une exécution, tous ou ceux nommés
   purge       détruit DÉFINITIVEMENT des fichiers en quarantaine, tous ceux d'une
               exécution ou ceux nommés, après la réponse « purger »
+Un élément se désigne par son numéro (12), une plage (100-250) ou une règle
+(pip.http) ; une plage et une règle ne prennent que ce qui est en quarantaine.
 Un cache déplacé par une variable d'environnement est écarté et signalé. Un cache
 déplacé par .npmrc, pip.ini ou une option de VS Code n'est pas vu : seul son ancien
 dossier par défaut est examiné.
 ";
 
 enum Command {
-    Scan { json: bool },
-    Clean { rules: Vec<String> },
-    Quarantine { execution: Option<String> },
-    Restore { execution: String, items: Vec<u64> },
-    Purge { execution: String, items: Vec<u64> },
+    Scan {
+        json: bool,
+    },
+    Clean {
+        rules: Vec<String>,
+    },
+    Quarantine {
+        execution: Option<String>,
+    },
+    Restore {
+        execution: String,
+        items: Vec<Selector>,
+    },
+    Purge {
+        execution: String,
+        items: Vec<Selector>,
+    },
 }
 
 /// Tout argument inattendu, non Unicode ou non numérique donne l'usage. Un
@@ -72,10 +86,17 @@ fn parse(args: &[OsString]) -> Option<Command> {
         [command @ ("restore" | "purge"), execution, items @ ..] => {
             number(execution)?;
             let execution = (*execution).to_owned();
-            let items = items
-                .iter()
-                .map(|item| number(item))
-                .collect::<Option<_>>()?;
+            // Une règle contient un point ; un numéro et une plage, jamais.
+            let selector = |item: &&str| {
+                if item.contains('.') && !item.starts_with('-') {
+                    Some(Selector::Rule((*item).to_owned()))
+                } else if let Some((first, last)) = item.split_once('-') {
+                    Some(Selector::Range(number(first)?, number(last)?))
+                } else {
+                    number(item).map(Selector::Item)
+                }
+            };
+            let items = items.iter().map(selector).collect::<Option<_>>()?;
             Some(match *command {
                 "purge" => Command::Purge { execution, items },
                 "restore" => Command::Restore { execution, items },
@@ -200,10 +221,21 @@ mod tests {
         assert_eq!(parsed(&["restore", "1"]).as_deref(), Some("restore 1 []"));
         assert_eq!(
             parsed(&["restore", "12", "0", "3"]).as_deref(),
-            Some("restore 12 [0, 3]")
+            Some("restore 12 [Item(0), Item(3)]")
         );
         assert_eq!(parsed(&["purge", "1"]).as_deref(), Some("purge 1 []"));
-        assert_eq!(parsed(&["purge", "1", "2"]).as_deref(), Some("purge 1 [2]"));
+        assert_eq!(
+            parsed(&["purge", "1", "2"]).as_deref(),
+            Some("purge 1 [Item(2)]")
+        );
+        assert_eq!(
+            parsed(&["purge", "4", "12", "100-250", "pip.http"]).as_deref(),
+            Some(r#"purge 4 [Item(12), Range(100, 250), Rule("pip.http")]"#)
+        );
+        assert_eq!(
+            parsed(&["restore", "4", "0-18446744073709551615"]).as_deref(),
+            Some("restore 4 [Range(0, 18446744073709551615)]")
+        );
         for list in [
             &["clean", "--yes"][..],
             &["clean", "oui"],
@@ -228,6 +260,15 @@ mod tests {
             &["purge", "1", "--yes"],
             &["purge", "1", "purger"],
             &["purge", "--all"],
+            &["purge", "1", "1-"],
+            &["purge", "1", "-"],
+            &["purge", "1", "1-2-3"],
+            &["purge", "1", "01-3"],
+            &["purge", "1", "1-+3"],
+            &["purge", "1", "1-18446744073709551616"],
+            &["purge", "1", "--rule=pip.http"],
+            &["purge", "1", "pip"],
+            &["purge", "1", "*"],
         ] {
             assert_eq!(parsed(list), None, "{list:?}");
         }

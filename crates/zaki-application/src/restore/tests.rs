@@ -63,7 +63,7 @@ pub(crate) fn bench(log: &Log, stored: Stored) -> (FakeQuarantine, Rc<RefCell<Di
 
 fn run(
     quarantine: &FakeQuarantine,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
 ) -> Result<RestoreReport, ExecutionRefused> {
     restore(
         "1",
@@ -239,13 +239,27 @@ fn removed_substitute_is_no_longer_a_problem() {
     let (quarantine, disk) = bench(&log, stored);
     disk.borrow_mut().substitutes.insert(1);
     let env = FakeEnv { now: now() };
-    let report = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
+    let report = restore(
+        "1",
+        Some(&[1].map(Selector::Item)),
+        &env,
+        &&quarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let kept = RestoreResult::NotRestorable(ElementStatus::KeptSubstitute);
     assert_eq!(report.items[0].result, kept);
     assert!(report.has_failure());
 
     disk.borrow_mut().substitutes.remove(&1);
-    let report = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
+    let report = restore(
+        "1",
+        Some(&[1].map(Selector::Item)),
+        &env,
+        &&quarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
     assert_eq!(report.items[0].result, RestoreResult::SubstituteRemoved);
     assert!(!report.has_failure());
 }
@@ -297,7 +311,7 @@ fn named_and_unnamed_selection() {
     disk.borrow_mut().substitutes.insert(3);
 
     assert_eq!(
-        run(&quarantine, Some(&[1, 9, 7])).unwrap_err(),
+        run(&quarantine, Some(&[1, 9, 7].map(Selector::Item))).unwrap_err(),
         ExecutionRefused::UnknownElements(vec![9, 7])
     );
     let report = run(&quarantine, None).unwrap();
@@ -310,10 +324,10 @@ fn named_and_unnamed_selection() {
     assert_eq!(report.items[2].in_quarantine, abs("/q/1/files/3"));
     assert!(report.has_failure(), "substitut conservé : code 3");
 
-    let report = run(&quarantine, Some(&[3, 0, 3])).unwrap();
+    let report = run(&quarantine, Some(&[3, 0, 3].map(Selector::Item))).unwrap();
     let items: Vec<u64> = report.items.iter().map(|item| item.item).collect();
     assert_eq!(items, vec![3, 0]);
-    let report = run(&quarantine, Some(&[2])).unwrap();
+    let report = run(&quarantine, Some(&[2].map(Selector::Item))).unwrap();
     assert!(report.has_failure(), "resté à l'origine, nommé : code 3");
 }
 
@@ -419,4 +433,136 @@ fn reconciliation_problem_gives_code_three() {
     let report = run(&quarantine, None).unwrap();
     assert_eq!(results(&report), vec![RESTORED]);
     assert!(report.has_failure());
+}
+
+/// Six éléments de deux règles : pairs `temp.user`, impairs `pip.http`. Le 4 est déjà
+/// resté à sa place. Le dernier a le plus grand numéro possible.
+fn two_rules(log: &Log) -> (FakeQuarantine, Rc<RefCell<Disk>>) {
+    let paths: Vec<String> = (0..6).map(|n| format!("/tmp/{n}.tmp")).collect();
+    let items: Vec<(u64, &str, u128)> = (0..6u64)
+        .zip(&paths)
+        .map(|(n, path)| {
+            (
+                if n == 5 { u64::MAX } else { n },
+                path.as_str(),
+                u128::from(n) + 1,
+            )
+        })
+        .collect();
+    let stored = finished(&items);
+    for record in stored.records.borrow_mut().iter_mut() {
+        match record {
+            Record::Planned(planned) if planned.item % 2 == 1 => {
+                planned.rule_id = RuleId("pip.http".into());
+            }
+            Record::Done { item: 4 } => *record = Record::PutBack { item: 4 },
+            _ => {}
+        }
+    }
+    stored.disk.borrow_mut().quarantine.remove(&4);
+    bench(log, stored)
+}
+
+fn restored_items(selectors: &[Selector]) -> Vec<u64> {
+    let log = Log::default();
+    let (quarantine, _) = two_rules(&log);
+    let report = run(&quarantine, Some(selectors)).unwrap();
+    assert!(!report.has_failure(), "{report:?}");
+    report.items.iter().map(|item| item.item).collect()
+}
+
+fn refused(selectors: &[Selector]) -> ExecutionRefused {
+    let log = Log::default();
+    let (quarantine, disk) = two_rules(&log);
+    let before = (records(&quarantine), disk.borrow().quarantine.clone());
+    let refused = run(&quarantine, Some(selectors)).unwrap_err();
+    assert_eq!(
+        (records(&quarantine), disk.borrow().quarantine.clone()),
+        before
+    );
+    refused
+}
+
+#[test]
+fn ranges_rules_and_numbers() {
+    let pip = || Selector::Rule("pip.http".into());
+    assert_eq!(restored_items(&[Selector::Range(1, 3)]), [1, 2, 3]);
+    assert_eq!(restored_items(&[Selector::Range(2, 2)]), [2]);
+    assert_eq!(restored_items(&[pip()]), [1, 3, u64::MAX]);
+    let mixed = [Selector::Item(3), Selector::Range(0, 1), pip()];
+    assert_eq!(restored_items(&mixed), [3, 0, 1, u64::MAX]);
+    // Resté à sa place : hors d'une plage ou d'une règle, sans échec ; nommé, un échec.
+    assert_eq!(restored_items(&[Selector::Range(3, 4)]), [3]);
+    let log = Log::default();
+    let (quarantine, _) = two_rules(&log);
+    let named = [Selector::Range(3, 4), Selector::Item(4)];
+    let report = run(&quarantine, Some(&named)).unwrap();
+    assert_eq!(report.items.len(), 2);
+    assert!(report.has_failure());
+}
+
+#[test]
+fn overlap_counts_once() {
+    let overlap = [
+        Selector::Range(0, 2),
+        Selector::Item(1),
+        Selector::Range(1, 3),
+        Selector::Rule("temp.user".into()),
+    ];
+    assert_eq!(restored_items(&overlap), [0, 1, 2, 3]);
+}
+
+/// Une seule borne ou règle inconnue, même à côté d'éléments connus : rien ne bouge.
+#[test]
+fn unknown_bound_refuses_everything() {
+    let item = Selector::Item(0);
+    for (first, last, unknown) in [(0, 9, vec![9]), (7, 9, vec![7, 9])] {
+        assert_eq!(
+            refused(&[item.clone(), Selector::Range(first, last)]),
+            ExecutionRefused::UnknownElements(unknown)
+        );
+    }
+    for rule in ["npm.cache", "pip", "PIP.http", "pip.*"] {
+        assert_eq!(
+            refused(&[item.clone(), Selector::Rule(rule.into())]),
+            ExecutionRefused::UnknownRule(rule.into())
+        );
+    }
+}
+
+#[test]
+fn reversed_range_is_refused() {
+    assert_eq!(
+        refused(&[Selector::Item(0), Selector::Range(3, 1)]),
+        ExecutionRefused::ReversedRange(3, 1)
+    );
+}
+
+/// Bornes connues, et tous les numéros possibles entre elles : jamais développée.
+#[test]
+fn huge_range_costs_nothing() {
+    let items = restored_items(&[Selector::Range(0, u64::MAX)]);
+    assert_eq!(items, [0, 1, 2, 3, u64::MAX]);
+}
+
+/// Pour chaque fichier, une écriture synchronisée avant le renommage et une après.
+#[test]
+fn two_syncs_per_file_in_order() {
+    let log = Log::default();
+    let (quarantine, _) = bench(&log, finished(&THREE));
+    run(&quarantine, None).unwrap();
+    let steps: Vec<String> = log
+        .borrow()
+        .iter()
+        .filter(|line| line.starts_with("append+sync") || line.starts_with("move_out"))
+        .cloned()
+        .collect();
+    let file = |item: u64| {
+        [
+            "append+sync RestorePlanned".to_owned(),
+            format!("move_out {item}"),
+            "append+sync Restored".to_owned(),
+        ]
+    };
+    assert_eq!(steps, [file(0), file(1), file(2)].concat());
 }

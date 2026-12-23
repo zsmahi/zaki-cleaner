@@ -1,12 +1,13 @@
 //! `zaki quarantine [<exécution>]` et `zaki restore <exécution> [<élément>…]`. Pas de
 //! confirmation : une restauration n'écrase jamais rien.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::path::PathBuf;
 
 use zaki_application::{
     EntryKind, Environment, ExecutionRefused, ExecutionSummary, ListedElement, Quarantine,
-    RestoreResult, list, restore,
+    RestoreResult, Selector, list, restore,
 };
 use zaki_domain::{ElementStatus, RuleId};
 
@@ -179,7 +180,7 @@ fn status(element: &ListedElement, quarantine: &impl Quarantine) -> (String, Opt
 /// 1 (refus) ou 3.
 pub fn run(
     execution: &str,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
     env: &impl Environment,
     quarantine: &impl Quarantine,
     output: &mut dyn std::io::Write,
@@ -210,6 +211,22 @@ pub fn run(
         })
         .collect();
     text.push_str(&report(&lines));
+    let gone: BTreeSet<&PathBuf> = done
+        .items
+        .iter()
+        .filter_map(|item| match &item.result {
+            RestoreResult::RootGone { expected } => Some(expected),
+            _ => None,
+        })
+        .collect();
+    for expected in gone {
+        let _ = writeln!(
+            text,
+            "Dossier attendu : {}. Zaki ne le recrée pas et ne restaure pas ailleurs : quand \
+             l'outil l'aura recréé à cette place, relancez la commande.",
+            display_path(expected)
+        );
+    }
     if let Some(stopped) = &done.stopped {
         text.push_str(&stopped_line(stopped));
     }
@@ -228,6 +245,7 @@ fn counts(result: &RestoreResult) -> bool {
             ElementStatus::NotMoved | ElementStatus::Restored | ElementStatus::Purged { .. }
         ),
         RestoreResult::Refused
+        | RestoreResult::RootGone { .. }
         | RestoreResult::Failed(_)
         | RestoreResult::Missing
         | RestoreResult::Interrupted => false,
@@ -248,6 +266,10 @@ fn result(
         RestoreResult::Refused => {
             "REFUSÉ : hors de toute racine acceptée ou protégé, rien n'est écrit".into()
         }
+        RestoreResult::RootGone { expected } => format!(
+            "REFUSÉ, dossier attendu absent, déplacé, devenu un lien, ou cache réglé ailleurs : {}",
+            display_path(expected)
+        ),
         RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
         RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {

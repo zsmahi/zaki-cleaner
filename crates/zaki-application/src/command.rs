@@ -4,6 +4,7 @@
 //! réconciliation de chaque exécution, puis la commande. Sans verrou, aucun accès
 //! aux exécutions : seul `LockedQuarantine` les ouvre ou les crée.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -113,6 +114,8 @@ pub enum ExecutionRefused {
     /// Purge seulement : le journal n'est pas en accord avec le disque.
     NotReconciled,
     UnknownElements(Vec<u64>),
+    UnknownRule(String),
+    ReversedRange(u64, u64),
 }
 
 /// Exécution ouverte, sa réconciliation faite, sous le verrou.
@@ -158,38 +161,91 @@ pub(crate) fn open_execution<Q: Quarantine>(
     })
 }
 
-/// Les éléments nommés, dans l'ordre donné et sans doublon ; sans liste, ceux dont
-/// l'état est `concerned`.
+/// Ce qu'une commande désigne dans une exécution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Selector {
+    Item(u64),
+    /// Bornes comprises, toutes deux connues ; jamais développée.
+    Range(u64, u64),
+    Rule(String),
+}
+
+/// Les éléments choisis, sans doublon, et ceux nommés un par un.
+pub(crate) struct Selection<'a> {
+    pub(crate) states: Vec<&'a ElementState>,
+    /// Désignés par leur numéro : ne rien pouvoir en faire est un échec. Une plage ou
+    /// une règle ne prend, comme une commande sans liste, que ceux qui sont concernés.
+    pub(crate) named: HashSet<u64>,
+}
+
+/// Les éléments désignés, dans l'ordre donné et sans doublon ; sans liste, ceux dont
+/// l'état est `concerned`. Un seul élément, une seule borne ou une seule règle inconnus,
+/// ou une plage inversée, et tout est refusé.
 pub(crate) fn select<'a>(
     states: &'a [ElementState],
-    items: Option<&[u64]>,
+    selectors: Option<&[Selector]>,
     concerned: impl Fn(&ElementStatus) -> bool,
-) -> Result<Vec<&'a ElementState>, ExecutionRefused> {
-    let Some(items) = items else {
-        return Ok(states
-            .iter()
-            .filter(|state| concerned(&state.status))
-            .collect());
+) -> Result<Selection<'a>, ExecutionRefused> {
+    let concerned = |state: &&ElementState| concerned(&state.status);
+    let Some(selectors) = selectors else {
+        return Ok(Selection {
+            states: states.iter().filter(concerned).collect(),
+            named: HashSet::new(),
+        });
     };
-    let find = |item: &u64| states.iter().find(|state| state.planned.item == *item);
-    let unknown: Vec<u64> = items
+    let known: HashMap<u64, &ElementState> = states
         .iter()
-        .filter(|item| find(item).is_none())
-        .copied()
+        .map(|state| (state.planned.item, state))
         .collect();
+    let mut unknown = Vec::new();
+    for selector in selectors {
+        let items = match selector {
+            Selector::Item(item) => vec![*item],
+            Selector::Range(first, last) if first > last => {
+                return Err(ExecutionRefused::ReversedRange(*first, *last));
+            }
+            Selector::Range(first, last) => vec![*first, *last],
+            Selector::Rule(rule) => {
+                if !states.iter().any(|state| state.planned.rule_id.0 == *rule) {
+                    return Err(ExecutionRefused::UnknownRule(rule.clone()));
+                }
+                Vec::new()
+            }
+        };
+        unknown.extend(items.into_iter().filter(|item| !known.contains_key(item)));
+    }
     if !unknown.is_empty() {
         return Err(ExecutionRefused::UnknownElements(unknown));
     }
-    let mut selected: Vec<&ElementState> = Vec::new();
-    for state in items.iter().filter_map(find) {
-        if !selected
-            .iter()
-            .any(|s| s.planned.item == state.planned.item)
-        {
-            selected.push(state);
-        }
+    let (mut seen, mut named) = (HashSet::new(), HashSet::new());
+    let mut selected = Vec::new();
+    for selector in selectors {
+        let chosen: Vec<&ElementState> = match selector {
+            Selector::Item(item) => {
+                named.insert(*item);
+                known.get(item).copied().into_iter().collect()
+            }
+            Selector::Range(first, last) => states
+                .iter()
+                .filter(|state| (*first..=*last).contains(&state.planned.item))
+                .filter(concerned)
+                .collect(),
+            Selector::Rule(rule) => states
+                .iter()
+                .filter(|state| state.planned.rule_id.0 == *rule)
+                .filter(concerned)
+                .collect(),
+        };
+        selected.extend(
+            chosen
+                .into_iter()
+                .filter(|state| seen.insert(state.planned.item)),
+        );
     }
-    Ok(selected)
+    Ok(Selection {
+        states: selected,
+        named,
+    })
 }
 
 /// Les issues ajoutées, avec le chemin d'origine (lu dans `Planned`) et le chemin
@@ -199,18 +255,19 @@ fn with_paths(
     store: &impl QuarantineStore,
     added: Vec<Record>,
 ) -> Vec<ReconciledItem> {
-    let origin = |item: u64| {
-        records.iter().find_map(|record| match record {
-            Record::Planned(planned) if planned.item == item => Some(planned.origin.clone()),
+    let origins: HashMap<u64, &PathBuf> = records
+        .iter()
+        .filter_map(|record| match record {
+            Record::Planned(planned) => Some((planned.item, &planned.origin)),
             _ => None,
         })
-    };
+        .collect();
     added
         .into_iter()
         .filter_map(|record| {
             let item = record.item()?;
             Some(ReconciledItem {
-                origin: origin(item)?,
+                origin: (*origins.get(&item)?).clone(),
                 in_quarantine: store.path_in_quarantine(item),
                 not_a_file: matches!(record, Record::PurgeNotExecuted { .. })
                     && matches!(store.seen_in_quarantine(item), Ok(Seen::NotAFile)),
@@ -398,25 +455,24 @@ fn unexpected(
     let (Some(contents), Ok(elements)) = (contents, elements) else {
         return Vec::new();
     };
-    let expected = |item: u64| {
-        elements.iter().any(|element| {
-            element.state.planned.item == item
-                && match element.state.status {
-                    ElementStatus::InQuarantine { .. }
-                    | ElementStatus::KeptSubstitute
-                    | ElementStatus::Pending
-                    | ElementStatus::RestorePending { .. }
-                    | ElementStatus::PurgePending { .. } => true,
-                    ElementStatus::NotMoved
-                    | ElementStatus::Restored
-                    | ElementStatus::Missing
-                    | ElementStatus::Purged { .. } => false,
-                }
+    let expected: HashSet<u64> = elements
+        .iter()
+        .filter(|element| match element.state.status {
+            ElementStatus::InQuarantine { .. }
+            | ElementStatus::KeptSubstitute
+            | ElementStatus::Pending
+            | ElementStatus::RestorePending { .. }
+            | ElementStatus::PurgePending { .. } => true,
+            ElementStatus::NotMoved
+            | ElementStatus::Restored
+            | ElementStatus::Missing
+            | ElementStatus::Purged { .. } => false,
         })
-    };
+        .map(|element| element.state.planned.item)
+        .collect();
     contents
         .iter()
-        .filter(|entry| !entry.item.is_some_and(expected))
+        .filter(|entry| !entry.item.is_some_and(|item| expected.contains(&item)))
         .map(|entry| entry.path.clone())
         .collect()
 }

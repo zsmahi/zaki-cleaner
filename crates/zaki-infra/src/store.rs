@@ -149,9 +149,16 @@ fn names_under<'a>(
     use std::path::Component;
     let refused = || Failure::Io("hors de la racine acceptée".into());
     allowed(origin, check).map_err(|_| refused())?;
-    let relative = origin.strip_prefix(&check.root).map_err(|_| refused())?;
-    let mut names = relative
+    // Windows : l'outil a pu recréer sa racine dans une autre casse (`pip\Cache`).
+    // `allowed` vient de comparer les deux composant par composant, sans la casse.
+    let depth = if cfg!(windows) || origin.starts_with(&check.root) {
+        check.root.components().count()
+    } else {
+        return Err(refused());
+    };
+    let mut names = origin
         .components()
+        .skip(depth)
         .map(|component| match component {
             Component::Normal(name) => Ok(name),
             _ => Err(refused()),
@@ -424,7 +431,9 @@ impl QuarantineStore for FsQuarantineStore {
                 let dir = sys::open_directory(&path).map_err(restore_failure)?;
                 held.push(std::mem::replace(&mut parent, dir));
             }
-            if sys::final_path(&parent).map_err(restore_failure)? != path {
+            // Sans la casse, comme pour la racine : tout autre écart est un lien.
+            let real = sys::final_path(&parent).map_err(restore_failure)?;
+            if is_within(&real, &path) != Some(true) || is_within(&path, &real) != Some(true) {
                 return Err(Failure::Io("le chemin réel du dossier a changé".into()));
             }
             Ok(Destination {

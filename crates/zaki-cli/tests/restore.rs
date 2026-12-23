@@ -5,6 +5,8 @@ use zaki_cli::restore::{quarantine, quarantine_execution, run};
 
 use zaki_infra::FsQuarantine;
 
+use zaki_application::Selector;
+
 mod support;
 use support::{Bench, TWO, bench};
 
@@ -21,7 +23,7 @@ fn detail(bench: &Bench) -> (u8, String) {
     (code, String::from_utf8(output).unwrap())
 }
 
-fn restored(bench: &Bench, execution: &str, items: Option<&[u64]>) -> (u8, String) {
+fn restored(bench: &Bench, execution: &str, items: Option<&[Selector]>) -> (u8, String) {
     let mut output = Vec::new();
     let code = run(execution, items, &bench.env, &FsQuarantine, &mut output);
     (code, String::from_utf8(output).unwrap())
@@ -40,7 +42,7 @@ fn quarantine_lists_executions_and_states() {
     assert!(output.contains(&files), "{output}");
     assert!(output.contains("a.tmp"), "{output}");
 
-    assert_eq!(restored(&bench, "1", Some(&[0])).0, 0);
+    assert_eq!(restored(&bench, "1", Some(&[0].map(Selector::Item))).0, 0);
     let (_, output) = detail(&bench);
     assert_eq!(output.matches(": restauré").count(), 1, "{output}");
     assert_eq!(output.matches(": en quarantaine (").count(), 1, "{output}");
@@ -54,7 +56,7 @@ fn restore_exit_codes() {
     // Refus : exécution ou élément inconnus, code 1, rien ne bouge.
     let (code, output) = restored(&bench, "2", None);
     assert_eq!((code, output.as_str()), (1, "Exécution inconnue : 2\n"));
-    let (code, output) = restored(&bench, "1", Some(&[0, 9]));
+    let (code, output) = restored(&bench, "1", Some(&[0, 9].map(Selector::Item)));
     assert_eq!((code, output.as_str()), (1, "Éléments inconnus : 9\n"));
     assert!(!bench.env.root.join("a.tmp").exists());
 

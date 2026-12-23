@@ -6,8 +6,8 @@ use std::fmt::Write;
 use std::io::BufRead;
 
 use zaki_application::{
-    Environment, ExcludedItem, NotPurgeable, PurgeResult, PurgedItem, Quarantine, prepare_purge,
-    purge,
+    Environment, ExcludedItem, NotPurgeable, PurgeResult, PurgedItem, Quarantine, Selector,
+    prepare_purge, purge,
 };
 use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
 
@@ -21,7 +21,7 @@ use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, repor
 /// Code 0, 1 (refus), 3 (échec) ou 4 (abandon). Le verrou est tenu pendant la question.
 pub fn run(
     execution: &str,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
     env: &impl Environment,
     quarantine: &impl Quarantine,
     input: &mut dyn BufRead,

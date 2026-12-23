@@ -2,6 +2,7 @@
 //! fichier à la fois ce qui a été montré et n'a pas changé. Une purge interrompue n'est
 //! jamais reprise : la réconciliation lit le disque (ADR 0002).
 
+use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
 
@@ -11,7 +12,7 @@ use zaki_domain::{
 };
 
 use crate::command::{
-    ExecutionRefused, Opened, OpenedExecution, Reconciled, open_execution, select,
+    ExecutionRefused, Opened, OpenedExecution, Reconciled, Selector, open_execution, select,
 };
 use crate::ports::{
     Environment, Inspected, Journal, Outcome, Progress, Quarantine, QuarantineStore,
@@ -47,11 +48,11 @@ pub struct ExcludedItem {
 }
 
 impl ExcludedItem {
-    /// `explicit` : les éléments ont été nommés.
-    fn is_failure(&self, explicit: bool) -> bool {
+    /// `named` : les éléments désignés par leur numéro.
+    fn is_failure(&self, named: &HashSet<u64>) -> bool {
         match self.reason {
             NotPurgeable::Missing | NotPurgeable::Substitute | NotPurgeable::Unreadable(_) => true,
-            NotPurgeable::NotInQuarantine(_) => explicit,
+            NotPurgeable::NotInQuarantine(_) => named.contains(&self.item),
             NotPurgeable::OtherFile
             | NotPurgeable::SubstituteRemoved
             | NotPurgeable::AlreadyPurged => false,
@@ -66,7 +67,7 @@ pub struct PreparedPurge<Q: Quarantine> {
     /// `None` : rien à purger, donc aucune question.
     pub plan: Option<PurgePlan>,
     pub excluded: Vec<ExcludedItem>,
-    explicit: bool,
+    named: HashSet<u64>,
     /// Copie du plan montré : seule son approbation est acceptée.
     shown: Vec<PurgeEntry>,
     execution: OpenedExecution<Q>,
@@ -78,7 +79,7 @@ impl<Q: Quarantine> PreparedPurge<Q> {
     /// Code 3 même sans rien purger.
     pub fn has_failure(&self) -> bool {
         self.reconciled.iter().any(Reconciled::needs_attention)
-            || self.excluded.iter().any(|e| e.is_failure(self.explicit))
+            || self.excluded.iter().any(|e| e.is_failure(&self.named))
     }
 }
 
@@ -112,7 +113,7 @@ pub struct PurgeReport {
     pub reconciled: Vec<Reconciled>,
     pub excluded: Vec<ExcludedItem>,
     pub items: Vec<PurgedItem>,
-    explicit: bool,
+    named: HashSet<u64>,
     /// Journal non écrit, effacé ou remplacé sur le disque, dossiers non synchronisés,
     /// déplacés ou illisibles, ou élément
     /// encore visible après sa destruction : tout s'est arrêté là.
@@ -140,7 +141,7 @@ impl PurgeReport {
     pub fn has_failure(&self) -> bool {
         self.stopped.is_some()
             || self.reconciled.iter().any(Reconciled::needs_attention)
-            || self.excluded.iter().any(|e| e.is_failure(self.explicit))
+            || self.excluded.iter().any(|e| e.is_failure(&self.named))
             || self.items.iter().any(|item| {
                 matches!(
                     item.result,
@@ -155,7 +156,7 @@ impl PurgeReport {
 /// de chaque élément. Rien n'est écrit ni détruit.
 pub fn prepare_purge<Q: Quarantine>(
     execution: &str,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
     env: &impl Environment,
     quarantine: &Q,
 ) -> Result<PreparedPurge<Q>, ExecutionRefused> {
@@ -181,7 +182,7 @@ pub fn prepare_purge<Q: Quarantine>(
     })?;
     let mut entries = Vec::new();
     let mut excluded = Vec::new();
-    for state in selected {
+    for state in selected.states {
         match entry(state, &execution.store) {
             Ok(entry) => entries.push(entry),
             Err(reason) => excluded.push(ExcludedItem {
@@ -196,7 +197,7 @@ pub fn prepare_purge<Q: Quarantine>(
     Ok(PreparedPurge {
         reconciled,
         excluded,
-        explicit: items.is_some(),
+        named: selected.named,
         shown: entries.clone(),
         plan: PurgePlan::new(execution.name.clone(), entries),
         execution,
@@ -267,7 +268,7 @@ pub fn purge<Q: Quarantine>(
         reconciled,
         plan: _,
         excluded,
-        explicit,
+        named,
         shown,
         mut execution,
     } = prepared;
@@ -300,7 +301,7 @@ pub fn purge<Q: Quarantine>(
         reconciled,
         excluded,
         items,
-        explicit,
+        named,
         stopped: stop.map(|error| error.to_string()),
     }
 }

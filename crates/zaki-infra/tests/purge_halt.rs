@@ -17,6 +17,8 @@ use zaki_infra::{
     StdFileSystem,
 };
 
+use zaki_application::Selector;
+
 mod support;
 use support::TestEnvironment;
 
@@ -42,8 +44,8 @@ enum Halt {
     Panic,
     /// Le processus l'annonce et se bloque, jusqu'à être tué.
     Block,
-    /// Rien ne s'arrête : le journal est effacé par un autre programme.
-    LoseJournal,
+    /// Rien ne s'arrête : un autre programme change le journal (son chemin).
+    Journal(fn(&Path)),
 }
 
 /// La vraie quarantaine, arrêtée juste après `step`.
@@ -65,8 +67,8 @@ impl Halting {
                 println!("REACHED");
                 let _ = io::stdin().read_line(&mut String::new());
             }
-            // Fait par `HaltingStore::lose_journal`, qui connaît le dossier.
-            Halt::LoseJournal => {}
+            // Fait par `HaltingStore::damage_journal`, qui connaît le dossier.
+            Halt::Journal(_) => {}
         }
     }
 }
@@ -135,10 +137,12 @@ impl Journal for HaltingJournal {
 }
 
 impl HaltingStore {
-    fn lose_journal(&self, step: &str) {
-        if matches!(self.1.halt, Halt::LoseJournal) && step == self.1.step {
+    fn damage_journal(&self, step: &str) {
+        if let Halt::Journal(damage) = self.1.halt
+            && step == self.1.step
+        {
             let element = self.0.path_in_quarantine(HALTED);
-            fs::remove_file(element.ancestors().nth(2).unwrap().join("journal")).unwrap();
+            damage(&element.ancestors().nth(2).unwrap().join("journal"));
         }
     }
 
@@ -208,7 +212,7 @@ impl QuarantineStore for HaltingStore {
         let element = self.0.open_for_purge(shown)?;
         if shown.item == HALTED {
             self.1.reached("opened");
-            self.lose_journal("opened");
+            self.damage_journal("opened");
         }
         Ok(element)
     }
@@ -217,7 +221,9 @@ impl QuarantineStore for HaltingStore {
     }
     fn purge_element(&self, element: ElementToDestroy<'_>) -> Result<(), Failure> {
         self.0.purge_element(element)?;
-        self.lose_journal("destroyed");
+        if matches!(self.0.seen_in_quarantine(HALTED), Ok(Seen::Nothing)) {
+            self.damage_journal("destroyed");
+        }
         self.reached_once_gone("destroyed");
         Ok(())
     }
@@ -379,6 +385,99 @@ fn journal_changed_during_question_destroys_nothing() {
     }
 }
 
+fn erase(journal: &Path) {
+    fs::remove_file(journal).unwrap();
+}
+
+/// Le journal change une fois le deuxième élément ouvert, puis, dans un autre essai,
+/// une fois qu'il est détruit : tout s'arrête là, code 3, sans autre destruction.
+fn journal_damage_stops_the_purge(damage: fn(&Path)) {
+    for (step, left) in [("opened", 1), ("destroyed", 2)] {
+        let bench = bench();
+        let _no_spawn = support::no_spawn();
+        let halt = Halt::Journal(damage);
+        let report = run(&bench.base, &Halting { step, halt });
+        let kept = |item: usize| (item >= left).then(|| NAMES[item].to_owned());
+        assert_eq!(bench.elements(), [0, 1, 2].map(kept), "{step}");
+        assert!(report.stopped.is_some() && report.has_failure(), "{step}");
+        assert_eq!(report.items[2].result, PurgeResult::NotStarted, "{step}");
+    }
+}
+
+#[test]
+fn erased_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(erase);
+}
+
+#[test]
+fn moved_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(|journal| {
+        fs::rename(journal, journal.with_extension("old")).unwrap();
+    });
+}
+
+/// Par sa propre copie : même contenu, même longueur, autre fichier.
+#[test]
+fn replaced_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(|journal| {
+        let old = journal.with_extension("old");
+        fs::rename(journal, &old).unwrap();
+        fs::copy(&old, journal).unwrap();
+    });
+}
+
+fn resize(journal: &Path, by: i64) {
+    let file = fs::File::options().write(true).open(journal).unwrap();
+    let length = file.metadata().unwrap().len();
+    file.set_len(length.checked_add_signed(by).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn shortened_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(|journal| resize(journal, -1));
+}
+
+#[test]
+fn lengthened_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(|journal| resize(journal, 1));
+}
+
+/// Un second nom pour le journal : il n'est plus seul à son contenu.
+#[test]
+fn linked_journal_stops_the_purge() {
+    journal_damage_stops_the_purge(|journal| {
+        fs::hard_link(journal, journal.with_extension("old")).unwrap();
+    });
+}
+
+/// « Suppression en attente » : effacé à la manière classique alors que Zaki le tient
+/// encore ouvert. Son nom reste, mais Windows refuse toute ouverture.
+#[cfg(windows)]
+#[test]
+fn delete_pending_journal_stops_the_purge() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_READ_ATTRIBUTES,
+    };
+    journal_damage_stops_the_purge(|journal| {
+        let mut options = fs::File::options();
+        options
+            .access_mode(DELETE | FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        drop(options.open(journal).unwrap());
+        // L'état est bien celui-là : ni effacé, ni encore ouvrable.
+        let error = fs::File::open(journal).unwrap_err();
+        assert_eq!(
+            error.raw_os_error(),
+            i32::try_from(ERROR_ACCESS_DENIED).ok()
+        );
+        let mut names = fs::read_dir(journal.parent().unwrap()).unwrap();
+        assert!(names.any(|entry| entry.unwrap().path() == journal));
+    });
+}
+
 /// Vérifié avant chaque destruction, pas seulement la première : effacé une fois le
 /// deuxième élément ouvert, seul le premier est détruit.
 #[test]
@@ -387,7 +486,7 @@ fn journal_lost_between_two_destructions_stops_everything() {
     let _no_spawn = support::no_spawn();
     let halting = Halting {
         step: "opened",
-        halt: Halt::LoseJournal,
+        halt: Halt::Journal(erase),
     };
     let report = run(&bench.base, &halting);
     let kept = |item: usize| Some(NAMES[item].to_owned());
@@ -403,10 +502,11 @@ fn journal_lost_after_last_destruction_is_a_failure() {
     let _no_spawn = support::no_spawn();
     let halting = Halting {
         step: "destroyed",
-        halt: Halt::LoseJournal,
+        halt: Halt::Journal(erase),
     };
     let env = TestEnvironment::new(&bench.base);
-    let mut prepared = prepare_purge("1", Some(&[HALTED]), &env, &halting).unwrap();
+    let mut prepared =
+        prepare_purge("1", Some(&[HALTED].map(Selector::Item)), &env, &halting).unwrap();
     let approved = prepared.plan.take().unwrap().approve();
     let report = purge(prepared, approved, &mut |_, _| {});
     assert_eq!(bench.elements()[HALTED as usize], None);
@@ -432,8 +532,14 @@ fn purge_is_never_resumed() {
         assert_eq!(bench.elements(), left);
     }
     fs::rename(env.root.join(NAMES[1]), bench.base.join("aside")).unwrap();
-    let restored =
-        zaki_application::restore("1", Some(&[1, 2]), &env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    let restored = zaki_application::restore(
+        "1",
+        Some(&[1, 2].map(Selector::Item)),
+        &env,
+        &FsQuarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
     assert!(!restored.has_failure(), "{restored:?}");
     for name in &NAMES[1..] {
         assert_eq!(fs::read_to_string(env.root.join(name)).unwrap(), *name);

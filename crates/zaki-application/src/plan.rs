@@ -2,7 +2,7 @@
 
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, PlanRefused};
 
-use crate::scan::ScanReport;
+use crate::scan::{ScanReport, SkippedRule};
 
 /// Plan proposé, et constats écartés parce qu'ils sont sur un autre volume que la
 /// quarantaine : affichés à part, jamais traités en v0.2.
@@ -10,6 +10,8 @@ use crate::scan::ScanReport;
 pub struct Prepared {
     pub plan: Result<CleaningPlan, PlanRefused>,
     pub other_volume: Vec<Finding>,
+    /// Règles écartées au scan : rappelées avec le plan, avant la question.
+    pub skipped: Vec<SkippedRule>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +37,11 @@ pub fn prepare(report: &ScanReport, quarantine_volume: u64) -> Result<Prepared, 
         Err(refused) if !refused.reasons.contains(&PlanRefusal::Empty) => Err(refused),
         _ => CleaningPlan::new(same),
     };
-    Ok(Prepared { plan, other_volume })
+    Ok(Prepared {
+        plan,
+        other_volume,
+        skipped: report.skipped.clone(),
+    })
 }
 
 #[cfg(test)]

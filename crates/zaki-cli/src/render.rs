@@ -560,6 +560,12 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
             let items: Vec<String> = items.iter().map(u64::to_string).collect();
             format!("Éléments inconnus : {}", items.join(", "))
         }
+        ExecutionRefused::UnknownRule(rule) => {
+            format!("Règle absente de cette exécution : {}", visible(rule))
+        }
+        ExecutionRefused::ReversedRange(first, last) => {
+            format!("Plage inversée : {first}-{last}")
+        }
     }
 }
 

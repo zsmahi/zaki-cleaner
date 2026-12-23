@@ -9,6 +9,8 @@ use zaki_application::{ExecutionRefused, RestoreReport, RestoreResult};
 use zaki_domain::{Failure, Record};
 use zaki_infra::{FsQuarantine, JournalFile, StdFileSystem};
 
+use zaki_application::Selector;
+
 mod support;
 use support::{TestEnvironment, link_dir};
 
@@ -83,7 +85,8 @@ impl Bench {
     }
 
     fn restore_with(&self, env: &TestEnvironment, items: &[u64]) -> RestoreReport {
-        let items = (!items.is_empty()).then_some(items);
+        let items: Vec<Selector> = items.iter().copied().map(Selector::Item).collect();
+        let items = (!items.is_empty()).then_some(items.as_slice());
         zaki_application::restore("1", items, env, &FsQuarantine, &mut |_, _| {}).unwrap()
     }
 

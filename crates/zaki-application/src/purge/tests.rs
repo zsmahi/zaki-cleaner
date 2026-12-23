@@ -15,7 +15,7 @@ type Prepared<'a> = PreparedPurge<&'a FakeQuarantine>;
 
 fn prepare<'a>(
     quarantine: &&'a FakeQuarantine,
-    items: Option<&[u64]>,
+    items: Option<&[Selector]>,
 ) -> Result<Prepared<'a>, ExecutionRefused> {
     prepare_purge("1", items, &FakeEnv { now: now() }, quarantine)
 }
@@ -69,7 +69,7 @@ fn approved_elements_are_purged() {
     let again = prepare(&&quarantine, None).unwrap();
     assert_eq!((again.plan.is_none(), again.has_failure()), (true, false));
     drop(again);
-    let named = prepare(&&quarantine, Some(&[1])).unwrap();
+    let named = prepare(&&quarantine, Some(&[1].map(Selector::Item))).unwrap();
     assert_eq!(excluded(&named), [(1, NotPurgeable::AlreadyPurged)]);
     assert!(!named.has_failure());
 }
@@ -136,7 +136,14 @@ fn changed_after_display_is_ignored() {
 
     // Toujours restaurable.
     let env = FakeEnv { now: now() };
-    let restored = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
+    let restored = restore(
+        "1",
+        Some(&[1].map(Selector::Item)),
+        &env,
+        &&quarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
     assert!(!restored.has_failure());
 }
 
@@ -221,7 +228,7 @@ fn schema_line_is_written_once() {
     let log = Log::default();
     let (quarantine, _) = three(&log);
     for item in [0, 1] {
-        approve_and_purge(prepare(&&quarantine, Some(&[item])).unwrap());
+        approve_and_purge(prepare(&&quarantine, Some(&[item].map(Selector::Item))).unwrap());
     }
     let raised = |record: &&Record| **record == Record::SchemaRaised;
     assert_eq!(records(&quarantine).iter().filter(raised).count(), 1);
@@ -439,7 +446,7 @@ fn substitute_is_never_in_the_plan() {
     assert_eq!(disk.borrow().substitutes.len(), 2);
 
     disk.borrow_mut().substitutes.remove(&2);
-    let prepared = prepare(&&quarantine, Some(&[2])).unwrap();
+    let prepared = prepare(&&quarantine, Some(&[2].map(Selector::Item))).unwrap();
     assert_eq!(excluded(&prepared), [(2, NotPurgeable::SubstituteRemoved)]);
     assert!(prepared.plan.is_none() && !prepared.has_failure());
 }
@@ -449,7 +456,7 @@ fn unknown_element_refuses_everything() {
     let log = Log::default();
     let (quarantine, disk) = three(&log);
     assert_eq!(
-        prepare(&&quarantine, Some(&[0, 9, 7])).err(),
+        prepare(&&quarantine, Some(&[0, 9, 7].map(Selector::Item))).err(),
         Some(ExecutionRefused::UnknownElements(vec![9, 7]))
     );
     assert_eq!(disk.borrow().quarantine.len(), 3);
@@ -462,8 +469,15 @@ fn named_element_not_in_quarantine_is_a_failure() {
     let log = Log::default();
     let (quarantine, disk) = three(&log);
     let env = FakeEnv { now: now() };
-    restore("1", Some(&[0]), &env, &&quarantine, &mut |_, _| {}).unwrap();
-    let prepared = prepare(&&quarantine, Some(&[0])).unwrap();
+    restore(
+        "1",
+        Some(&[0].map(Selector::Item)),
+        &env,
+        &&quarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let prepared = prepare(&&quarantine, Some(&[0].map(Selector::Item))).unwrap();
     assert_eq!(
         excluded(&prepared),
         [(0, NotPurgeable::NotInQuarantine(ElementStatus::Restored))]
@@ -535,7 +549,7 @@ fn stale_approval_writes_and_destroys_nothing() {
     drop(shown);
     restore(
         "1",
-        Some(&[0]),
+        Some(&[0].map(Selector::Item)),
         &FakeEnv { now: now() },
         &&quarantine,
         &mut |_, _| {},
@@ -576,4 +590,22 @@ fn approval_of_another_execution_destroys_nothing() {
     assert_eq!(results(&report), vec![PurgeResult::NotStarted; 3]);
     assert!(report.has_failure());
     assert_eq!(disk.borrow().quarantine.len(), 3);
+}
+
+/// Pour chaque fichier, une écriture synchronisée avant la destruction et une après.
+#[test]
+fn two_syncs_per_file_in_order() {
+    let log = Log::default();
+    let (quarantine, _) = three(&log);
+    let mut steps = purge_log(&quarantine, &log);
+    steps.retain(|line| line.starts_with("append+sync") || line.starts_with("purge_element"));
+    let file = |item: u64| {
+        [
+            "append+sync PurgePlanned".to_owned(),
+            format!("purge_element {item}"),
+            "append+sync Purged".to_owned(),
+        ]
+    };
+    assert_eq!(steps[0], "append+sync SchemaRaised");
+    assert_eq!(steps[1..], [file(0), file(1), file(2)].concat());
 }

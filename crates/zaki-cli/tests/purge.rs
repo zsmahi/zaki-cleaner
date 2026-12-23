@@ -10,6 +10,8 @@ use zaki_cli::render::display_path;
 use zaki_domain::Record;
 use zaki_infra::{FsQuarantine, JournalFile};
 
+use zaki_application::Selector;
+
 mod support;
 use support::{Bench, TWO, assert_labelled, bench};
 
@@ -26,13 +28,13 @@ fn cleaned(files: &[(&str, &[u8])]) -> Bench {
     bench
 }
 
-fn purge_with(bench: &Bench, items: Option<&[u64]>, input: &mut dyn BufRead) -> (u8, String) {
+fn purge_with(bench: &Bench, items: Option<&[Selector]>, input: &mut dyn BufRead) -> (u8, String) {
     let mut output = Vec::new();
     let code = run("1", items, &bench.env, &FsQuarantine, input, &mut output);
     (code, String::from_utf8(output).unwrap())
 }
 
-fn purge(bench: &Bench, items: Option<&[u64]>, answer: &str) -> (u8, String) {
+fn purge(bench: &Bench, items: Option<&[Selector]>, answer: &str) -> (u8, String) {
     purge_with(bench, items, &mut answer.as_bytes())
 }
 
@@ -125,7 +127,7 @@ fn answer_bound_follows_the_word() {
 #[test]
 fn shown_plan_is_purged_plan() {
     let bench = cleaned(&THREE);
-    let (code, output) = purge(&bench, Some(&[2, 0]), "purger\n");
+    let (code, output) = purge(&bench, Some(&[2, 0].map(Selector::Item)), "purger\n");
     assert_eq!(code, 0, "{output}");
     let shown: Vec<u64> = output
         .lines()
@@ -279,7 +281,7 @@ fn hidden_characters_are_shown() {
 fn nothing_to_purge_asks_nothing() {
     let bench = cleaned(&TWO);
     assert_eq!(purge(&bench, None, "purger\n").0, 0);
-    for items in [None, Some(&[0u64, 1][..])] {
+    for items in [None, Some(&[0u64, 1].map(Selector::Item)[..])] {
         let (code, output) = purge_with(&bench, items, &mut NeverRead);
         assert_eq!(code, 0, "{output}");
         assert!(output.contains("Rien à purger."), "{output}");
@@ -300,7 +302,7 @@ fn purge_exit_codes() {
         String::from_utf8(output).unwrap(),
         "Exécution inconnue : 7\n"
     );
-    let (code, output) = purge_with(&bench, Some(&[0, 9]), &mut NeverRead);
+    let (code, output) = purge_with(&bench, Some(&[0, 9].map(Selector::Item)), &mut NeverRead);
     assert_eq!((code, output.as_str()), (1, "Éléments inconnus : 9\n"));
     assert_eq!(journal_bytes(&bench), journal);
 
@@ -308,10 +310,16 @@ fn purge_exit_codes() {
     let mut restored = Vec::new();
     let restore = zaki_cli::restore::run;
     assert_eq!(
-        restore("1", Some(&[0]), env, &FsQuarantine, &mut restored),
+        restore(
+            "1",
+            Some(&[0].map(Selector::Item)),
+            env,
+            &FsQuarantine,
+            &mut restored
+        ),
         0
     );
-    let (code, output) = purge_with(&bench, Some(&[0]), &mut NeverRead);
+    let (code, output) = purge_with(&bench, Some(&[0].map(Selector::Item)), &mut NeverRead);
     assert_eq!(code, 3, "{output}");
     assert!(output.contains("restauré"), "{output}");
     let (code, output) = purge(&bench, None, "purger\n");
@@ -323,7 +331,10 @@ fn purge_exit_codes() {
     );
 
     // Déjà purgé et nommé : 0. Journal illisible : 1, avec où regarder.
-    assert_eq!(purge_with(&bench, Some(&[1]), &mut NeverRead).0, 0);
+    assert_eq!(
+        purge_with(&bench, Some(&[1].map(Selector::Item)), &mut NeverRead).0,
+        0
+    );
     let journal = bench.env.quarantine().join("1").join("journal");
     fs::write(journal, "faux\nfaux\n").unwrap();
     let (code, output) = purge_with(&bench, None, &mut NeverRead);
@@ -345,7 +356,10 @@ fn missing_element_gives_code_three() {
 #[test]
 fn purged_element_is_not_restorable() {
     let bench = cleaned(&TWO);
-    assert_eq!(purge(&bench, Some(&[0]), "purger\n").0, 0);
+    assert_eq!(
+        purge(&bench, Some(&[0].map(Selector::Item)), "purger\n").0,
+        0
+    );
     let mut output = Vec::new();
     let code = zaki_cli::restore::run("1", None, &bench.env, &FsQuarantine, &mut output);
     let output = String::from_utf8(output).unwrap();
@@ -357,7 +371,13 @@ fn purged_element_is_not_restorable() {
     assert!(!bench.env.root.join("a.tmp").exists());
     assert!(bench.env.root.join("sub/b.tmp").exists());
     let mut output = Vec::new();
-    let code = zaki_cli::restore::run("1", Some(&[0]), &bench.env, &FsQuarantine, &mut output);
+    let code = zaki_cli::restore::run(
+        "1",
+        Some(&[0].map(Selector::Item)),
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     assert_eq!(code, 3);
 
     let mut output = Vec::new();

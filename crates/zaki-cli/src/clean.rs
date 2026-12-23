@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use zaki_application::{
     CleanReport, Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes,
-    Quarantine, clean, prepare, quarantine_volume, rules_for, scan,
+    Quarantine, SkippedRule, clean, prepare, quarantine_volume, rules_for, scan,
 };
 use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
 
@@ -57,20 +57,27 @@ pub fn run(
         let text = format!("Problèmes au scan :\n{}", issue_lines(&report.issues));
         say(output, &text, 0);
     }
-    if !report.skipped.is_empty() {
-        say(output, &skipped_lines(&report.skipped), 0);
-    }
+    let skipped = skipped_text(&report.skipped);
     let volume = match quarantine_volume(env, quarantine) {
         Ok(volume) => volume,
-        Err(error) => return say(output, &format!("{}\n", unavailable(&error)), 1),
+        Err(error) => return say(output, &format!("{skipped}{}\n", unavailable(&error)), 1),
     };
     match prepare(&report, volume) {
         Err(PrepareError::RefusedRoot) => {
-            say(output, "Une racine a été refusée : aucun plan.\n", 1)
+            let text = skipped + "Une racine a été refusée : aucun plan.\n";
+            say(output, &text, 1)
         }
         Ok(prepared) => {
             confirm_and_clean(prepared, &rules, env, quarantine, scanned_at, input, output)
         }
+    }
+}
+
+fn skipped_text(skipped: &[SkippedRule]) -> String {
+    if skipped.is_empty() {
+        String::new()
+    } else {
+        skipped_lines(skipped)
     }
 }
 
@@ -85,7 +92,8 @@ pub fn confirm_and_clean(
     input: &mut dyn BufRead,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    let elsewhere = other_volume(&prepared);
+    // Rappelé chaque fois que la question est posée, comme le plan.
+    let elsewhere = skipped_text(&prepared.skipped) + &other_volume(&prepared);
     let plan = match prepared.plan {
         Ok(plan) => plan,
         Err(refused) if refused.reasons == [PlanRefusal::Empty] => {
@@ -265,6 +273,7 @@ fn report_text(
             let folder = display_path(&quarantine.join(name));
             let _ = writeln!(text, "Dossier de l'exécution : {folder}");
         }
+        text.push_str("Les dossiers vidés restent à leur place.\n");
         let _ = writeln!(text, "Pour les remettre en place : zaki restore {name}");
     }
     text
@@ -372,5 +381,52 @@ fn item(result: &ItemResult, quarantine: &impl Quarantine) -> String {
         }
         ItemResult::Undecided => "déplacé, non confirmé : en attente de réconciliation".into(),
         ItemResult::NotStarted => "non traité".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use zaki_domain::Failure;
+
+    /// Au-delà de 50, seul ce qui n'est pas un problème est compté.
+    #[test]
+    fn every_problem_is_listed() {
+        let in_quarantine = PathBuf::from("absent");
+        let problems = [
+            ItemResult::Failed(Failure::OtherVolume),
+            ItemResult::Missing,
+            ItemResult::KeptModified,
+            ItemResult::KeptSubstitute { in_quarantine },
+            ItemResult::Undecided,
+        ];
+        for (result, lines) in problems
+            .map(|result| (result, 60))
+            .into_iter()
+            .chain([(ItemResult::Done, 0), (ItemResult::NotStarted, 0)])
+        {
+            let items: Vec<_> = (0..60)
+                .map(|n| (PathBuf::from(format!("{n}.fin")), result.clone()))
+                .collect();
+            let rules = vec![RuleId("temp.user".into()); 60];
+            let cleaned = CleanReport {
+                reconciled: Vec::new(),
+                execution: None,
+                report: zaki_application::ExecutionReport {
+                    items,
+                    quarantined_bytes: 0,
+                    freed_bytes: 0,
+                    stopped: None,
+                },
+            };
+            let env = zaki_infra::SystemEnvironment::new();
+            let text = report_text(&cleaned, rules, &env, &zaki_infra::FsQuarantine);
+            assert_eq!(
+                text.matches(".fin : ").count(),
+                lines,
+                "{result:?} : {text}"
+            );
+        }
     }
 }

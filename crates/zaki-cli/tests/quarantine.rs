@@ -9,6 +9,8 @@ use zaki_cli::restore::{quarantine, run};
 use zaki_domain::{Header, JOURNAL_SCHEMA, Planned, Record, RuleId, TargetIdentity};
 use zaki_infra::{FsQuarantine, JournalFile};
 
+use zaki_application::Selector;
+
 mod support;
 use support::{Bench, TWO, assert_labelled, bench};
 
@@ -100,7 +102,13 @@ fn unexpected_file_in_files_is_reported() {
     let files = files(&bench, "1");
     let mut restored = Vec::new();
     assert_eq!(
-        run("1", Some(&[1]), &bench.env, &FsQuarantine, &mut restored),
+        run(
+            "1",
+            Some(&[1].map(Selector::Item)),
+            &bench.env,
+            &FsQuarantine,
+            &mut restored
+        ),
         0
     );
     // Un nom quelconque, un numéro inconnu, et celui d'un élément restauré.
@@ -288,7 +296,13 @@ fn restore_describes_a_substitute() {
     fs::rename(&place, bench.base.join("ailleurs")).unwrap();
     fs::create_dir(&place).unwrap();
     let mut output = Vec::new();
-    let code = run("1", Some(&[0]), &bench.env, &FsQuarantine, &mut output);
+    let code = run(
+        "1",
+        Some(&[0].map(Selector::Item)),
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert_eq!(code, 3, "{output}");
     assert!(output.contains("vérifiez son contenu"), "{output}");

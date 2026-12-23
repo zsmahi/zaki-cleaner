@@ -14,7 +14,7 @@ mod scan;
 
 pub use command::{
     CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Occupied, Reconciled,
-    ReconciledItem, clean, list, quarantine_volume,
+    ReconciledItem, Selector, clean, list, quarantine_volume,
 };
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
 pub use plan::{PrepareError, Prepared, prepare};
