@@ -59,6 +59,26 @@ fn running_tool_is_announced_before_question() {
     assert!(!output.contains("utilisation"), "{output}");
 }
 
+/// Au-delà de 50 fichiers, le résumé le dit aussi.
+#[test]
+fn running_tool_is_announced_in_the_summary() {
+    let names: Vec<String> = (0..51).map(|n| format!("{n}.tmp")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let mut bench = bench(&files);
+    bench.env.processes = Some(vec!["node.exe".into()]);
+    let (code, output) = clean(&bench, &["node.exe"], "non\n");
+    assert_eq!(code, 4, "{output}");
+    let warning = output.find("      Peut-être en cours d'utilisation : node.exe (1). ");
+    assert!(output.contains("  temp.user  51 fichiers"), "{output}");
+    assert!(
+        warning.is_some() && warning < output.find("Tapez"),
+        "{output}"
+    );
+    bench.env.processes = None;
+    let (_, output) = clean(&bench, &["node.exe"], "non\n");
+    assert!(output.contains("vérification impossible"), "{output}");
+}
+
 #[test]
 fn count_per_name() {
     let bench = running(&["node.exe", "dotnet.exe", "node.exe", "xnode.exe"]);

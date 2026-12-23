@@ -322,8 +322,34 @@ fn end_of_input_in_pages_abandons() {
             output.ends_with("Abandon : rien n'a été touché.\n"),
             "{output}"
         );
+        // Fin de l'entrée : abandon tout de suite. « oui » sur une page : la question revient.
+        let asked = if answers.ends_with("oui") { 2 } else { 1 };
+        assert_eq!(
+            output.matches(CLEAN).count(),
+            asked,
+            "{answers:?} : {output}"
+        );
         assert_eq!(bench.snapshot(), before, "{answers:?}");
     }
+}
+
+/// `liste <règle>` à la purge : les fichiers de cette règle, tous, et aucun autre.
+#[test]
+fn purge_list_of_a_rule_is_that_rule() {
+    let bench = with_files(120);
+    assert_eq!(clean(&bench, "oui\n").0, 0);
+    let of_rule: Vec<String> = records(&bench)
+        .iter()
+        .filter_map(|record| match record {
+            Record::Planned(planned) if planned.rule_id.0 == RULES[0] => {
+                Some(display_path(&planned.origin))
+            }
+            _ => None,
+        })
+        .collect();
+    let (code, output) = purged(&bench, "liste temp.pair\n\nnon\n");
+    assert_eq!((code, of_rule.len()), (4, 60), "{output}");
+    assert_eq!(listed(&output), of_rule);
 }
 
 /// Le reste d'une réponse trop longue ne doit jamais être lu comme la réponse suivante,

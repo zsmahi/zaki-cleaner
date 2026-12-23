@@ -673,10 +673,34 @@ pub(crate) fn dir_id(dir: &File) -> io::Result<DirId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zaki_domain::ProtectedPaths;
 
     /// Dossier du test sous sa forme canonique, comme une quarantaine validée.
     fn base(dir: &tempfile::TempDir) -> std::path::PathBuf {
         fs::canonicalize(dir.path()).unwrap()
+    }
+
+    /// Un journal dont le chemin d'origine sort de la racine ne restaure rien.
+    #[test]
+    fn origin_outside_the_root_is_refused() {
+        let base = if cfg!(windows) { r"C:\t" } else { "/t" };
+        let root = Path::new(base).join("cache");
+        let kept = root.join("à garder");
+        let check = RootCheck {
+            protected: ProtectedPaths::new(vec![], vec![kept.clone()]).unwrap(),
+            root: root.clone(),
+        };
+        let inside = root.join("a").join("b.tmp");
+        let (folders, name) = names_under(&inside, &check).unwrap();
+        assert_eq!((folders, name), (vec!["a".as_ref()], "b.tmp".as_ref()));
+        for origin in [
+            Path::new(base).join("voisin").join("a").join("b.tmp"),
+            root.join("..").join("voisin").join("b.tmp"),
+            kept.join("b.tmp"),
+            root,
+        ] {
+            assert!(names_under(&origin, &check).is_err(), "{origin:?}");
+        }
     }
 
     /// Un ancêtre lien (Unix) ou une forme non canonique (Windows, sans `\\?\`) :

@@ -227,3 +227,53 @@ fn purged(item: &PurgedItem, quarantine: &impl Quarantine) -> Line {
         counted: counts.then_some(result),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zaki_domain::{Failure, IgnoreReason};
+    use zaki_infra::FsQuarantine;
+
+    /// Chaque problème garde sa ligne, quel que soit le nombre d'éléments.
+    #[test]
+    fn every_excluded_or_failed_item_is_listed() {
+        let line = |reason| {
+            let item = ExcludedItem {
+                item: 0,
+                rule_id: RuleId("temp.user".into()),
+                origin: "x".into(),
+                in_quarantine: "0".into(),
+                reason,
+            };
+            excluded(&item, &FsQuarantine).counted
+        };
+        for problem in [
+            NotPurgeable::OtherFile,
+            NotPurgeable::Missing,
+            NotPurgeable::Substitute,
+            NotPurgeable::Unreadable("refusé".into()),
+        ] {
+            assert_eq!(line(problem.clone()), None, "{problem:?}");
+        }
+        assert!(line(NotPurgeable::AlreadyPurged).is_some());
+
+        let line = |result| {
+            let item = PurgedItem {
+                item: 0,
+                rule_id: RuleId("temp.user".into()),
+                origin: "x".into(),
+                in_quarantine: "0".into(),
+                result,
+            };
+            purged(&item, &FsQuarantine).counted
+        };
+        for problem in [
+            PurgeResult::Ignored(IgnoreReason::Changed),
+            PurgeResult::Failed(Failure::Locked),
+            PurgeResult::Undecided,
+        ] {
+            assert_eq!(line(problem.clone()), None, "{problem:?}");
+        }
+        assert!(line(PurgeResult::NotStarted).is_some());
+    }
+}

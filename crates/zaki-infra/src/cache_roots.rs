@@ -168,13 +168,16 @@ fn fixed_folder(base: &Path, folders: &[&str]) -> Result<PathBuf, (PathBuf, Skip
             Err(error) => return Err(unreadable(&path, error)),
         }
     }
-    // Casse du disque (`pip\cache`). Un dossier remplacé par un lien depuis la
-    // vérification mène ailleurs : refusé.
-    let real = fs::canonicalize(&path).map_err(|error| unreadable(&path, error))?;
-    if same_path(&real, &expected) {
-        Ok(real)
-    } else {
-        Err((path, SkipReason::NotAFolder))
+    real_folder(path, &expected)
+}
+
+/// Casse du disque (`pip\cache`). Un dossier remplacé par un lien depuis sa vérification
+/// mène ailleurs que prévu : refusé.
+fn real_folder(path: PathBuf, expected: &Path) -> Result<PathBuf, (PathBuf, SkipReason)> {
+    match fs::canonicalize(&path) {
+        Ok(real) if same_path(&real, expected) => Ok(real),
+        Ok(_) => Err((path, SkipReason::NotAFolder)),
+        Err(error) => Err((path, SkipReason::Unreadable(error.to_string()))),
     }
 }
 
@@ -194,4 +197,33 @@ fn is_plain_dir(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Le second contrôle seul, comme si le lien était posé juste après le premier.
+    #[test]
+    fn folder_replaced_after_its_check_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let (folder, outside) = (base.join("cache"), base.join("Projets"));
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(&outside).unwrap();
+        assert_eq!(real_folder(folder.clone(), &folder), Ok(folder.clone()));
+        fs::remove_dir(&folder).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &folder).unwrap();
+        #[cfg(windows)]
+        {
+            let mut mklink = std::process::Command::new("cmd");
+            mklink.args(["/C", "mklink", "/J"]).arg(&folder);
+            assert!(mklink.arg(&outside).output().unwrap().status.success());
+        }
+        assert_eq!(
+            real_folder(folder.clone(), &folder),
+            Err((folder, SkipReason::NotAFolder))
+        );
+    }
 }

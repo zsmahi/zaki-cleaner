@@ -358,6 +358,63 @@ fn empty_or_relative_variable() {
     }
 }
 
+/// Une valeur relative qui mène au dossier par défaut depuis le dossier de Zaki : l'outil,
+/// lancé d'ailleurs, irait autre part. Écartée.
+#[test]
+fn relative_variable_to_default_folder_is_refused() {
+    let mut bench = bench();
+    bench.fill(RootVar::PipHttp);
+    let default = bench.base.join("Local").join("pip").join("Cache");
+    #[cfg(unix)]
+    let value = {
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let path = PathBuf::from("../".repeat(up));
+        path.join(default.strip_prefix("/").unwrap())
+    };
+    // « C:Users\\… » : relatif au dossier courant de ce lecteur, amené à sa racine par « .. ».
+    #[cfg(windows)]
+    let value = {
+        let text = default.to_str().unwrap().trim_start_matches(r"\\?\");
+        let (drive, rest) = text.split_once('\\').unwrap();
+        PathBuf::from(format!("{drive}{}{rest}", r"..\".repeat(64)))
+    };
+    assert!(value.is_relative());
+    assert_eq!(fs::canonicalize(&value).unwrap(), default);
+    bench.set("PIP_CACHE_DIR", value);
+    let report = bench.scan(&[rule(RootVar::PipHttp)]);
+    assert!(
+        matches!(skipped(&report)[..], [SkipReason::Moved { .. }]),
+        "{report:?}"
+    );
+}
+
+/// Sonde : les bases données par Windows, sans lire aucun cache.
+#[cfg(windows)]
+#[test]
+#[ignore = "sonde lancée par bases_come_from_windows_not_from_variables"]
+fn print_bases() {
+    let caches = zaki_infra::CacheRoots::system();
+    println!("BASES {:?} {:?}", caches.local, caches.roaming);
+}
+
+/// `LOCALAPPDATA` et `APPDATA` changés : les bases restent celles de Windows.
+#[cfg(windows)]
+#[test]
+fn bases_come_from_windows_not_from_variables() {
+    let caches = zaki_infra::CacheRoots::system();
+    assert!(caches.local.is_some() && caches.roaming.is_some());
+    let expected = format!("BASES {:?} {:?}", caches.local, caches.roaming);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["print_bases", "--exact", "--ignored", "--nocapture"])
+        .env("LOCALAPPDATA", elsewhere.path())
+        .env("APPDATA", elsewhere.path())
+        .output()
+        .unwrap();
+    let output = String::from_utf8(child.stdout).unwrap();
+    assert!(output.contains(&expected), "{output} / {expected}");
+}
+
 #[test]
 fn npm_variable_ignores_case() {
     for name in ["NPM_CONFIG_CACHE", "Npm_Config_Cache"] {

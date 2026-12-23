@@ -220,24 +220,7 @@ pub fn run(
         })
         .collect();
     for (expected, reason) in gone {
-        let (why, then) = match reason {
-            SkipReason::Absent => (
-                "absent".into(),
-                "Zaki ne le recrée pas : quand il sera de nouveau là, relancez la commande.",
-            ),
-            SkipReason::Moved { variable } => (
-                format!("la variable {variable} mène ailleurs"),
-                "Rien n'est restauré ailleurs : retirez cette variable, puis relancez la commande.",
-            ),
-            SkipReason::NotAFolder => (
-                "un lien, une jonction ou un fichier a pris sa place".into(),
-                "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
-            ),
-            SkipReason::Unreadable(error) => (
-                format!("illisible, {}", visible(error)),
-                "Quand il sera lisible, relancez la commande.",
-            ),
-        };
+        let (why, then) = cause(reason);
         let expected = display_path(expected);
         let _ = writeln!(text, "Dossier attendu : {expected} ({why}). {then}");
     }
@@ -245,6 +228,28 @@ pub fn run(
         text.push_str(&stopped_line(stopped));
     }
     say(output, &text, if done.has_failure() { 3 } else { 0 })
+}
+
+/// Pourquoi le dossier attendu ne reçoit rien, et quoi faire.
+fn cause(reason: &SkipReason) -> (String, &'static str) {
+    match reason {
+        SkipReason::Absent => (
+            "absent".into(),
+            "Zaki ne le recrée pas : quand il sera de nouveau là, relancez la commande.",
+        ),
+        SkipReason::Moved { variable } => (
+            format!("la variable {variable} mène ailleurs"),
+            "Rien n'est restauré ailleurs : retirez cette variable, puis relancez la commande.",
+        ),
+        SkipReason::NotAFolder => (
+            "un lien, une jonction ou un fichier a pris sa place".into(),
+            "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
+        ),
+        SkipReason::Unreadable(error) => (
+            format!("illisible, {}", visible(error)),
+            "Quand il sera lisible, relancez la commande.",
+        ),
+    }
 }
 
 /// Réussite ou rien à faire : peut être compté. Le reste est toujours listé.
@@ -304,5 +309,126 @@ fn result(
         ) => "pas en quarantaine : resté à sa place".into(),
         RestoreResult::Interrupted => "interrompu, sera réconcilié".into(),
         RestoreResult::NotStarted => "non traité".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use zaki_application::QuarantineUnavailable;
+    use zaki_domain::{Failure, Planned, TargetIdentity};
+    use zaki_infra::{FsQuarantine, LockedFsQuarantine};
+
+    /// Chaque problème garde sa ligne, quel que soit le nombre d'éléments.
+    #[test]
+    fn every_restore_problem_is_listed() {
+        let identity = TargetIdentity {
+            volume: 1,
+            file: 1,
+            size: 1,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        };
+        let gone = RestoreResult::RootGone {
+            expected: "x".into(),
+            reason: SkipReason::Absent,
+        };
+        for problem in [
+            RestoreResult::Restored { modified: true },
+            RestoreResult::Refused,
+            gone,
+            RestoreResult::Failed(Failure::Occupied),
+            RestoreResult::Missing,
+            RestoreResult::Interrupted,
+            RestoreResult::NotRestorable(ElementStatus::KeptSubstitute),
+            RestoreResult::NotRestorable(ElementStatus::Missing),
+            RestoreResult::NotRestorable(ElementStatus::Pending),
+            RestoreResult::NotRestorable(ElementStatus::PurgePending { identity }),
+        ] {
+            assert!(!counts(&problem), "{problem:?}");
+        }
+        assert!(counts(&RestoreResult::Restored { modified: false }));
+        assert!(counts(&RestoreResult::AlreadyRestored));
+    }
+
+    #[test]
+    fn each_cause_has_its_own_words() {
+        let said = |reason: SkipReason| {
+            let (why, then) = cause(&reason);
+            format!("{why} | {then}")
+        };
+        let absent = said(SkipReason::Absent);
+        assert!(absent.starts_with("absent | Zaki ne le recrée pas"));
+        let variable = "PIP_CACHE_DIR";
+        let moved = said(SkipReason::Moved { variable });
+        assert!(moved.starts_with("la variable PIP_CACHE_DIR mène ailleurs | "));
+        assert!(moved.contains("retirez cette variable"));
+        let link = said(SkipReason::NotAFolder);
+        assert!(link.starts_with("un lien, une jonction ou un fichier a pris sa place | "));
+        let unreadable = said(SkipReason::Unreadable("refusé\n".into()));
+        assert!(unreadable.starts_with("illisible, refusé\\u{a} | "));
+    }
+
+    /// Dit toujours la même chose de ce qui est en quarantaine.
+    struct Fixed(EntryKind);
+
+    impl Quarantine for Fixed {
+        type Locked = LockedFsQuarantine;
+        fn volume(&self, dir: &Path) -> std::io::Result<u64> {
+            FsQuarantine.volume(dir)
+        }
+        fn lock(&self, dir: &Path) -> Result<LockedFsQuarantine, QuarantineUnavailable> {
+            FsQuarantine.lock(dir)
+        }
+        fn kind_of(&self, _: &Path) -> EntryKind {
+            self.0
+        }
+    }
+
+    /// `zaki quarantine` : un problème n'est jamais seulement compté.
+    #[test]
+    fn every_listing_problem_is_listed() {
+        let identity = TargetIdentity {
+            volume: 1,
+            file: 1,
+            size: 1,
+            modified: std::time::SystemTime::UNIX_EPOCH,
+        };
+        let element = |status| ListedElement {
+            state: zaki_domain::ElementState {
+                planned: Planned {
+                    item: 0,
+                    origin: "x".into(),
+                    identity: identity.clone(),
+                    rule_id: RuleId("temp.user".into()),
+                    rule_version: 1,
+                },
+                status,
+            },
+            in_quarantine: "0".into(),
+        };
+        let kept = || ElementStatus::InQuarantine {
+            identity: identity.clone(),
+        };
+        for kind in [
+            EntryKind::Nothing,
+            EntryKind::Unreadable,
+            EntryKind::Directory,
+            EntryKind::DirectoryLink,
+            EntryKind::FileLink,
+            EntryKind::Other,
+        ] {
+            assert_eq!(status(&element(kept()), &Fixed(kind)).1, None, "{kind:?}");
+        }
+        for problem in [
+            ElementStatus::Missing,
+            ElementStatus::KeptSubstitute,
+            ElementStatus::Pending,
+        ] {
+            let listed = status(&element(problem.clone()), &Fixed(EntryKind::Directory));
+            assert_eq!(listed.1, None, "{problem:?}");
+        }
+        let ordinary = status(&element(kept()), &Fixed(EntryKind::File));
+        assert_eq!(ordinary.1, Some("en quarantaine"));
     }
 }

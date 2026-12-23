@@ -469,6 +469,31 @@ fn linked_journal_stops_the_purge() {
     });
 }
 
+/// Déplacé, et retrouvé par un lien à son nom : même fichier, même longueur, mais le nom
+/// peut être mené ailleurs à tout moment.
+#[test]
+fn journal_behind_link_stops_the_purge() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as symlink;
+    let dir = tempfile::tempdir().unwrap();
+    if let Err(error) = symlink(dir.path().join("cible"), dir.path().join("lien")) {
+        // ERROR_PRIVILEGE_NOT_HELD : poste sans mode développeur. La CI a le droit.
+        assert!(
+            error.raw_os_error() == Some(1314) && std::env::var_os("CI").is_none(),
+            "{error}"
+        );
+        eprintln!("ignoré : création de lien symbolique non permise sur ce poste");
+        return;
+    }
+    journal_damage_stops_the_purge(|journal| {
+        let old = journal.with_extension("old");
+        fs::rename(journal, &old).unwrap();
+        symlink(&old, journal).unwrap();
+    });
+}
+
 /// « Suppression en attente » : effacé à la manière classique alors que Zaki le tient
 /// encore ouvert. Son nom reste, mais Windows refuse toute ouverture.
 #[cfg(windows)]
