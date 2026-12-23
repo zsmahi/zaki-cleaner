@@ -154,6 +154,28 @@ fn files_replaced_after_opening_concludes_nothing() {
     assert_nothing_concluded(&bench, &store);
 }
 
+/// Une racine atteinte à travers une jonction : le chemin réel du dossier ouvert n'est pas
+/// celui du journal, rien n'y est restauré.
+#[cfg(windows)]
+#[test]
+fn restore_through_a_junction_above_the_root_is_refused() {
+    let bench = bench();
+    let store = bench.locked.open("1").unwrap().store;
+    let (real, link) = (bench.base.join("ailleurs"), bench.base.join("lien"));
+    fs::create_dir_all(real.join("cache")).unwrap();
+    link_dir(&real, &link);
+    let open = |above: &Path| {
+        let root = above.join("cache");
+        let origin = root.join("x.tmp");
+        let protected = ProtectedPaths::new(vec![], vec![]).unwrap();
+        store
+            .open_destination(&origin, &RootCheck { root, protected })
+            .1
+    };
+    assert!(open(&real).is_ok());
+    assert!(open(&link).is_err());
+}
+
 /// Sans cette réussite, les refus des autres tests ne prouveraient rien.
 #[test]
 fn shown_element_is_destroyed_alone() {
