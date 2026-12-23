@@ -4,6 +4,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
+- `docs/design-system.md` : couleurs, typographie, espacements et composants de l'interface.
 - Aucun plan en cours. Clos : `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
@@ -11,12 +12,13 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - v0.2.1 : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule
   destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec
   sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; confirmé par
-  « purger », relu juste avant et inchangé : un fichier à la fois, jamais un dossier. Elle n'existe que dans
+  « purger » en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de
+  confirmation dans l'interface (ADR 0007), relu juste avant et inchangé : un fichier à la fois, jamais un dossier. Elle n'existe que dans
   `zaki-infra/src/destroy.rs` (test `destruction_only_in_purge`). Aucune élévation de privilèges.
   Un original ne quitte sa place que par un renommage sans écrasement vers la quarantaine,
   sur le même volume ; une restauration n'écrase jamais rien. Seule troncature : celle du journal.
 - L'agent ne lance jamais `zaki purge` sur la machine de l'utilisateur, et ne tape jamais
-  « purger » ni « oui » à sa place.
+  « purger » ni « oui » à sa place, et ne clique jamais « Supprimer définitivement ».
 - v0.2.2 : aucun essai sur les vrais caches de l'utilisateur, `zaki scan` compris, avant son accord (arrêt 4 du plan).
 - Aucun test ne touche autre chose qu'un répertoire temporaire créé par le test.
 - Aucun test ne lance `zaki clean`, `zaki restore` ni `zaki purge` sur le vrai système, sauf l'essai de

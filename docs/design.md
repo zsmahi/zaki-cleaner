@@ -75,7 +75,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 - Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire. `zaki clean <règle>…` (v0.2.2) n’applique que les règles nommées ; sans nom, toutes celles du système. Un seul nom inconnu refuse tout, avant le scan.
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
-- Seule la réponse exacte `oui` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; « oui » n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
+- En ligne de commande, seule la réponse exacte `oui` approuve ; dans l'interface, un bouton (voir Interface). `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; « oui » n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
 - Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
 - Une règle peut nommer les programmes qui utilisent son cache (v0.2.2) : ceux qui tournent sont annoncés avant la question, avec leur nombre, sans refuser. Zaki lit le nom des processus, n'en ouvre et n'en arrête aucun ; une liste illisible est dite.
 - Compte rendu (v0.2.2) : au-delà de 50 éléments, réussites et ignorés sont comptés par règle ; chaque échec, introuvable ou substitut est listé en entier. Une ligne d'avancement toutes les 5 secondes ; si elle ne peut pas être écrite, l'exécution continue.
@@ -130,14 +130,14 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 `zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.2.3 ; un plan de nettoyage qui contient une suppression reste refusé.
 
-**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger », relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
+**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger » en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface (ADR 0007), relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
 
 ### Sélection et confirmation
 
 - Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Une plage est comparée aux éléments connus, jamais développée ; une borne ou une règle inconnue, ou une plage inversée, refuse tout. Un élément désigné par son numéro mais resté à sa place est un échec (code 3), comme, pour `purge`, un élément restauré ; restaurer un élément déjà restauré ou purger un élément déjà purgé n'en est pas un. Une plage ou une règle passe ces éléments. Ni sélection par durée, ni « tout ».
 - La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question (résumé par règle au-delà de 50 éléments, voir Plan et approbation) : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
-- Seule la réponse exacte `purger` approuve. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
+- En ligne de commande, seule la réponse exacte `purger` approuve ; dans l'interface, la boîte de l'ADR 0007. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
 - La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). Avec `liste <règle>` (v0.2.2), la borne suit la plus longue réponse possible ; une réponse trop longue abandonne, et son reste n'est jamais lu comme une réponse. `clean` et `purge` partagent cette fonction.
 - Le plan de purge n'existe qu'en mémoire (même raison que l'ADR 0001). S'il est vide, aucune question n'est posée.
 
@@ -233,21 +233,54 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les ports déclarés par `application`. Les règles sont du code sensible : TOML à schéma strict et versionné (identifiant, OS, conditions, risque, explication, action autorisée). Les variables de chemins viennent d’une liste fermée résolue par les adaptateurs, et aucune commande arbitraire n’est possible.
 
-## Interface
+## Interface (v0.3)
 
 ```text
-+----------------+------------------------------------------------+
-| Zaki Cleaner   | 3,2 Go récupérables                            |
-|                | Exemple. Rien n'a encore été supprimé.         |
-| > Nettoyage    |                                                |
-|   Diagnostic   | [x] Fichiers temporaires   1,4 Go  risque faible|
-|   Gros fichiers| [x] Cache des navigateurs  1,1 Go  risque faible|
-|   Démarrage    | [ ] Corbeille              0,7 Go  définitif    |
-|   Historique   |            [Voir le détail] [Vérifier le plan] |
-+----------------+------------------------------------------------+
++-----------------------------------------------+---------------------------+
+| Que voulez-vous nettoyer ?                    | Mis de côté               |
+|                                               | 1,7 Go                    |
+| À mettre de côté                              | vont être mis de côté     |
+| [x] Fichiers temporaires              1,4 Go  | La place sera libérée     |
+|     Vieux de plus de 7 jours.                 | à la suppression.         |
+| [x] Cache npm                         310 Mo  | [       Continuer       ] |
+|                                               | Voir les 1 394 fichiers   |
+|                                               | ------------------------- |
+|                                               | Déjà mis de côté   640 Mo |
+|                                               | Voir   Remettre en place  |
++-----------------------------------------------+---------------------------+
 ```
 
-Le parcours est toujours scanner, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, navigation au clavier. Cette esquisse fixe la structure ; le style visuel reste à maquetter.
+L'interface s'adresse d'abord à une personne non technicienne. Disposition « Deux places » : ce qui est sur le PC à gauche, ce qui est mis de côté à droite. Le style est fixé par `docs/design-system.md`.
+
+Le parcours est toujours scanner, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, tout au clavier. La liste complète des fichiers est à un clic, jamais imposée. L'interface couvre les règles existantes ; elle ne contient rien qui empêche macOS ou Linux.
+
+### Mettre de côté
+
+- « Continuer » fige le plan et ouvre l'écran de confirmation : nombre de fichiers, taille, règles, et la liste complète à la demande.
+- La mise de côté se confirme par un simple bouton, « Mettre de côté » : ni mot à taper, ni boîte, parce qu'elle est réversible. Quitter l'écran abandonne sans rien toucher.
+- Le bouton approuve le plan figé, tenu en mémoire côté Rust (ADR 0001). La page n'envoie qu'un identifiant à usage unique, jamais un chemin ni une liste.
+- Une touche maintenue ou répétée depuis l'écran précédent est ignorée.
+- L'écran dit que la place n'est libérée qu'à la suppression.
+- Un programme ouvert qui utilise un cache est annoncé sur sa ligne, sans refuser, comme en ligne de commande.
+
+### Supprimer définitivement
+
+La purge se confirme par la boîte décrite dans l'ADR 0007. Elle porte sur les éléments en quarantaine d'une même exécution, comme `zaki purge`, et nomme toujours chaque fichier MODIFIÉ.
+
+- « Annuler » est sélectionné à l'ouverture : Entrée abandonne. Échap et la fermeture abandonnent toujours.
+- Entrée ou Espace n'activent « Supprimer définitivement » que si l'utilisateur y a lui-même déplacé la sélection.
+- Une touche maintenue ou répétée depuis l'écran précédent est ignorée.
+
+### Déjà mis de côté
+
+« Voir les fichiers » et « Remettre en place » sont offerts dès l'écran d'examen. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
+
+### Tests de l'interface
+
+- Le plan affiché est celui du moteur : mêmes fichiers, mêmes totaux.
+- Un identifiant de plan inconnu, déjà utilisé ou abandonné est refusé.
+- Clavier de la boîte : les cas énumérés dans l'ADR 0007.
+- Mise de côté : une touche maintenue depuis « Continuer » n'approuve rien ; quitter l'écran ne touche à rien.
 
 ## Étapes, tests et open source
 

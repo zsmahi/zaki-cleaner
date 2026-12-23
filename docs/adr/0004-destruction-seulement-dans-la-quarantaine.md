@@ -1,6 +1,8 @@
 # La seule destruction est la purge, dans la quarantaine
 
 > Depuis l'ADR 0006, la quarantaine entre volumes est la v0.2.3 : lire « v0.2.3 » là où ce texte dit « v0.2.2 ».
+>
+> L'ADR 0007 ajoute la confirmation de la purge dans l'interface.
 
 À partir de la v0.2.1, le code peut détruire, mais à un seul endroit : une fonction de `zaki-infra/src/destroy.rs` qui supprime un fichier à la fois, relativement au dossier `files` ouvert et vérifié d'une exécution. Elle ne reçoit ni chemin ni nom, seulement un élément ouvert par son numéro et comparé à ce qui a été affiché. Jamais un dossier, donc rien de récursif : un substitut conservé se traite à la main. Le type empêche de viser un autre fichier, et un test des sources empêche un second appel destructeur.
 

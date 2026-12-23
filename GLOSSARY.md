@@ -118,7 +118,7 @@ _En code_ : `PurgePlan`
 _À éviter_ : liste de purge, plan de suppression
 
 **Plan de purge approuvé** :
-Plan de purge confirmé par l'utilisateur avec le mot « purger » ; seule entrée acceptée par la destruction, une seule fois.
+Plan de purge confirmé par l'utilisateur, avec le mot « purger » en ligne de commande ou le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface ; seule entrée acceptée par la destruction, une seule fois.
 _En code_ : `ApprovedPurge`
 _À éviter_ : plan approuvé (réservé au nettoyage), purge validée
 
@@ -131,11 +131,11 @@ Nombre de fichiers, taille et place sur le disque par règle, affichés avant la
 _À éviter_ : aperçu, estimation
 
 **Plan approuvé** :
-Plan de nettoyage confirmé par l'utilisateur avec le mot « oui » ; seule entrée acceptée par l'exécution. Pour une purge, voir « plan de purge approuvé ».
+Plan de nettoyage confirmé par l'utilisateur, avec le mot « oui » en ligne de commande ou le bouton « Mettre de côté » dans l'interface ; seule entrée acceptée par l'exécution. Pour une purge, voir « plan de purge approuvé ».
 _À éviter_ : plan validé, ordre de nettoyage
 
 **Abandon** :
-Toute réponse autre que le mot exact attendu, ou que la demande de la liste, à la confirmation d'un plan de nettoyage ou d'un plan de purge ; rien n'est touché.
+Toute réponse autre que le mot exact attendu, ou que la demande de la liste, à la confirmation d'un plan de nettoyage ou d'un plan de purge ; dans l'interface, « Annuler », Échap ou la fermeture. Rien n'est touché.
 _À éviter_ : annulation, refus (réservé à un plan ou une racine refusés)
 
 **Exécution** :
