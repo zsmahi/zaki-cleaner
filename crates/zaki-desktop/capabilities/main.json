@@ -4,6 +4,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-notice",
+    "allow-home",
     "allow-analyse",
     "allow-progress",
     "allow-stop",

@@ -35,7 +35,7 @@ jobs:
           cargo test -p zaki-infra --test canary -- --include-ignored --nocapture
       - name: Racines autorisées et dossiers protégés de la machine
         run: cargo test -p zaki-infra --lib roots_table -- --nocapture
-      # Elle s'ouvre, analyse sans déplacer de fichier, puis se ferme. Aucun bouton n'est pressé.
+      # Elle s'ouvre sur l'accueil, puis se ferme. Aucun bouton n'est pressé, rien n'est analysé.
       - name: Fenêtre de l'interface sur le runner Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -43,7 +43,7 @@ jobs:
           cargo build -p zaki-desktop
           ./.github/scripts/window-windows.ps1 -App target/debug/zaki-desktop.exe
 
-      # La démonstration, sur ses propres fichiers : tailles de fenêtre, 150 %, « Arrêter ».
+      # La démonstration, sur ses propres fichiers : accueil, tailles de fenêtre, 150 %, « Arrêter ».
       - name: Écran Examen, petite fenêtre et affichage agrandi
         if: runner.os == 'Windows'
         shell: pwsh

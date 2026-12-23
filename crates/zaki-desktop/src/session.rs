@@ -2,6 +2,7 @@
 //! La page n'en reçoit que des textes et des nombres.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -32,6 +33,15 @@ pub type Watch<'a> = &'a mut dyn FnMut(&str, usize) -> ControlFlow<()>;
 pub trait Engine: Send + Sync {
     /// `None` : arrêtée.
     fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>>;
+    /// Ce qui est déjà de côté, sans rien analyser.
+    fn set_aside(&self) -> Result<SetAside, Refusal>;
+}
+
+/// « Déjà mis de côté », et si un problème le touche.
+#[derive(Default)]
+pub struct SetAside {
+    view: Value,
+    attention: bool,
 }
 
 /// Ce que l'analyse a trouvé et que la fenêtre montre.
@@ -69,6 +79,23 @@ where
             watch(words(&rule.id).map_or(&rule.id.0, |words| words.name), seen)
         })?;
         Some(self.examine(&rules, &report))
+    }
+
+    fn set_aside(&self) -> Result<SetAside, Refusal> {
+        let env = &self.0;
+        let dir = env
+            .quarantine_dir()
+            .map_err(|refused| Refusal::from(&QuarantineUnavailable::Refused(refused)))?;
+        // Absente, la lire la créerait : rien n'est créé à la première ouverture.
+        let absent = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
+        if dir.symlink_metadata().is_err_and(absent) {
+            return Ok(SetAside::default());
+        }
+        let listing = list(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
+        Ok(SetAside {
+            view: aside(&listing),
+            attention: listing.has_failure(),
+        })
     }
 }
 
@@ -299,6 +326,23 @@ impl Session {
         }
     }
 
+    /// L'accueil. Attend la fin d'une analyse arrêtée, qui tient peut-être la quarantaine.
+    fn home(&self) -> Value {
+        let _working = lock(&self.working);
+        let (aside, message) = match self.engine.set_aside() {
+            Ok(found) => {
+                self.attention.fetch_or(found.attention, Ordering::Relaxed);
+                (found.view, None)
+            }
+            Err(refusal) => (Value::Null, Some(refusal.message)),
+        };
+        json!({
+            "aside": aside,
+            "attention": self.attention.load(Ordering::Relaxed),
+            "message": message,
+        })
+    }
+
     /// Arrête la précédente, en oublie le résultat, puis analyse.
     fn analyse(&self) -> Value {
         let run = Arc::new(Run::default());
@@ -365,6 +409,12 @@ impl Session {
             "files": screen_files(total.count),
         })
     }
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn home(session: State<'_, Session>) -> Value {
+    session.home()
 }
 
 /// Hors du fil de la fenêtre.

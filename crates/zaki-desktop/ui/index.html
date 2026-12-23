@@ -9,18 +9,34 @@
   <body>
     <p id="notice" hidden></p>
 
-    <main id="working" class="zone">
+    <main id="home" class="zone">
+      <h1>Chercher ce qui peut être nettoyé</h1>
+      <p>L’analyse ne déplace et ne supprime aucun fichier.</p>
+      <button type="button" id="analyse" class="main">Analyser</button>
+      <p class="alert note attention" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+        <span>Un problème touche des fichiers déjà mis de côté.</span>
+      </p>
+      <p id="home-message" class="note" hidden></p>
+      <section class="held" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>
+        <div>
+          <h2>Déjà mis de côté</h2>
+          <p class="muted since"></p>
+        </div>
+        <span class="size"></span>
+        <div class="actions">
+          <button type="button" class="link" disabled>Voir les fichiers</button>
+        </div>
+      </section>
+    </main>
+
+    <main id="working" class="zone" hidden>
       <h1 tabindex="-1">Analyse en cours…</h1>
       <p id="rule" class="item"></p>
       <p id="seen" class="muted"></p>
       <p class="muted">Aucun fichier n’est déplacé pendant l’analyse.</p>
       <button type="button" id="stop" class="second">Arrêter</button>
-    </main>
-
-    <main id="stopped" class="zone" hidden>
-      <h1 tabindex="-1">Analyse arrêtée</h1>
-      <p>Aucun fichier n’a été déplacé.</p>
-      <button type="button" class="second again">Recommencer</button>
     </main>
 
     <main id="refused" class="zone" hidden>
@@ -39,7 +55,7 @@
         <h2 class="group">À mettre de côté</h2>
         <div id="rows"></div>
         <p id="nothing" hidden>Rien à nettoyer pour l’instant.</p>
-        <p id="attention" class="alert note" hidden>
+        <p class="alert note attention" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
           <span>Un problème touche des fichiers déjà mis de côté.</span>
         </p>
@@ -58,17 +74,17 @@
           <p id="what" class="item light"></p>
         </div>
         <p class="muted">La place sera libérée à la suppression.</p>
-        <button type="button" id="go" disabled>Continuer</button>
+        <button type="button" id="go" class="main" disabled>Continuer</button>
         <button type="button" id="see" class="link" disabled></button>
         <p class="muted">Vous pourrez les récupérer avant leur suppression.</p>
 
-        <section id="aside" hidden>
+        <section class="held" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>
           <div>
             <h3>Déjà mis de côté</h3>
-            <p id="since" class="muted"></p>
+            <p class="muted since"></p>
           </div>
-          <span id="held" class="size"></span>
+          <span class="size"></span>
           <div class="actions">
             <button type="button" class="link" disabled>Voir les fichiers</button>
             <button type="button" class="link" disabled>Remettre en place</button>

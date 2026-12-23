@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
-Essaie l'écran Examen de la démonstration, qui n'utilise que ses propres fichiers :
-petite fenêtre, affichage à 150 %, clair et sombre, « Arrêter » puis « Recommencer ».
+Essaie les écrans de la démonstration, qui n'utilise que ses propres fichiers :
+petite fenêtre, affichage à 150 %, clair et sombre, « Analyser », « Arrêter ».
 La page est pilotée par le port de débogage de WebView2, ouvert de l'extérieur pour cet
 essai seulement : l'application ne le contient pas.
 Peut tourner sur un poste de travail. -Images : dossier où ranger les captures.
@@ -53,6 +53,13 @@ function Read-Page([string] $Expression) {
     return $result.result['value']
 }
 
+# Une vraie touche Entrée ; -Held : la répétition d'une touche maintenue.
+function Send-Enter([switch] $Held) {
+    $key = @{ key = 'Enter'; code = 'Enter'; windowsVirtualKeyCode = 13 }
+    [void] (Invoke-Page 'Input.dispatchKeyEvent' ($key + @{ type = 'keyDown'; text = "`r"; autoRepeat = [bool] $Held }))
+    if (-not $Held) { [void] (Invoke-Page 'Input.dispatchKeyEvent' ($key + @{ type = 'keyUp' })) }
+}
+
 function Wait-Page([string] $Expression, [string] $What) {
     $deadline = (Get-Date).AddSeconds(30)
     while (-not (Read-Page $Expression)) {
@@ -68,7 +75,8 @@ $worst = @'
   document.getElementById("total").textContent = "1023\u00a0Mo";
   document.getElementById("what").textContent = "vont être mis de côté, au minimum";
   document.getElementById("see").textContent = "Voir les 1\u00a0234\u00a0567\u00a0fichiers";
-  for (const id of ["attention", "other-disk", "issues"]) document.getElementById(id).hidden = false;
+  for (const element of document.querySelectorAll(".attention, #other-disk, #issues, #home-message")) element.hidden = false;
+  document.getElementById("home-message").textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été déplacé.";
   document.getElementById("other-disk").textContent = "12\u00a0fichiers sur un autre disque : pas proposés.";
   const issues = document.getElementById("issues");
   issues.open = true;
@@ -146,13 +154,24 @@ try {
     # Aucun bouton n'est pressé avant d'avoir vu le bandeau de la démonstration.
     Wait-Page "document.readyState === 'complete' && document.getElementById('notice')?.textContent.startsWith('Démonstration')" 'le bandeau de la démonstration'
 
+    # L'accueil, et rien d'autre tant que rien n'est demandé.
+    Wait-Page "document.querySelector('#home .held').checkVisibility()" 'les fichiers déjà mis de côté'
+    Start-Sleep -Seconds 1
+    if (-not (Read-Page "document.getElementById('home').checkVisibility() && document.getElementById('seen').textContent === ''")) { throw 'Une analyse a commencé toute seule.' }
+    if (-not (Read-Page "document.activeElement.id === 'analyse'")) { throw '« Analyser » n''est pas sélectionné.' }
+    Write-Host 'Accueil : aucune analyse, « Analyser » sélectionné.'
+    Send-Enter
     Wait-Page "/[1-9]/.test(document.getElementById('seen').textContent)" "l'avancement"
     Write-Host "Pendant l'analyse : $(Read-Page "document.getElementById('rule').textContent + ', ' + document.getElementById('seen').textContent")."
-    [void] (Read-Page "document.getElementById('stop').click()")
-    Wait-Page "document.getElementById('stopped').checkVisibility()" "l'arrêt"
+    [void] (Read-Page "document.getElementById('stop').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('home').checkVisibility() && document.activeElement.id === 'analyse'" "le retour à l'accueil"
+    Send-Enter -Held
+    Start-Sleep -Milliseconds 500
+    if (-not (Read-Page "document.getElementById('home').checkVisibility()")) { throw 'Entrée maintenue a relancé l''analyse.' }
     if (Read-Page "document.getElementById('exam').checkVisibility()") { throw 'Un examen est resté affiché après l''arrêt.' }
-    Write-Host 'Arrêtée : aucun examen affiché.'
-    [void] (Read-Page "document.querySelector('#stopped .again').click()")
+    Write-Host 'Arrêtée : retour à l''accueil, aucun examen affiché.'
+    [void] (Read-Page "document.getElementById('analyse').click()")
     Wait-Page "document.getElementById('exam').checkVisibility()" "l'écran Examen"
 
     $before = Read-Page "document.getElementById('total').textContent"
@@ -169,8 +188,8 @@ try {
         @{ name = '1044x657-a-150'; width = 1028; height = 618; scale = 1.5 }
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
     )
-    # Bouton par écran : cinq dans l'examen, un pour les autres.
-    foreach ($screen in 'exam', 'worst', 'working', 'stopped', 'refused') {
+    # Boutons par écran : cinq dans l'examen, deux à l'accueil avec « Voir les fichiers ».
+    foreach ($screen in 'exam', 'worst', 'home', 'working', 'refused') {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
         elseif ($screen -ne 'exam') { [void] (Read-Page "show('$screen')") }
         foreach ($size in $sizes) {
@@ -185,7 +204,7 @@ try {
                 }
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
-                $buttons = $screen -in 'exam', 'worst' ? 5 : 1
+                $buttons = @{ exam = 5; worst = 5; home = 2; working = 1; refused = 1 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles."
             }

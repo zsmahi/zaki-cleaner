@@ -6,9 +6,7 @@ const $ = (id) => document.getElementById(id);
 
 /** Les règles décochées le restent d'une analyse à l'autre. */
 const unchecked = new Set();
-/** « Arrêter » a été pressé : un examen arrivé juste après ne s'affiche pas. */
-let stopAsked = false;
-/** Seule la dernière analyse demandée change l'écran. */
+/** Seule la dernière demande change l'écran ; « Arrêter » en est une. */
 let latest = 0;
 
 function text(element, value) {
@@ -17,8 +15,8 @@ function text(element, value) {
 }
 
 function show(screen) {
-  for (const id of ["working", "stopped", "refused", "exam"]) $(id).hidden = id !== screen;
-  $(screen).querySelector("h1").focus();
+  for (const id of ["home", "working", "refused", "exam"]) $(id).hidden = id !== screen;
+  $(screen).querySelector(screen === "home" ? "#analyse" : "h1").focus();
 }
 
 function list(element, lines) {
@@ -31,9 +29,36 @@ function list(element, lines) {
   );
 }
 
+/** L'accueil : rien n'est analysé avant « Analyser ». */
+async function home() {
+  const mine = ++latest;
+  show("home");
+  const { aside, attention, message } = await invoke("home").catch(() => ({
+    message: "Les fichiers déjà mis de côté n’ont pas pu être lus.",
+  }));
+  if (mine !== latest) return;
+  held($("home"), aside, attention);
+  text($("home-message"), message);
+}
+
+/** « Déjà mis de côté », dans l'accueil comme dans l'examen. */
+function held(screen, aside, attention) {
+  screen.querySelector(".attention").hidden = !attention;
+  const section = screen.querySelector(".held");
+  section.hidden = !aside;
+  if (!aside) return;
+  const date = new Date(aside.since);
+  const format = { day: "numeric", month: "long" };
+  if (date.getFullYear() !== new Date().getFullYear()) format.year = "numeric";
+  text(
+    section.querySelector(".since"),
+    aside.since && `Depuis le ${date.toLocaleDateString("fr-FR", format)}`,
+  );
+  section.querySelector(".size").textContent = aside.atLeast ? `${aside.size} au moins` : aside.size;
+}
+
 async function analyse() {
   const mine = ++latest;
-  stopAsked = false;
   $("rule").textContent = $("seen").textContent = "";
   $("stop").disabled = false;
   show("working");
@@ -54,7 +79,6 @@ async function analyse() {
   if (mine !== latest) return;
   if (result.state === "exam") await fill(result);
   if (mine !== latest) return;
-  if (stopAsked) result = { state: "stopped" };
   if (result.state === "refused") {
     $("message").textContent = result.message;
     list($("reasons"), result.details);
@@ -91,9 +115,8 @@ async function fill(exam) {
   $("rows").replaceChildren(...exam.rows.map(row));
   $("nothing").hidden = exam.rows.some((data) => data.available);
   text($("other-disk"), exam.otherDisk);
-  $("attention").hidden = !exam.attention;
 
-  const { issues, aside } = exam;
+  const { issues } = exam;
   $("issues").hidden = !issues;
   $("issues").open = false;
   if (issues) {
@@ -102,14 +125,7 @@ async function fill(exam) {
     text($("issues").querySelector("p"), issues.more ? `Et ${issues.more} de plus.` : "");
   }
 
-  $("aside").hidden = !aside;
-  if (aside) {
-    const date = new Date(aside.since);
-    const format = { day: "numeric", month: "long" };
-    if (date.getFullYear() !== new Date().getFullYear()) format.year = "numeric";
-    text($("since"), aside.since && `Depuis le ${date.toLocaleDateString("fr-FR", format)}`);
-    $("held").textContent = aside.atLeast ? `${aside.size} au moins` : aside.size;
-  }
+  held($("exam"), exam.aside, exam.attention);
   await total();
 }
 
@@ -127,12 +143,22 @@ async function total() {
   $("see").hidden = sum.count === 0;
 }
 
+// Une touche maintenue n'active rien : sur « Arrêter », elle relancerait « Analyser »,
+// sélectionné juste après.
+document.addEventListener("keydown", (event) => {
+  if (event.repeat && event.key === "Enter") event.preventDefault();
+});
+
 $("stop").addEventListener("click", () => {
-  stopAsked = true;
+  latest++;
   $("stop").disabled = true;
-  invoke("stop");
+  // Attendu : arrivé après un nouveau clic sur « Analyser », il arrêterait la suivante.
+  invoke("stop").finally(home);
 });
 for (const button of document.querySelectorAll(".again")) button.addEventListener("click", analyse);
 
+$("analyse").addEventListener("click", analyse);
+
 invoke("notice").then((value) => text($("notice"), value));
-analyse();
+// Page rechargée pendant une analyse : elle s'arrête, au lieu de continuer sans être vue.
+invoke("stop").finally(home);

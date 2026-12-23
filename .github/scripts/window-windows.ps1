@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 Ouvre la vraie fenêtre de l'interface sur un runner GitHub jetable, vérifie son titre
-et l'écran Examen, puis la ferme. Refuse de tourner ailleurs.
+et l'accueil, puis la ferme. Refuse de tourner ailleurs.
 #>
 param(
     [Parameter(Mandatory)]
@@ -12,9 +12,9 @@ $Zaki = $App # attendu par le fichier commun, qui refuse de tourner ailleurs
 . (Join-Path $PSScriptRoot 'e2e-common.ps1')
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-# Titre de l'écran Examen, avec son espace insécable : l'analyse est allée au bout.
+# Titre de l'accueil : aucune analyse n'est lancée à l'ouverture.
 $shown = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, "Que voulez-vous nettoyer$([char]0xA0)?")
+    [System.Windows.Automation.AutomationElement]::NameProperty, 'Chercher ce qui peut être nettoyé')
 
 $process = Start-Process -FilePath $Zaki -PassThru
 try {
@@ -33,10 +33,10 @@ try {
         }
     }
     if ($process.HasExited) { throw "L'application s'est arrêtée, code $($process.ExitCode)." }
-    if (-not $page) { throw 'L''écran Examen ne s''est pas affiché en 60 secondes.' }
+    if (-not $page) { throw 'L''accueil ne s''est pas affiché en 60 secondes.' }
     if ($process.MainWindowTitle -ne 'Zaki Cleaner') { throw "Titre : « $($process.MainWindowTitle) »." }
     $size = $window.Current.BoundingRectangle
-    Write-Host "Fenêtre « $($process.MainWindowTitle) », $($size.Width) x $($size.Height), écran Examen affiché."
+    Write-Host "Fenêtre « $($process.MainWindowTitle) », $($size.Width) x $($size.Height), accueil affiché."
     if (-not $process.CloseMainWindow()) { throw 'La fenêtre refuse de se fermer.' }
     if (-not $process.WaitForExit(20000)) { throw 'L''application tourne encore après la fermeture.' }
     if ($process.ExitCode -ne 0) { throw "Code de sortie : $($process.ExitCode)." }

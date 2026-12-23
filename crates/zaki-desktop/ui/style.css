@@ -63,9 +63,11 @@ h1:focus {
   outline: none;
 }
 
-h3 {
+h3,
+.held h2 {
   font-size: 15px;
   font-weight: 600;
+  line-height: 20px;
 }
 
 :focus-visible {
@@ -124,10 +126,10 @@ h3 {
   stroke-linejoin: round;
 }
 
-/* Analyse, arrêt, refus */
+/* Accueil, analyse, refus */
 
 #working > *,
-#stopped > *,
+#home > *,
 #refused > * {
   max-width: 640px;
 }
@@ -161,7 +163,7 @@ button {
   background: var(--color-bg);
 }
 
-#go {
+.main {
   display: block;
   width: 100%;
   min-height: 48px;
@@ -171,6 +173,22 @@ button {
   background: var(--color-accent);
   color: var(--color-on-fill);
   font-size: 17px;
+}
+
+#home > h1 + p {
+  margin-top: 8px;
+}
+
+/* « Sélectionné » se voit dès l'ouverture, et au retour d'un clic sur « Arrêter ». */
+#home .main:focus {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+#home .main {
+  width: auto;
+  min-width: 240px;
+  margin: 24px 0 40px;
 }
 
 .link {
@@ -194,7 +212,7 @@ button:disabled {
   text-decoration: none;
 }
 
-#go:disabled {
+.main:disabled {
   background: var(--color-line);
   color: var(--color-text-muted);
 }
@@ -316,15 +334,22 @@ aside > * {
   margin-bottom: 4px;
 }
 
-#aside {
+.note + .held {
+  margin-top: 16px;
+}
+
+.held {
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) auto;
   column-gap: 16px;
   align-items: center;
   width: 100%;
-  margin-top: auto;
   padding-top: 16px;
   border-top: 1px solid var(--color-line);
+}
+
+aside .held {
+  margin-top: auto;
 }
 
 .actions {
@@ -353,7 +378,7 @@ aside > * {
     line-height: 40px;
   }
 
-  #go {
+  .main {
     margin: 8px 0 4px;
   }
 
@@ -367,11 +392,11 @@ aside > * {
   }
 
   .row > .icon,
-  #aside > .icon {
+  .held > .icon {
     display: none;
   }
 
-  #aside {
+  .held {
     grid-template-columns: minmax(0, 1fr) auto;
     padding-top: 8px;
   }
@@ -382,7 +407,7 @@ aside > * {
 }
 
 @media (forced-colors: active) {
-  #go {
+  .main {
     border-color: ButtonBorder;
   }
 }

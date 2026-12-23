@@ -51,6 +51,7 @@ pub fn build<R: Runtime>(
         .manage(Session::new(engine))
         .invoke_handler(tauri::generate_handler![
             notice,
+            session::home,
             session::analyse,
             session::progress,
             session::stop,

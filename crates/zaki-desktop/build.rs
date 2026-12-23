@@ -2,7 +2,7 @@ fn main() {
     // Avec cette déclaration, une commande doit aussi figurer dans les permissions de la
     // page (`capabilities/main.json`). Sans elle, toutes lui seraient ouvertes.
     let manifest = tauri_build::AppManifest::new()
-        .commands(&["notice", "analyse", "progress", "stop", "total"]);
+        .commands(&["notice", "home", "analyse", "progress", "stop", "total"]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("configuration de Tauri");
 }

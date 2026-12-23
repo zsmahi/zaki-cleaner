@@ -252,7 +252,14 @@ Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les
 
 L'interface s'adresse d'abord à une personne non technicienne. Disposition « Deux places » : ce qui est sur le PC à gauche, ce qui est mis de côté à droite. Le style est fixé par `docs/design-system.md`.
 
-Le parcours est toujours scanner, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, tout au clavier. La liste complète des fichiers est à un clic, jamais imposée. L'interface couvre les règles existantes ; elle ne contient rien qui empêche macOS ou Linux.
+Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, tout au clavier. La liste complète des fichiers est à un clic, jamais imposée. L'interface couvre les règles existantes ; elle ne contient rien qui empêche macOS ou Linux.
+
+### Accueil
+
+- L'application n'analyse jamais d'elle-même : elle s'ouvre sur l'accueil, et seul « Analyser » lance l'analyse.
+- Une phrase dit que l'analyse ne déplace et ne supprime aucun fichier. « Analyser » est le seul bouton, sélectionné à l'ouverture.
+- « Arrêter » pendant l'analyse ramène à l'accueil. Aucun plan ne sort d'une analyse arrêtée.
+- S'il existe des fichiers mis de côté, l'accueil dit leur place et leur date, et y donne accès par « Voir les fichiers ». Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
 
 ### Mettre de côté
 
@@ -273,7 +280,7 @@ La purge se confirme par la boîte décrite dans l'ADR 0007. Elle porte sur les 
 
 ### Déjà mis de côté
 
-« Voir les fichiers » et « Remettre en place » sont offerts dès l'écran d'examen. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
+« Voir les fichiers » et « Remettre en place » sont offerts dès l'écran d'examen ; « Voir les fichiers », dès l'accueil. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
 
 ### Tests de l'interface
 

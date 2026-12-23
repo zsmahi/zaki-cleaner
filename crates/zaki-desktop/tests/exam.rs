@@ -105,6 +105,48 @@ fn absent_tool_is_not_shown_and_moved_cache_is_explained() {
     assert_eq!(row(&exam, "npm.cache")["alert"], Value::Null);
 }
 
+/// Un parcours interdit : l'accueil ne regarde aucun dossier.
+struct Untouched;
+
+impl FileSystem for Untouched {
+    fn visit(&self, root: &Path, _: Visitor) {
+        panic!("dossier parcouru avant « Analyser » : {}", root.display());
+    }
+}
+
+/// L'accueil montre ce qui est déjà de côté, comme l'examen, sans rien analyser.
+#[test]
+fn home_shows_the_set_aside_without_scanning() {
+    let data = tempfile::tempdir().unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    let bench = support::open_with(data, Desk(env, Untouched), None);
+    let home = bench.call("home", json!({})).unwrap();
+    assert!(home["aside"]["since"].as_u64().is_some(), "{home}");
+    assert_eq!(
+        (&home["attention"], &home["message"]),
+        (&json!(false), &Value::Null)
+    );
+    assert_eq!(count(&bench, &json!({ "rules": ["temp.user"] })), 0);
+
+    let (bench, _) = planned();
+    let home = bench.call("home", json!({})).unwrap();
+    let exam = bench.call("analyse", json!({})).unwrap();
+    assert_eq!(home["aside"], exam["aside"]);
+}
+
+/// Première ouverture : rien de côté, et rien n'est créé avant le premier clic.
+#[test]
+fn first_opening_creates_nothing() {
+    let data = tempfile::tempdir().unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    let dir = env.quarantine_dir().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let bench = support::open_with(data, Desk(env, Untouched), None);
+    let nothing = json!({ "aside": null, "attention": false, "message": null });
+    assert_eq!(bench.call("home", json!({})).unwrap(), nothing);
+    assert!(!dir.exists());
+}
+
 /// S'arrête à la dixième entrée du dossier temporaire, et n'en repart qu'autorisé.
 struct Gate {
     reached: SyncSender<()>,
@@ -179,13 +221,13 @@ fn stopped_analysis_leaves_no_plan() {
     let everything = json!({ "rules": ["temp.user", "npm.cache", "vscode.vsix"] });
     assert_eq!(count(&bench, &everything), 0);
 
-    // « Recommencer ».
+    // De retour à l'accueil, « Analyser » repart de zéro.
     go.send(()).unwrap();
     assert_eq!(ask(&bench).join().unwrap()["state"], "exam");
     assert_ne!(count(&bench, &everything), 0);
 }
 
-/// Une page rechargée relance l'analyse : l'ancienne s'arrête, seule la nouvelle compte.
+/// Deux analyses demandées de suite : l'ancienne s'arrête, seule la nouvelle compte.
 #[test]
 fn new_analysis_replaces_the_former() {
     let (bench, at_ten, go) = gated();
@@ -268,6 +310,12 @@ fn busy_quarantine_is_a_refusal() {
             .contains("commande zaki"),
         "{refused}"
     );
+    let home = bench.call("home", json!({})).unwrap();
+    assert_eq!(home["aside"], Value::Null);
+    assert!(
+        home["message"].as_str().unwrap().contains("commande zaki"),
+        "{home}"
+    );
     drop(held);
     assert_eq!(bench.call("analyse", json!({})).unwrap()["state"], "exam");
 }
@@ -287,6 +335,7 @@ fn problem_with_the_set_aside_is_reported() {
         .unwrap();
     std::fs::write(&journal, "illisible\n".repeat(20)).unwrap();
     let bench = support::open_with(data, Desk(env, StdFileSystem), None);
+    assert_eq!(bench.call("home", json!({})).unwrap()["attention"], true);
     for _ in 0..2 {
         let exam = bench.call("analyse", json!({})).unwrap();
         assert_eq!(

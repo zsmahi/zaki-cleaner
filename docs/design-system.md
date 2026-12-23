@@ -80,7 +80,7 @@ Case, icône, nom, une phrase, taille à droite. Le nom coche la case ; la phras
 
 | Composant | Aspect | Emploi |
 | --- | --- | --- |
-| Principal | Fond bleu, 48 px, toute la largeur | Un seul par écran |
+| Principal | Fond bleu, 48 px, toute la largeur ; 240 px au moins sur l'accueil | Un seul par écran |
 | Ouvrir une suppression | Bord et texte rouges, 44 px, points de suspension | Ouvre la boîte, ne détruit rien |
 | Supprimer définitivement | Fond rouge, 44 px | Seulement dans la boîte |
 | Annuler | Fond de la page, bord en texte secondaire, 44 px | Boîte |
