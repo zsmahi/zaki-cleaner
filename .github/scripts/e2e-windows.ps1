@@ -10,58 +10,16 @@ système » (CLAUDE.md) : il refuse de tourner ailleurs. Ce n'est pas un test
 sur un nouveau témoin. Ensuite la purge : nouveaux témoins mis en quarantaine, abandon,
 un élément, puis le reste ; et `files` remplacé par une jonction vers un dossier témoin
 hors de %TEMP%, qui ne doit jamais changer.
+
+Enfin les caches de développement (plan v0.2.2, tâche 9), dans deux parties qu'il est
+seul à lancer : `e2e-caches-windows.ps1`, `e2e-tools-windows.ps1`.
 #>
 param(
     [Parameter(Mandatory)]
     [string] $Zaki
 )
 
-$ErrorActionPreference = 'Stop'
-Set-StrictMode -Version Latest
-
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
-    [Console]::Error.WriteLine(
-        'Refusé : ce script ne tourne que sur un runner GitHub jetable ' +
-        '(GITHUB_ACTIONS=true et RUNNER_ENVIRONMENT=github-hosted).')
-    exit 1
-}
-
-# `zaki` écrit en UTF-8 ; la réponse lui est envoyée en UTF-8.
-$utf8 = [System.Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = $utf8
-$OutputEncoding = $utf8
-$Zaki = (Resolve-Path $Zaki).Path
-
-function Test-Expectation([bool] $Condition, [string] $Message) {
-    if (-not $Condition) { throw "ÉCHEC : $Message" }
-    Write-Host "ok : $Message"
-}
-
-# Lance `zaki` (avec une réponse sur l'entrée standard si elle est donnée) et
-# rend son code et sa sortie, affichés dans le journal de la CI.
-function Invoke-Zaki([string[]] $Arguments, [string] $Answer) {
-    if ($PSBoundParameters.ContainsKey('Answer')) {
-        $lines = $Answer | & $Zaki @Arguments
-    } else {
-        $lines = & $Zaki @Arguments
-    }
-    $code = $LASTEXITCODE
-    $text = ($lines | ForEach-Object { "$_" }) -join "`n"
-    Write-Host "> zaki $($Arguments -join ' ') : code $code"
-    Write-Host $text
-    [pscustomobject]@{ Code = $code; Text = $text }
-}
-
-# Empreinte, taille et dates d'un fichier.
-function Get-Witness([string] $Path) {
-    $item = Get-Item -LiteralPath $Path
-    [pscustomobject]@{
-        Hash     = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
-        Length   = $item.Length
-        Created  = $item.CreationTimeUtc
-        Modified = $item.LastWriteTimeUtc
-    }
-}
+. (Join-Path $PSScriptRoot 'e2e-common.ps1')
 
 # Crée les fichiers témoins sous un nouveau dossier de %TEMP%, antidatés de
 # 30 jours (création et modification) : la règle demande 7 jours.
@@ -248,6 +206,15 @@ Test-Expectation ((Get-Tree $kept) -ceq $keptBefore) 'les vrais fichiers sont in
 # 9f. Le dossier témoin n'a jamais changé.
 Test-Expectation ((Get-Tree $outside) -ceq $outsideBefore) 'le dossier témoin est identique du début à la fin'
 
+# Retire la jonction seule, jamais sa cible, et rend `files` : laissée là, elle mettrait
+# en code 3 toutes les commandes suivantes.
+[System.IO.Directory]::Delete($run.Files, $false)
+Rename-Item -LiteralPath $kept -NewName 'files'
+
+# 10. Caches de développement : faux fichiers, puis vrais outils.
+& (Join-Path $PSScriptRoot 'e2e-caches-windows.ps1') -Zaki $Zaki
+& (Join-Path $PSScriptRoot 'e2e-tools-windows.ps1') -Zaki $Zaki
+
 Write-Host 'Essai de bout en bout réussi.'
-# Le dernier `zaki` sort en code 1, attendu : ce n'est pas le code de l'essai.
+# Le dernier `zaki` sort en code 3, attendu : ce n'est pas le code de l'essai.
 exit 0
