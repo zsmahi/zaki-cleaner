@@ -20,6 +20,7 @@ fn rows(exam: &Value) -> Vec<&Value> {
     exam["rows"].as_array().unwrap().iter().collect()
 }
 
+#[cfg(windows)]
 fn row<'a>(exam: &'a Value, rule: &str) -> &'a Value {
     let found = rows(exam).into_iter().find(|row| row["rule"] == rule);
     found.unwrap_or_else(|| panic!("{rule} absente : {exam}"))
