@@ -65,7 +65,13 @@ fn run(
     quarantine: &FakeQuarantine,
     items: Option<&[u64]>,
 ) -> Result<RestoreReport, ExecutionRefused> {
-    restore("1", items, &FakeEnv { now: now() }, &quarantine)
+    restore(
+        "1",
+        items,
+        &FakeEnv { now: now() },
+        &quarantine,
+        &mut |_, _| {},
+    )
 }
 
 fn results(report: &RestoreReport) -> Vec<RestoreResult> {
@@ -233,13 +239,13 @@ fn removed_substitute_is_no_longer_a_problem() {
     let (quarantine, disk) = bench(&log, stored);
     disk.borrow_mut().substitutes.insert(1);
     let env = FakeEnv { now: now() };
-    let report = restore("1", Some(&[1]), &env, &&quarantine).unwrap();
+    let report = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
     let kept = RestoreResult::NotRestorable(ElementStatus::KeptSubstitute);
     assert_eq!(report.items[0].result, kept);
     assert!(report.has_failure());
 
     disk.borrow_mut().substitutes.remove(&1);
-    let report = restore("1", Some(&[1]), &env, &&quarantine).unwrap();
+    let report = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
     assert_eq!(report.items[0].result, RestoreResult::SubstituteRemoved);
     assert!(!report.has_failure());
 }
@@ -317,7 +323,7 @@ fn unknown_or_unreadable_execution_is_refused() {
     let (quarantine, _) = bench(&log, finished(&THREE));
     let env = FakeEnv { now: now() };
     assert_eq!(
-        restore("2", None, &env, &&quarantine).unwrap_err(),
+        restore("2", None, &env, &&quarantine, &mut |_, _| {}).unwrap_err(),
         ExecutionRefused::UnknownExecution("2".into())
     );
     quarantine.executions.borrow_mut().insert("1".into(), None);

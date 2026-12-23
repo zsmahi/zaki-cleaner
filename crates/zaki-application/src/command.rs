@@ -14,8 +14,8 @@ use zaki_domain::{
 
 use crate::execute::{ExecutionReport, ReconcileError, execute, reconcile_all};
 use crate::ports::{
-    EntryKind, Environment, Execution, FoundEntry, LockedQuarantine, Quarantine, QuarantineStore,
-    QuarantineUnavailable,
+    EntryKind, Environment, Execution, FoundEntry, LockedQuarantine, Progress, Quarantine,
+    QuarantineStore, QuarantineUnavailable,
 };
 use crate::quarantine::validate_quarantine_dir;
 
@@ -246,6 +246,7 @@ pub fn clean<Q: Quarantine>(
     env: &impl Environment,
     quarantine: &Q,
     scanned_at: SystemTime,
+    progress: Progress,
 ) -> Result<CleanReport, QuarantineUnavailable> {
     let approved_at = env.now();
     let (locked, reconciled) = begin(env, quarantine)?;
@@ -265,6 +266,7 @@ pub fn clean<Q: Quarantine>(
                 &execution.store,
                 &mut execution.journal,
                 header,
+                progress,
             );
             (Some(execution.name), report)
         }

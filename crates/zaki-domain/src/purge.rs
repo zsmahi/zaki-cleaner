@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::TargetIdentity;
+use crate::{RuleId, TargetIdentity};
 
 /// Un fichier en quarantaine comparé, à l'affichage, à la dernière identité notée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub struct Shown {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PurgeEntry {
     pub shown: Shown,
+    pub rule_id: RuleId,
     /// Affiché seulement : il ne désigne jamais ce qui est détruit.
     pub origin: PathBuf,
     /// Place sur le disque ; `None` si elle n'a pas pu être lue.
@@ -60,6 +61,10 @@ impl PurgePlan {
     /// `None` s'il n'y a rien à purger : aucune question ne se pose.
     pub fn new(execution: String, entries: Vec<PurgeEntry>) -> Option<Self> {
         (!entries.is_empty()).then_some(Self { execution, entries })
+    }
+
+    pub fn execution(&self) -> &str {
+        &self.execution
     }
 
     pub fn entries(&self) -> &[PurgeEntry] {

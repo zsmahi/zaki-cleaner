@@ -9,5 +9,5 @@ root = "vscode_vsix"
 min_age_days = 7
 risk = "low"
 action = "quarantine"
-explanation = "Paquets d'extensions téléchargés par VS Code depuis au moins 7 jours, hors extensions installées. VS Code les retélécharge au besoin ; hors ligne, une installation peut échouer."
+explanation = "Paquets d'extensions téléchargés par VS Code depuis au moins 7 jours, hors extensions installées. L'âge compte depuis le téléchargement : des fichiers utilisés récemment peuvent être pris. VS Code les retélécharge au besoin ; hors ligne, une installation peut échouer."
 used_by = ["Code.exe"]

@@ -563,20 +563,6 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
     }
 }
 
-/// Seule la réponse exacte `word` approuve, suivie d'une fin de ligne ou de la fin de
-/// l'entrée. Une entrée illisible n'approuve rien.
-pub fn approved(input: &mut dyn std::io::BufRead, word: &str) -> bool {
-    use std::io::{BufRead, Read};
-    // Le mot, « \r\n » et un caractère de plus : une longue entrée n'est pas lue en
-    // entier, et elle n'approuve rien.
-    let bound = word.len() as u64 + 3;
-    let mut line = String::new();
-    input.take(bound).read_line(&mut line).is_ok()
-        && line
-            .strip_prefix(word)
-            .is_some_and(|end| ["", "\n", "\r\n"].contains(&end))
-}
-
 pub fn unavailable(error: &QuarantineUnavailable) -> String {
     match error {
         QuarantineUnavailable::Locked => {
@@ -724,6 +710,7 @@ mod tests {
                 modified: UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             },
             link_count,
+            allocated: Some(10),
             risk: rule.risk,
             action: rule.action,
             explanation: rule.explanation.clone(),

@@ -1,6 +1,7 @@
 //! `zaki purge <exécution> [<élément>…]` : plan affiché, confirmation par « purger »,
 //! puis destruction définitive. Aucune option ne saute la question.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io::BufRead;
 
@@ -8,12 +9,14 @@ use zaki_application::{
     Environment, ExcludedItem, NotPurgeable, PurgeResult, PurgedItem, Quarantine, prepare_purge,
     purge,
 };
-use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan};
+use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
 
+use crate::question::{Decision, List, ask};
 use crate::render::{
-    approved, disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal,
-    say, still_there, stopped_line, substitute, visible,
+    disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
+    still_there, stopped_line, substitute, visible,
 };
+use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, report};
 
 /// Code 0, 1 (refus), 3 (échec) ou 4 (abandon). Le verrou est tenu pendant la question.
 pub fn run(
@@ -28,53 +31,101 @@ pub fn run(
         Ok(prepared) => prepared,
         Err(refused) => return say(output, &format!("{}\n", refusal(&refused)), 1),
     };
-    let mut text = reconciled(&prepared.reconciled, quarantine);
-    if let Some(plan) = &prepared.plan {
-        let _ = writeln!(text, "À purger, exécution {execution} :");
-        for entry in plan.entries() {
-            let _ = writeln!(text, "  {}", shown(entry));
-        }
-    }
+    let mut before = reconciled(&prepared.reconciled, quarantine);
+    let mut after = String::new();
     if !prepared.excluded.is_empty() {
-        text.push_str("Ne sera pas purgé :\n");
-        for item in &prepared.excluded {
-            let _ = writeln!(text, "  {}", excluded(item, quarantine));
-        }
+        let lines: Vec<Line> = prepared
+            .excluded
+            .iter()
+            .map(|item| excluded(item, quarantine))
+            .collect();
+        after = format!("Ne sera pas purgé :\n{}", report(&lines));
     }
     let Some(plan) = prepared.plan.take() else {
-        text.push_str("Rien à purger.\n");
-        return say(output, &text, if prepared.has_failure() { 3 } else { 0 });
+        before.push_str(&after);
+        before.push_str("Rien à purger.\n");
+        return say(output, &before, if prepared.has_failure() { 3 } else { 0 });
     };
-    text.push_str(&totals(&plan));
-    text.push_str(
-        "Suppression définitive : « zaki restore » ne pourra plus les rendre.\n\
-         Tapez « purger » pour détruire ces fichiers : ",
-    );
+    let entries = plan.entries();
+    // Le plan en mémoire : exactement ce qui sera purgé, dans le même ordre.
+    let lines = |only: Option<&str>| -> Vec<String> {
+        let kept = |entry: &&PurgeEntry| only.is_none_or(|rule| entry.rule_id.0 == rule);
+        entries.iter().filter(kept).map(shown).collect()
+    };
+    let list = (entries.len() > LISTED).then(|| List {
+        rules: by_rule(&plan).keys().map(|rule| rule.0.as_str()).collect(),
+        lines: &lines,
+    });
+    let text = || format!("{before}{}", plan_text(&plan, &after));
     // Rien n'est lu ni détruit si l'utilisateur n'a pas pu voir le plan.
-    if output
-        .write_all(text.as_bytes())
-        .and_then(|()| output.flush())
-        .is_err()
-    {
-        return 1;
+    match ask(&text, list.as_ref(), "purger", input, output) {
+        Decision::Approved => {}
+        Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
+        Decision::NotShown => return 1,
     }
-    if !approved(input, "purger") {
-        return say(output, "\nAbandon : rien n'a été touché.\n", 4);
-    }
-    let report = purge(prepared, plan.approve());
+    let purged_all = purge(
+        prepared,
+        plan.approve(),
+        &mut progress(output, PROGRESS_EVERY),
+    );
     let mut text = format!("\nExécution {execution} :\n");
-    for item in &report.items {
-        let _ = writeln!(text, "  {}", purged(item, quarantine));
-    }
-    if let Some(stopped) = &report.stopped {
+    let lines: Vec<Line> = purged_all
+        .items
+        .iter()
+        .map(|item| purged(item, quarantine))
+        .collect();
+    text.push_str(&report(&lines));
+    if let Some(stopped) = &purged_all.stopped {
         text.push_str(&stopped_line(stopped));
     }
     let _ = writeln!(
         text,
         "Espace libéré : environ {} de place sur le disque.",
-        freed(report.freed_bytes())
+        freed(purged_all.freed_bytes())
     );
-    say(output, &text, if report.has_failure() { 3 } else { 0 })
+    say(output, &text, if purged_all.has_failure() { 3 } else { 0 })
+}
+
+/// Le plan, ce qui n'en fait pas partie (`excluded`), les totaux et la question. Au-delà
+/// de `LISTED` fichiers, un résumé par règle ; chaque « MODIFIÉ » reste listé en entier.
+pub fn plan_text(plan: &PurgePlan, excluded: &str) -> String {
+    let entries = plan.entries();
+    let mut text = format!("À purger, exécution {} :\n", plan.execution());
+    let question = if entries.len() <= LISTED {
+        for entry in entries {
+            let _ = writeln!(text, "  {}", shown(entry));
+        }
+        " : "
+    } else {
+        for (rule, tally) in by_rule(plan) {
+            let _ = writeln!(text, "  {}  {}", rule.0, tally.line());
+        }
+        let mut modified = entries.iter().filter(|entry| entry.modified).peekable();
+        if modified.peek().is_some() {
+            text.push_str("MODIFIÉS depuis le scan, à vérifier avant de purger :\n");
+        }
+        for entry in modified {
+            let _ = writeln!(text, "  {}", shown(entry));
+        }
+        ", « liste » ou « liste <règle> » pour voir chaque fichier : "
+    };
+    text.push_str(excluded);
+    text.push_str(&totals(plan));
+    text.push_str(
+        "Suppression définitive : « zaki restore » ne pourra plus les rendre.\n\
+         Tapez « purger » pour détruire ces fichiers",
+    );
+    text + question
+}
+
+fn by_rule(plan: &PurgePlan) -> BTreeMap<&RuleId, Tally> {
+    let mut rules: BTreeMap<&RuleId, Tally> = BTreeMap::new();
+    for entry in plan.entries() {
+        let size = entry.shown.identity.size;
+        let tally = rules.entry(&entry.rule_id).or_default();
+        tally.add(size, Some(entry.shown.links), entry.allocated);
+    }
+    rules
 }
 
 fn shown(entry: &PurgeEntry) -> String {
@@ -99,34 +150,19 @@ fn shown(entry: &PurgeEntry) -> String {
 
 /// Taille de tout, place de ce qui n'a pas d'autre lien, puis les cas à part.
 fn totals(plan: &PurgePlan) -> String {
-    let entries = plan.entries();
-    let count = |n: usize| format!("{n} fichier{}", if n > 1 { "s" } else { "" });
-    let size = entries.iter().map(|e| e.shown.identity.size).sum();
-    let single = || entries.iter().filter(|e| e.shown.links == 1);
-    let space = single().filter_map(|e| e.allocated).sum();
-    let at_least = single().any(|e| e.allocated.is_none());
-    let mut text = format!(
-        "{}, taille {}, {} à libérer environ.\n",
-        count(entries.len()),
-        format_size(size),
-        disk_space(space, at_least)
-    );
-    let modified = entries.iter().filter(|e| e.modified).count();
+    let mut total = Tally::default();
+    for tally in by_rule(plan).into_values() {
+        total += tally;
+    }
+    let mut text = format!("{} à libérer environ.\n", total.line());
+    let modified = plan.entries().iter().filter(|e| e.modified).count();
     if modified > 0 {
-        let _ = writeln!(text, "Dont {} MODIFIÉ depuis le scan.", count(modified));
+        let _ = writeln!(text, "Dont {} MODIFIÉ depuis le scan.", files(modified));
     }
-    let linked = entries.iter().filter(|e| e.shown.links > 1).count();
-    if linked > 0 {
-        let _ = writeln!(
-            text,
-            "Dont {} avec un autre lien physique, qui garde le contenu.",
-            count(linked)
-        );
-    }
-    text
+    text + &total.linked_line()
 }
 
-fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> String {
+fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> Line {
     let place = display_path(&item.in_quarantine);
     let reason = match &item.reason {
         NotPurgeable::OtherFile => {
@@ -144,26 +180,50 @@ fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> String {
         NotPurgeable::NotInQuarantine(_) => "pas en quarantaine : resté à sa place".into(),
         NotPurgeable::Unreadable(error) => format!("ÉCHEC, disque illisible : {}", visible(error)),
     };
-    format!("{}  {} : {reason}", item.item, display_path(&item.origin))
+    let counts = matches!(
+        item.reason,
+        NotPurgeable::AlreadyPurged
+            | NotPurgeable::NotInQuarantine(_)
+            | NotPurgeable::SubstituteRemoved
+    );
+    Line {
+        rule: item.rule_id.clone(),
+        text: format!("{}  {} : {reason}", item.item, display_path(&item.origin)),
+        counted: counts.then_some(reason),
+    }
 }
 
-fn purged(item: &PurgedItem, quarantine: &impl Quarantine) -> String {
-    let result = match &item.result {
+fn purged(item: &PurgedItem, quarantine: &impl Quarantine) -> Line {
+    let counted = |label: &str| (label.to_owned(), true);
+    let (result, counts) = match &item.result {
         PurgeResult::Purged { links: 2.., .. } => {
-            "purgé, aucun espace libéré : un autre lien physique garde le contenu".into()
+            counted("purgé, aucun espace libéré : un autre lien physique garde le contenu")
         }
         PurgeResult::Purged {
             allocated: None, ..
-        } => "purgé, place sur le disque inconnue, non comptée".into(),
-        PurgeResult::Purged { .. } => "purgé".into(),
-        PurgeResult::Ignored(reason) => format!(
-            "ignoré, {} depuis l'affichage ; il reste en quarantaine ({})",
-            ignore_reason(*reason),
-            display_path(&item.in_quarantine)
+        } => counted("purgé, place sur le disque inconnue, non comptée"),
+        PurgeResult::Purged { .. } => counted("purgé"),
+        // Ignoré, mais nommé : il a changé entre l'affichage et sa destruction.
+        PurgeResult::Ignored(reason) => (
+            format!(
+                "ignoré, {} depuis l'affichage ; il reste en quarantaine ({})",
+                ignore_reason(*reason),
+                display_path(&item.in_quarantine)
+            ),
+            false,
         ),
-        PurgeResult::Failed(reason) => still_there(reason, &item.in_quarantine, quarantine),
-        PurgeResult::Undecided => "issue inconnue : en attente de réconciliation".into(),
-        PurgeResult::NotStarted => "non traité".into(),
+        PurgeResult::Failed(reason) => {
+            (still_there(reason, &item.in_quarantine, quarantine), false)
+        }
+        PurgeResult::Undecided => (
+            "issue inconnue : en attente de réconciliation".into(),
+            false,
+        ),
+        PurgeResult::NotStarted => counted("non traité"),
     };
-    format!("{}  {} : {result}", item.item, display_path(&item.origin))
+    Line {
+        rule: item.rule_id.clone(),
+        text: format!("{}  {} : {result}", item.item, display_path(&item.origin)),
+        counted: counts.then_some(result),
+    }
 }

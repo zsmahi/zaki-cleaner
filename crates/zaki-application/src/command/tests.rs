@@ -160,7 +160,14 @@ pub(crate) fn disk_with(disk: &Disk, items: &[(u64, u128)]) -> Disk {
 
 fn run_clean(quarantine: &FakeQuarantine) -> Result<CleanReport, QuarantineUnavailable> {
     let env = FakeEnv { now: now() };
-    clean(plan(three()), &[rule(1, 7 * DAY)], &env, &quarantine, now())
+    clean(
+        plan(three()),
+        &[rule(1, 7 * DAY)],
+        &env,
+        &quarantine,
+        now(),
+        &mut |_, _| {},
+    )
 }
 
 pub(crate) fn quarantine_dir() -> String {
@@ -347,6 +354,7 @@ fn refused_quarantine_is_never_locked() {
         &env,
         &&quarantine,
         now(),
+        &mut |_, _| {},
     );
     assert!(matches!(
         result,

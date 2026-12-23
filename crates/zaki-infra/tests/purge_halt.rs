@@ -253,8 +253,14 @@ fn bench() -> Bench {
     let plan = zaki_application::prepare(&report, volume).unwrap().plan;
     let _no_spawn = support::no_spawn();
     let now = std::time::SystemTime::now();
-    let cleaned =
-        zaki_application::clean(plan.unwrap().approve(), &rules, &env, &FsQuarantine, now);
+    let cleaned = zaki_application::clean(
+        plan.unwrap().approve(),
+        &rules,
+        &env,
+        &FsQuarantine,
+        now,
+        &mut |_, _| {},
+    );
     assert!(!cleaned.unwrap().has_failure());
     // Un autre fichier au chemin d'origine : jamais touché par une purge.
     fs::write(env.root.join(NAMES[1]), "témoin").unwrap();
@@ -265,7 +271,7 @@ fn run<Q: Quarantine>(base: &Path, quarantine: &Q) -> PurgeReport {
     let env = TestEnvironment::new(base);
     let mut prepared = prepare_purge("1", None, &env, quarantine).unwrap();
     let approved = prepared.plan.take().unwrap().approve();
-    purge(prepared, approved)
+    purge(prepared, approved, &mut |_, _| {})
 }
 
 impl Bench {
@@ -360,7 +366,7 @@ fn journal_changed_during_question_destroys_nothing() {
         let mut prepared = prepare_purge("1", None, &env, &FsQuarantine).unwrap();
         let approved = prepared.plan.take().unwrap().approve();
         change(&bench.base.join("home/quarantine/1/journal"));
-        let report = purge(prepared, approved);
+        let report = purge(prepared, approved, &mut |_, _| {});
         assert_eq!(
             bench.elements(),
             NAMES.map(|n| Some(n.to_owned())),
@@ -402,7 +408,7 @@ fn journal_lost_after_last_destruction_is_a_failure() {
     let env = TestEnvironment::new(&bench.base);
     let mut prepared = prepare_purge("1", Some(&[HALTED]), &env, &halting).unwrap();
     let approved = prepared.plan.take().unwrap().approve();
-    let report = purge(prepared, approved);
+    let report = purge(prepared, approved, &mut |_, _| {});
     assert_eq!(bench.elements()[HALTED as usize], None);
     assert!(report.stopped.is_some() && report.has_failure());
 }
@@ -426,7 +432,8 @@ fn purge_is_never_resumed() {
         assert_eq!(bench.elements(), left);
     }
     fs::rename(env.root.join(NAMES[1]), bench.base.join("aside")).unwrap();
-    let restored = zaki_application::restore("1", Some(&[1, 2]), &env, &FsQuarantine).unwrap();
+    let restored =
+        zaki_application::restore("1", Some(&[1, 2]), &env, &FsQuarantine, &mut |_, _| {}).unwrap();
     assert!(!restored.has_failure(), "{restored:?}");
     for name in &NAMES[1..] {
         assert_eq!(fs::read_to_string(env.root.join(name)).unwrap(), *name);

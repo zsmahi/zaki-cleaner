@@ -361,7 +361,7 @@ fn purged_element_is_not_restorable() {
     assert_eq!(code, 3);
 
     let mut output = Vec::new();
-    zaki_cli::restore::quarantine(&bench.env, &FsQuarantine, &mut output);
+    zaki_cli::restore::quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains(": purgé"), "{output}");
 }

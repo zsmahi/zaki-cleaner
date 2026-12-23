@@ -243,7 +243,15 @@ impl Bench {
     }
 
     fn clean(&self, plan: ApprovedPlan, quarantine: &MeteredQuarantine) -> String {
-        let cleaned = clean(plan, &self.rules, &self.env, quarantine, self.env.now()).unwrap();
+        let cleaned = clean(
+            plan,
+            &self.rules,
+            &self.env,
+            quarantine,
+            self.env.now(),
+            &mut |_, _| {},
+        )
+        .unwrap();
         let done = |(_, result): &(PathBuf, ItemResult)| *result == ItemResult::Done;
         assert_eq!(cleaned.report.stopped, None);
         assert_eq!(cleaned.report.items.len(), self.files);
@@ -275,7 +283,7 @@ impl Bench {
         );
 
         let restored = self.record("restore", |bench| {
-            restore(&first, None, &bench.env, &bench.quarantine).unwrap()
+            restore(&first, None, &bench.env, &bench.quarantine, &mut |_, _| {}).unwrap()
         });
         let back = RestoreResult::Restored { modified: false };
         assert_eq!(restored.items.len(), files);
@@ -303,7 +311,7 @@ impl Bench {
             let mut prepared =
                 prepare_purge(&execution, None, &bench.env, &bench.quarantine).unwrap();
             let plan = prepared.plan.take().unwrap();
-            purge(prepared, plan.approve())
+            purge(prepared, plan.approve(), &mut |_, _| {})
         });
         let purged = |result: &PurgeResult| matches!(result, PurgeResult::Purged { .. });
         assert_eq!(report.stopped, None);

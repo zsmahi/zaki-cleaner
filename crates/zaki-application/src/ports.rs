@@ -211,6 +211,10 @@ pub trait LockedQuarantine {
     fn create(&self) -> io::Result<Execution<Self::Journal, Self::Store>>;
 }
 
+/// Appelé après chaque élément traité, avec leur nombre et le total. Il ne rend rien :
+/// un avancement qui ne s'affiche pas n'arrête aucune commande.
+pub type Progress<'a> = &'a mut dyn FnMut(usize, usize);
+
 /// Une exécution ouverte.
 pub struct Execution<J, S> {
     pub name: String,

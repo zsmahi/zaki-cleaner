@@ -1,20 +1,43 @@
-//! `zaki quarantine` et `zaki restore <exécution> [<élément>…]`. Pas de
+//! `zaki quarantine [<exécution>]` et `zaki restore <exécution> [<élément>…]`. Pas de
 //! confirmation : une restauration n'écrase jamais rien.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use zaki_application::{
-    EntryKind, Environment, ListedElement, Quarantine, RestoreResult, list, restore,
+    EntryKind, Environment, ExecutionRefused, ExecutionSummary, ListedElement, Quarantine,
+    RestoreResult, list, restore,
 };
-use zaki_domain::ElementStatus;
+use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
     disk_space, display_path, duration, format_size, reconciled, refusal, say, still_there,
     stopped_line, substitute, unavailable, visible,
 };
+use crate::summary::{Line, PROGRESS_EVERY, files, progress, report};
 
-/// Les exécutions et l'état de leurs éléments. Code 0, 1 (refus) ou 3.
+/// Les exécutions, leurs éléments résumés par règle ; un problème est toujours listé.
+/// Code 0, 1 (refus) ou 3.
 pub fn quarantine(
+    env: &impl Environment,
+    quarantine: &impl Quarantine,
+    output: &mut dyn std::io::Write,
+) -> u8 {
+    shown(None, env, quarantine, output)
+}
+
+/// Une seule exécution, avec chacun de ses éléments et son numéro.
+pub fn quarantine_execution(
+    execution: &str,
+    env: &impl Environment,
+    quarantine: &impl Quarantine,
+    output: &mut dyn std::io::Write,
+) -> u8 {
+    shown(Some(execution), env, quarantine, output)
+}
+
+fn shown(
+    only: Option<&str>,
     env: &impl Environment,
     quarantine: &impl Quarantine,
     output: &mut dyn std::io::Write,
@@ -24,82 +47,132 @@ pub fn quarantine(
         Err(error) => return say(output, &format!("{}\n", unavailable(&error)), 1),
     };
     let mut text = reconciled(&listing.reconciled, quarantine);
-    if listing.executions.is_empty() {
-        text.push_str("La quarantaine est vide.\n");
-    }
-    for execution in &listing.executions {
-        let occupied = &execution.occupied;
-        let since = match execution.days {
-            Some(_) => format!("{} en quarantaine", duration(execution.days)),
-            None => duration(None),
+    let mut executions = listing.executions.iter();
+    if let Some(name) = only {
+        let Some(execution) = executions.find(|execution| execution.name == name) else {
+            let unknown = refusal(&ExecutionRefused::UnknownExecution(name.into()));
+            return say(output, &format!("{text}{unknown}\n"), 1);
         };
-        let space = match occupied.bytes {
-            0 if occupied.at_least => "place sur le disque inconnue".into(),
-            bytes => disk_space(bytes, occupied.at_least),
-        };
-        let _ = writeln!(text, "Exécution {} : {since}, {space}", execution.name);
-        match &execution.elements {
-            Err(reason) => {
-                let (reason, folder) = (visible(reason), display_path(&execution.folder));
-                let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
-            }
-            Ok(elements) => {
-                for element in elements {
-                    let _ = writeln!(text, "  {}", listed(element, quarantine));
-                }
-            }
+        text.push_str(&execution_text(execution, true, quarantine));
+    } else {
+        for execution in executions {
+            text.push_str(&execution_text(execution, false, quarantine));
         }
-        for path in &occupied.linked {
-            let path = display_path(path);
-            let _ = writeln!(text, "  Non compté, autre lien physique : {path}");
+        if listing.executions.is_empty() {
+            text.push_str("La quarantaine est vide.\n");
+        } else {
+            let (bytes, at_least) = listing.total_occupied();
+            let _ = writeln!(
+                text,
+                "Total : {}\nChaque élément et son numéro : zaki quarantine <exécution>",
+                disk_space(bytes, at_least)
+            );
         }
-        for path in &execution.unexpected {
-            let path = display_path(path);
-            let _ = writeln!(text, "  INATTENDU, jamais purgé par l'outil : {path}");
-        }
-    }
-    if !listing.executions.is_empty() {
-        let (bytes, at_least) = listing.total_occupied();
-        let _ = writeln!(text, "Total : {}", disk_space(bytes, at_least));
     }
     say(output, &text, if listing.has_failure() { 3 } else { 0 })
 }
 
-fn listed(element: &ListedElement, quarantine: &impl Quarantine) -> String {
-    let planned = &element.state.planned;
-    let place = display_path(&element.in_quarantine);
-    // Conservé modifié : sa taille n'est plus celle du scan.
-    let size = match &element.state.status {
-        ElementStatus::InQuarantine { identity } => identity.size,
-        _ => planned.identity.size,
+/// `every` : un élément par ligne ; sinon comptés par règle et par état, sauf ceux qui
+/// ont un problème.
+fn execution_text(
+    execution: &ExecutionSummary,
+    every: bool,
+    quarantine: &impl Quarantine,
+) -> String {
+    let occupied = &execution.occupied;
+    let since = match execution.days {
+        Some(_) => format!("{} en quarantaine", duration(execution.days)),
+        None => duration(None),
     };
-    let status = match &element.state.status {
+    let space = match occupied.bytes {
+        0 if occupied.at_least => "place sur le disque inconnue".into(),
+        bytes => disk_space(bytes, occupied.at_least),
+    };
+    let mut text = format!("Exécution {} : {since}, {space}\n", execution.name);
+    match &execution.elements {
+        Err(reason) => {
+            let (reason, folder) = (visible(reason), display_path(&execution.folder));
+            let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
+        }
+        Ok(elements) => {
+            let mut counts: BTreeMap<(&RuleId, &str), (usize, u64)> = BTreeMap::new();
+            let mut listed = String::new();
+            for element in elements {
+                let (status, counted) = status(element, quarantine);
+                let size = size(element);
+                match counted {
+                    Some(label) if !every => {
+                        let rule = &element.state.planned.rule_id;
+                        let (count, total) = counts.entry((rule, label)).or_default();
+                        *count += 1;
+                        *total = total.saturating_add(size);
+                    }
+                    _ => {
+                        let _ = writeln!(
+                            listed,
+                            "  {}  {}  taille {}  : {status}",
+                            element.state.planned.item,
+                            display_path(&element.state.planned.origin),
+                            format_size(size)
+                        );
+                    }
+                }
+            }
+            for ((rule, label), (count, total)) in counts {
+                let (count, total) = (files(count), format_size(total));
+                let _ = writeln!(text, "  {} : {count}, taille {total}, {label}", rule.0);
+            }
+            text.push_str(&listed);
+        }
+    }
+    for path in &occupied.linked {
+        let path = display_path(path);
+        let _ = writeln!(text, "  Non compté, autre lien physique : {path}");
+    }
+    for path in &execution.unexpected {
+        let path = display_path(path);
+        let _ = writeln!(text, "  INATTENDU, jamais purgé par l'outil : {path}");
+    }
+    text
+}
+
+/// Conservé modifié : sa taille n'est plus celle du scan.
+fn size(element: &ListedElement) -> u64 {
+    match &element.state.status {
+        ElementStatus::InQuarantine { identity } => identity.size,
+        _ => element.state.planned.identity.size,
+    }
+}
+
+/// L'état d'un élément, et le libellé qui le compte ; `None` : un problème, toujours
+/// listé.
+fn status(element: &ListedElement, quarantine: &impl Quarantine) -> (String, Option<&'static str>) {
+    let place = display_path(&element.in_quarantine);
+    let counted = |label: &'static str| (label.to_owned(), Some(label));
+    match &element.state.status {
         // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
         ElementStatus::InQuarantine { .. } => match quarantine.kind_of(&element.in_quarantine) {
-            EntryKind::File => format!("en quarantaine ({place})"),
-            EntryKind::Nothing => format!("INTROUVABLE en quarantaine ({place})"),
-            EntryKind::Unreadable => format!("ILLISIBLE en quarantaine ({place})"),
-            kind => substitute(&element.in_quarantine, kind),
+            EntryKind::File => {
+                let label = "en quarantaine";
+                (format!("{label} ({place})"), Some(label))
+            }
+            EntryKind::Nothing => (format!("INTROUVABLE en quarantaine ({place})"), None),
+            EntryKind::Unreadable => (format!("ILLISIBLE en quarantaine ({place})"), None),
+            kind => (substitute(&element.in_quarantine, kind), None),
         },
-        ElementStatus::NotMoved => "resté à sa place".into(),
-        ElementStatus::Restored => "restauré".into(),
-        ElementStatus::Missing => "INTROUVABLE".into(),
+        ElementStatus::NotMoved => counted("resté à sa place"),
+        ElementStatus::Restored => counted("restauré"),
+        ElementStatus::Missing => ("INTROUVABLE".into(), None),
         ElementStatus::KeptSubstitute => {
             let kind = quarantine.kind_of(&element.in_quarantine);
-            substitute(&element.in_quarantine, kind)
+            (substitute(&element.in_quarantine, kind), None)
         }
         ElementStatus::Pending
         | ElementStatus::RestorePending { .. }
-        | ElementStatus::PurgePending { .. } => "en attente de réconciliation".into(),
-        ElementStatus::Purged { found_gone: false } => "purgé".into(),
-        ElementStatus::Purged { found_gone: true } => "purgé, constaté après un arrêt".into(),
-    };
-    format!(
-        "{}  {}  taille {}  : {status}",
-        planned.item,
-        display_path(&planned.origin),
-        format_size(size)
-    )
+        | ElementStatus::PurgePending { .. } => ("en attente de réconciliation".into(), None),
+        ElementStatus::Purged { found_gone: false } => counted("purgé"),
+        ElementStatus::Purged { found_gone: true } => counted("purgé, constaté après un arrêt"),
+    }
 }
 
 /// Restaure les éléments nommés, ou tous ceux qui ont quitté leur place. Code 0,
@@ -111,25 +184,54 @@ pub fn run(
     quarantine: &impl Quarantine,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    let report = match restore(execution, items, env, quarantine) {
-        Ok(report) => report,
+    let restored = restore(
+        execution,
+        items,
+        env,
+        quarantine,
+        &mut progress(output, PROGRESS_EVERY),
+    );
+    let done = match restored {
+        Ok(done) => done,
         Err(refused) => return say(output, &format!("{}\n", refusal(&refused)), 1),
     };
-    let mut text = reconciled(&report.reconciled, quarantine);
+    let mut text = reconciled(&done.reconciled, quarantine);
     let _ = writeln!(text, "Exécution {execution} :");
-    for item in &report.items {
-        let _ = writeln!(
-            text,
-            "  {}  {} : {}",
-            item.item,
-            display_path(&item.origin),
-            result(&item.result, &item.in_quarantine, quarantine)
-        );
-    }
-    if let Some(stopped) = &report.stopped {
+    let lines: Vec<Line> = done
+        .items
+        .iter()
+        .map(|item| {
+            let label = result(&item.result, &item.in_quarantine, quarantine);
+            Line {
+                rule: item.rule_id.clone(),
+                text: format!("{}  {} : {label}", item.item, display_path(&item.origin)),
+                counted: counts(&item.result).then_some(label),
+            }
+        })
+        .collect();
+    text.push_str(&report(&lines));
+    if let Some(stopped) = &done.stopped {
         text.push_str(&stopped_line(stopped));
     }
-    say(output, &text, if report.has_failure() { 3 } else { 0 })
+    say(output, &text, if done.has_failure() { 3 } else { 0 })
+}
+
+/// Réussite ou rien à faire : peut être compté. Le reste est toujours listé.
+fn counts(result: &RestoreResult) -> bool {
+    match result {
+        RestoreResult::Restored { modified } => !modified,
+        RestoreResult::AlreadyRestored
+        | RestoreResult::SubstituteRemoved
+        | RestoreResult::NotStarted => true,
+        RestoreResult::NotRestorable(status) => matches!(
+            status,
+            ElementStatus::NotMoved | ElementStatus::Restored | ElementStatus::Purged { .. }
+        ),
+        RestoreResult::Refused
+        | RestoreResult::Failed(_)
+        | RestoreResult::Missing
+        | RestoreResult::Interrupted => false,
+    }
 }
 
 fn result(

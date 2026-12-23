@@ -44,7 +44,14 @@ fn quarantined() -> Bench {
         .unwrap();
     assert_eq!(plan.entries().len(), 3, "{report:?}");
     let now = std::time::SystemTime::now();
-    let cleaned = zaki_application::clean(plan.approve(), &rules, &env, &FsQuarantine, now);
+    let cleaned = zaki_application::clean(
+        plan.approve(),
+        &rules,
+        &env,
+        &FsQuarantine,
+        now,
+        &mut |_, _| {},
+    );
     assert!(!cleaned.unwrap().has_failure());
     assert!(!bench.root.join("a.tmp").exists());
     bench
@@ -77,7 +84,7 @@ impl Bench {
 
     fn restore_with(&self, env: &TestEnvironment, items: &[u64]) -> RestoreReport {
         let items = (!items.is_empty()).then_some(items);
-        zaki_application::restore("1", items, env, &FsQuarantine).unwrap()
+        zaki_application::restore("1", items, env, &FsQuarantine, &mut |_, _| {}).unwrap()
     }
 
     fn restore(&self, items: &[u64]) -> RestoreReport {
@@ -168,7 +175,7 @@ fn restore_refuses_linked_files() {
     let moved = bench.base.join("moved");
     fs::rename(bench.files(), &moved).unwrap();
     link_dir(&moved, &bench.files());
-    let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine);
+    let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine, &mut |_, _| {});
     assert!(
         matches!(result, Err(ExecutionRefused::Unreadable(_))),
         "{result:?}"
@@ -417,7 +424,7 @@ fn unreadable_journal_is_not_restored() {
         .open(&journal)
         .and_then(|mut file| std::io::Write::write_all(&mut file, &bytes))
         .unwrap();
-    let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine);
+    let result = zaki_application::restore("1", None, &bench.env(), &FsQuarantine, &mut |_, _| {});
     assert!(
         matches!(result, Err(ExecutionRefused::Unreadable(_))),
         "{result:?}"

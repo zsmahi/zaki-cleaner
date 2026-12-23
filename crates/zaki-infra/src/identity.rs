@@ -22,6 +22,7 @@ pub(crate) struct RawStat {
     mtime: (i64, i64),
     ctime: (i64, i64),
     nlink: u64,
+    allocated: u64,
     uid: u32,
     regular: bool,
 }
@@ -38,6 +39,7 @@ impl RawStat {
             mtime: (metadata.mtime(), metadata.mtime_nsec()),
             ctime: (metadata.ctime(), metadata.ctime_nsec()),
             nlink: metadata.nlink(),
+            allocated: metadata.blocks().saturating_mul(512),
             uid: metadata.uid(),
             regular: metadata.file_type().is_file(),
         }
@@ -54,6 +56,7 @@ impl RawStat {
             mtime: (stat.st_mtime as i64, stat.st_mtime_nsec as i64),
             ctime: (stat.st_ctime as i64, stat.st_ctime_nsec as i64),
             nlink: stat.st_nlink as u64,
+            allocated: crate::sys::allocated_size(stat),
             uid: stat.st_uid,
             regular: stat.st_mode & libc::S_IFMT == libc::S_IFREG,
         }
@@ -77,6 +80,7 @@ pub(crate) fn candidate(path: &Path, raw: &RawStat) -> io::Result<Candidate> {
         // `ctime` : mis à jour à l'extraction d'une archive.
         changed: timestamp(raw.ctime)?,
         link_count: Some(raw.nlink),
+        allocated: Some(raw.allocated),
         owned_by_user: raw.uid == crate::sys::effective_uid(),
     })
 }
@@ -115,6 +119,7 @@ pub fn read_handle(file: &File, path: &Path) -> io::Result<Candidate> {
         return Err(not_regular(path));
     }
     let (volume, file_id) = crate::sys::file_id_info(file)?;
+    let (links, allocated) = crate::sys::links_and_allocated(file)?;
     Ok(Candidate {
         path: path.to_path_buf(),
         identity: TargetIdentity {
@@ -125,7 +130,8 @@ pub fn read_handle(file: &File, path: &Path) -> io::Result<Candidate> {
         },
         // Date de création : celle d'un fichier tout juste extrait est récente.
         changed: metadata.created()?,
-        link_count: Some(u64::from(crate::sys::link_count(file)?)),
+        link_count: Some(u64::from(links)),
+        allocated: Some(allocated),
         // Le dossier temporaire est propre à l'utilisateur.
         owned_by_user: true,
     })

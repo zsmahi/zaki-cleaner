@@ -67,7 +67,7 @@ pub enum ProposedAction {
     Quarantine,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RuleId(pub String);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

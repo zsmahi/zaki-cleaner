@@ -34,6 +34,7 @@ pub fn evaluate(
         path: candidate.path.clone(),
         identity: candidate.identity.clone(),
         link_count: candidate.link_count,
+        allocated: candidate.allocated,
         risk: rule.risk,
         action: rule.action,
         explanation: rule.explanation.clone(),
@@ -93,6 +94,7 @@ mod tests {
             },
             changed: days_ago(changed_days_ago),
             link_count: Some(1),
+            allocated: Some(10),
             owned_by_user: owned,
         }
     }

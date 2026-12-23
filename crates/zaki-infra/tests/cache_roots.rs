@@ -132,6 +132,7 @@ impl Bench {
             &self.env,
             &FsQuarantine,
             self.env.now(),
+            &mut |_, _| {},
         )
         .unwrap()
         .report
@@ -238,7 +239,7 @@ fn missing_cache_does_not_block_restore_nor_purge() {
     let prepared = prepare_purge("1", None, &bench.env, &FsQuarantine).unwrap();
     assert!(prepared.plan.is_some());
     drop(prepared);
-    let restored = restore("1", None, &bench.env, &FsQuarantine).unwrap();
+    let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
     assert_eq!(
         restored.items[0].result,
         RestoreResult::Restored { modified: false }
@@ -258,7 +259,8 @@ fn cache_file_is_cleaned_then_restored() {
         assert_eq!(cleaned, vec![(file.clone(), ItemResult::Done)]);
         assert!(!file.exists());
         let execution = (index + 1).to_string();
-        let restored = restore(&execution, None, &bench.env, &FsQuarantine).unwrap();
+        let restored =
+            restore(&execution, None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
         assert!(!restored.has_failure(), "{restored:?}");
         assert_eq!(
             fs::read(&file).unwrap(),

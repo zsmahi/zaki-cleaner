@@ -14,15 +14,18 @@ use zaki_infra::{FsQuarantine, StdFileSystem, SystemEnvironment};
 
 const USAGE: &str = "Usage : zaki scan [--json]
         zaki clean [<règle>…]
-        zaki quarantine
+        zaki quarantine [<exécution>]
         zaki restore <exécution> [<élément>…]
         zaki purge <exécution> [<élément>…]
   scan        liste ce qu'un nettoyage proposerait, sans rien modifier
   --json      sortie JSON
   clean       met en quarantaine ce que le scan propose, après la réponse « oui » ;
               toutes les règles, ou celles nommées (par exemple npm.cache)
-  quarantine  liste les exécutions, leur durée, leur place sur le disque et
-              l'état de leurs éléments
+              Au-delà de 50 fichiers, un résumé par règle ; la réponse « liste » les
+              montre tous, sans rien approuver
+  quarantine  liste les exécutions, leur durée, leur place sur le disque et leurs
+              éléments résumés par règle ; d'une seule exécution, chaque élément
+              et son numéro
   restore     remet à leur place les éléments d'une exécution, tous ou ceux nommés
   purge       détruit DÉFINITIVEMENT des fichiers en quarantaine, tous ceux d'une
               exécution ou ceux nommés, après la réponse « purger »
@@ -34,7 +37,7 @@ dossier par défaut est examiné.
 enum Command {
     Scan { json: bool },
     Clean { rules: Vec<String> },
-    Quarantine,
+    Quarantine { execution: Option<String> },
     Restore { execution: String, items: Vec<u64> },
     Purge { execution: String, items: Vec<u64> },
 }
@@ -60,7 +63,12 @@ fn parse(args: &[OsString]) -> Option<Command> {
             .then(|| Command::Clean {
                 rules: rules.iter().map(|&rule| rule.into()).collect(),
             }),
-        ["quarantine"] => Some(Command::Quarantine),
+        ["quarantine"] => Some(Command::Quarantine { execution: None }),
+        ["quarantine", execution] => {
+            number(execution)?;
+            let execution = Some((*execution).to_owned());
+            Some(Command::Quarantine { execution })
+        }
         [command @ ("restore" | "purge"), execution, items @ ..] => {
             number(execution)?;
             let execution = (*execution).to_owned();
@@ -97,7 +105,12 @@ fn main() -> ExitCode {
             &mut std::io::stdin().lock(),
             &mut stdout,
         ),
-        Command::Quarantine => restore::quarantine(&env, &FsQuarantine, &mut stdout),
+        Command::Quarantine { execution: None } => {
+            restore::quarantine(&env, &FsQuarantine, &mut stdout)
+        }
+        Command::Quarantine {
+            execution: Some(execution),
+        } => restore::quarantine_execution(&execution, &env, &FsQuarantine, &mut stdout),
         Command::Restore { execution, items } => {
             let items = (!items.is_empty()).then_some(items.as_slice());
             restore::run(&execution, items, &env, &FsQuarantine, &mut stdout)
@@ -161,7 +174,10 @@ mod tests {
             Command::Scan { json } => format!("scan {json}"),
             Command::Clean { rules } if rules.is_empty() => "clean".into(),
             Command::Clean { rules } => format!("clean {rules:?}"),
-            Command::Quarantine => "quarantine".into(),
+            Command::Quarantine { execution: None } => "quarantine".into(),
+            Command::Quarantine {
+                execution: Some(execution),
+            } => format!("quarantine {execution}"),
             Command::Restore { execution, items } => format!("restore {execution} {items:?}"),
             Command::Purge { execution, items } => format!("purge {execution} {items:?}"),
         })
@@ -177,6 +193,10 @@ mod tests {
             Some(r#"clean ["npm.cache", "pip.http"]"#)
         );
         assert_eq!(parsed(&["quarantine"]).as_deref(), Some("quarantine"));
+        assert_eq!(
+            parsed(&["quarantine", "1"]).as_deref(),
+            Some("quarantine 1")
+        );
         assert_eq!(parsed(&["restore", "1"]).as_deref(), Some("restore 1 []"));
         assert_eq!(
             parsed(&["restore", "12", "0", "3"]).as_deref(),
@@ -190,7 +210,9 @@ mod tests {
             &["clean", "npm.cache", "--yes"],
             &["clean", "--rule=npm.cache"],
             &["clean", ""],
-            &["quarantine", "1"],
+            &["quarantine", "01"],
+            &["quarantine", "x"],
+            &["quarantine", "1", "2"],
             &["restore"],
             &["restore", "x"],
             &["restore", "1", "y"],

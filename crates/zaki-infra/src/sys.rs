@@ -454,7 +454,15 @@ pub fn link_count(file: &File) -> io::Result<u32> {
 /// fichier creux ou compressé par NTFS (`allocated_size_of_compressed_file`).
 #[cfg(windows)]
 pub fn allocated_size(file: &File) -> io::Result<u64> {
-    u64::try_from(standard_info(file)?.AllocationSize).map_err(io::Error::other)
+    Ok(links_and_allocated(file)?.1)
+}
+
+/// `link_count` et `allocated_size` en un seul appel : le scan les lit pour chaque fichier.
+#[cfg(windows)]
+pub fn links_and_allocated(file: &File) -> io::Result<(u32, u64)> {
+    let info = standard_info(file)?;
+    let allocated = u64::try_from(info.AllocationSize).map_err(io::Error::other)?;
+    Ok((info.NumberOfLinks, allocated))
 }
 
 /// Place sur le disque d'après `stat` : `st_blocks` compte des blocs de 512 octets,

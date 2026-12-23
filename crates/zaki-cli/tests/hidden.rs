@@ -26,7 +26,7 @@ fn hidden_name_is_visible_in_every_list() {
     let report = output.split("Exécution 1 :").nth(1).unwrap();
     assert_all_visible(report);
 
-    let (_, output) = text(|out| restore::quarantine(env, &FsQuarantine, out));
+    let (_, output) = text(|out| restore::quarantine_execution("1", env, &FsQuarantine, out));
     assert_all_visible(&output);
     let (_, output) = text(|out| restore::run("1", None, env, &FsQuarantine, out));
     assert_all_visible(&output);

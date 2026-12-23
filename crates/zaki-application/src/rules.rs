@@ -249,6 +249,10 @@ mod tests {
             assert_eq!(rule.action, ProposedAction::Quarantine);
             // Hors ligne, une installation peut échouer : la règle le dit.
             assert!(rule.explanation.contains("ors ligne"), "{id}");
+            // L'âge n'est pas celui de la dernière utilisation : la règle le dit aussi.
+            let age = "L'âge compte depuis le téléchargement : \
+                       des fichiers utilisés récemment peuvent être pris.";
+            assert!(rule.explanation.contains(age), "{id}");
         }
     }
 

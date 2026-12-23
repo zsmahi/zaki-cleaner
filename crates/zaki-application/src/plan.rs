@@ -58,6 +58,7 @@ mod tests {
                 modified: SystemTime::UNIX_EPOCH,
             },
             link_count: Some(1),
+            allocated: Some(10),
             risk: RiskLevel::Low,
             action: ProposedAction::Quarantine,
             explanation: "Fichiers temporaires.".into(),

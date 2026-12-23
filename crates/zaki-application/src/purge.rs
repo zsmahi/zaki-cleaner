@@ -7,13 +7,15 @@ use std::path::PathBuf;
 
 use zaki_domain::{
     ApprovedPurge, Comparison, ElementState, ElementStatus, Failure, IgnoreReason, PurgeEntry,
-    PurgePlan, Record, Seen, Shown, compare_with_journal,
+    PurgePlan, Record, RuleId, Seen, Shown, compare_with_journal,
 };
 
 use crate::command::{
     ExecutionRefused, Opened, OpenedExecution, Reconciled, open_execution, select,
 };
-use crate::ports::{Environment, Inspected, Journal, Outcome, Quarantine, QuarantineStore};
+use crate::ports::{
+    Environment, Inspected, Journal, Outcome, Progress, Quarantine, QuarantineStore,
+};
 
 /// Pourquoi un élément n'entre pas dans le plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +39,7 @@ pub enum NotPurgeable {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExcludedItem {
     pub item: u64,
+    pub rule_id: RuleId,
     pub origin: PathBuf,
     /// Chemin complet en quarantaine.
     pub in_quarantine: PathBuf,
@@ -97,6 +100,7 @@ pub enum PurgeResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PurgedItem {
     pub item: u64,
+    pub rule_id: RuleId,
     pub origin: PathBuf,
     /// Chemin complet en quarantaine.
     pub in_quarantine: PathBuf,
@@ -182,6 +186,7 @@ pub fn prepare_purge<Q: Quarantine>(
             Ok(entry) => entries.push(entry),
             Err(reason) => excluded.push(ExcludedItem {
                 item: state.planned.item,
+                rule_id: state.planned.rule_id.clone(),
                 origin: state.planned.origin.clone(),
                 in_quarantine: execution.store.path_in_quarantine(state.planned.item),
                 reason,
@@ -241,6 +246,7 @@ fn entry(state: &ElementState, store: &impl QuarantineStore) -> Result<PurgeEntr
             identity,
             links,
         },
+        rule_id: planned.rule_id.clone(),
         origin: planned.origin.clone(),
         allocated,
         modified,
@@ -251,7 +257,11 @@ fn entry(state: &ElementState, store: &impl QuarantineStore) -> Result<PurgeEntr
 /// de l'exécution : le journal passe d'abord au schéma 2 (ADR 0005). Un échec n'arrête
 /// pas les autres éléments ; dès que le journal ne s'écrit plus ou qu'une issue ne peut
 /// pas être établie, plus rien n'est détruit.
-pub fn purge<Q: Quarantine>(prepared: PreparedPurge<Q>, approved: ApprovedPurge) -> PurgeReport {
+pub fn purge<Q: Quarantine>(
+    prepared: PreparedPurge<Q>,
+    approved: ApprovedPurge,
+    progress: Progress,
+) -> PurgeReport {
     let PreparedPurge {
         _locked, // lié en premier, donc rendu en dernier
         reconciled,
@@ -279,10 +289,12 @@ pub fn purge<Q: Quarantine>(prepared: PreparedPurge<Q>, approved: ApprovedPurge)
         };
         items.push(PurgedItem {
             item: entry.shown.item,
+            rule_id: entry.rule_id.clone(),
             origin: entry.origin.clone(),
             in_quarantine: execution.store.path_in_quarantine(entry.shown.item),
             result,
         });
+        progress(items.len(), approved.entries().len());
     }
     PurgeReport {
         reconciled,

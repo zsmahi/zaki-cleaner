@@ -172,7 +172,7 @@ fn adapted(env: &TestEnvironment, files: &Path) -> String {
 #[test]
 fn v0_2_0_journal_is_restored() {
     let Bench { _dir, env } = bench();
-    let report = restore("1", None, &env, &FsQuarantine).unwrap();
+    let report = restore("1", None, &env, &FsQuarantine, &mut |_, _| {}).unwrap();
     let results: Vec<_> = report
         .items
         .iter()
@@ -203,7 +203,7 @@ fn v0_2_0_journal_is_purged() {
         .collect();
     assert_eq!(shown, [(0, false), (3, true)]);
     assert!(prepared.excluded.is_empty());
-    let report = purge(prepared, plan.approve());
+    let report = purge(prepared, plan.approve(), &mut |_, _| {});
     assert!(!report.has_failure(), "{report:?}");
     for item in &report.items {
         assert!(matches!(item.result, PurgeResult::Purged { links: 1, .. }));

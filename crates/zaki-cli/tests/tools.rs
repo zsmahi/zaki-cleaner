@@ -44,8 +44,8 @@ fn running_tool_is_announced_before_question() {
     let bench = running(&["explorer.exe", "node.exe"]);
     let (code, output) = clean(&bench, &["node.exe"], "non\n");
     assert_eq!(code, 4, "{output}");
-    let warning = "temp.user, peut-être en cours d'utilisation : node.exe (1). \
-                   Fermez temp avant de continuer, ou laissez : ";
+    let warning = "temp.user : Peut-être en cours d'utilisation : node.exe (1). \
+                   Fermez ce qui utilise temp avant de continuer, ou laissez : ";
     let at = output
         .find(&format!("{warning}{HELD}"))
         .unwrap_or_else(|| panic!("{output}"));
@@ -81,7 +81,7 @@ fn unreadable_process_list_is_said() {
     let mut bench = bench(&TWO);
     bench.env.processes = None;
     let (_, output) = clean(&bench, &["node.exe"], "non\n");
-    let said = "temp.user, programmes en cours d'utilisation : vérification impossible.";
+    let said = "temp.user : Programmes en cours d'utilisation : vérification impossible.";
     assert!(output.contains(said) && output.contains(HELD), "{output}");
     // Inutile pour une règle qui ne nomme aucun programme : rien n'est lu ni dit.
     let (_, output) = clean(&bench, &[], "non\n");
@@ -100,6 +100,34 @@ fn warning_does_not_refuse() {
         assert_eq!(code, 0, "{output}");
         assert!(!bench.env.root.join("a.tmp").exists());
     }
+}
+
+/// Chaque règle du plan a ses programmes ; une règle sans fichier au plan n'en a pas.
+#[cfg(windows)]
+#[test]
+fn only_planned_rules_are_warned_about() {
+    let mut bench = running(&["node.exe", "Code.exe", "dotnet.exe"]);
+    for file in [
+        r"Local\npm-cache\_cacache\a",
+        r"Local\NuGet\v3-cache\b",
+        // VS Code n'a rien à nettoyer : son dossier est vide.
+        r"Roaming\Code\CachedExtensionVSIXs\vide\.",
+    ] {
+        let path = bench.base.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if !file.ends_with('.') {
+            std::fs::write(path, b"cache").unwrap();
+        }
+    }
+    bench.env.caches.local = Some(bench.base.join("Local"));
+    bench.env.caches.roaming = Some(bench.base.join("Roaming"));
+    let (code, output) = bench.answer("non\n");
+    assert_eq!(code, 4, "{output}");
+    for (rule, tool) in [("npm.cache", "node.exe"), ("nuget.http", "dotnet.exe")] {
+        let line = format!("{rule} : Peut-être en cours d'utilisation : {tool} (1). ");
+        assert_eq!(output.matches(&line).count(), 1, "{line} : {output}");
+    }
+    assert_eq!(output.matches("Peut-être").count(), 2, "{output}");
 }
 
 /// Un fichier tenu en écriture reste, échec dit, code 3 ; les autres passent.

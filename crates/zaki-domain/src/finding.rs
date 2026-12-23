@@ -21,6 +21,8 @@ pub struct Candidate {
     pub changed: SystemTime,
     /// `None` : non lu (Windows en v0.1).
     pub link_count: Option<u64>,
+    /// Place sur le disque, pour l'affichage seul ; `None` : non lue.
+    pub allocated: Option<u64>,
     pub owned_by_user: bool,
 }
 
@@ -32,6 +34,8 @@ pub struct Finding {
     pub path: PathBuf,
     pub identity: TargetIdentity,
     pub link_count: Option<u64>,
+    /// Place sur le disque au scan ; hors de l'identité.
+    pub allocated: Option<u64>,
     pub risk: RiskLevel,
     pub action: ProposedAction,
     pub explanation: String,

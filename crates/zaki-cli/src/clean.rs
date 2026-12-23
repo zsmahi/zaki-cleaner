@@ -1,20 +1,24 @@
-//! `zaki clean` : scan, plan affiché fichier par fichier, confirmation par « oui »,
+//! `zaki clean` : scan, plan affiché fichier par fichier ou
+//! résumé par règle, confirmation par « oui »,
 //! puis mise en quarantaine. Rien n'est supprimé ; l'espace libéré vaut zéro.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::io::BufRead;
 use std::time::SystemTime;
 
 use zaki_application::{
-    Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes, Quarantine, clean,
-    prepare, quarantine_volume, rules_for, scan,
+    CleanReport, Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes,
+    Quarantine, clean, prepare, quarantine_volume, rules_for, scan,
 };
-use zaki_domain::{CleaningPlan, PlanRefusal, Rule};
+use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
 
+use crate::question::{Decision, List, ask};
 use crate::render::{
-    approved, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
-    rule_error, say, skipped_lines, stopped_line, substitute, unavailable, visible,
+    display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled, rule_error,
+    say, skipped_lines, stopped_line, substitute, unavailable, visible,
 };
+use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, report};
 
 /// Applique les règles nommées, ou toutes celles du système si `names` est vide.
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
@@ -81,15 +85,15 @@ pub fn confirm_and_clean(
     input: &mut dyn BufRead,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    let mut text = other_volume(&prepared);
+    let elsewhere = other_volume(&prepared);
     let plan = match prepared.plan {
         Ok(plan) => plan,
         Err(refused) if refused.reasons == [PlanRefusal::Empty] => {
-            text.push_str("Rien à mettre en quarantaine.\n");
+            let text = elsewhere + "Rien à mettre en quarantaine.\n";
             return say(output, &text, 0);
         }
         Err(refused) => {
-            text.push_str("Plan refusé :\n");
+            let mut text = elsewhere + "Plan refusé :\n";
             for reason in &refused.reasons {
                 let _ = writeln!(text, "  {}", refusal(reason));
             }
@@ -97,119 +101,237 @@ pub fn confirm_and_clean(
         }
     };
     let entries = plan.entries();
-    let total: u64 = entries.iter().map(|entry| entry.identity.size).sum();
-    text.push_str("À mettre en quarantaine :\n");
-    for entry in entries {
-        let _ = writeln!(
-            text,
-            "  {}  taille {}  ({})",
-            display_path(&entry.path),
-            format_size(entry.identity.size),
-            entry.rule_id.0
-        );
+    // Le plan en mémoire : exactement ce qui sera exécuté, dans le même ordre.
+    let lines = |only: Option<&str>| -> Vec<String> {
+        let kept = |entry: &&Finding| only.is_none_or(|rule| entry.rule_id.0 == rule);
+        entries.iter().filter(kept).map(planned).collect()
+    };
+    let rules_shown = by_rule(entries);
+    let list = (entries.len() > LISTED).then(|| List {
+        rules: rules_shown.keys().map(|rule| rule.0.as_str()).collect(),
+        lines: &lines,
+    });
+    let shown = || {
+        let text = if list.is_some() {
+            summary(&rules_shown, rules, env)
+        } else {
+            every_file(entries, &rules_shown, rules, env)
+        };
+        format!("{elsewhere}{text}")
+    };
+    match ask(&shown, list.as_ref(), "oui", input, output) {
+        Decision::Approved => {}
+        Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
+        Decision::NotShown => return 1,
     }
-    text.push_str(&tools_in_use(&plan, rules, env));
-    let _ = write!(
-        text,
-        "{} fichier{}, taille {}. Rien n'est supprimé.\n\
-         Tapez « oui » pour mettre ces fichiers en quarantaine : ",
-        entries.len(),
-        if entries.len() > 1 { "s" } else { "" },
-        format_size(total)
+    let rule_ids: Vec<RuleId> = entries.iter().map(|entry| entry.rule_id.clone()).collect();
+    let cleaned = clean(
+        plan.approve(),
+        rules,
+        env,
+        quarantine,
+        scanned_at,
+        &mut progress(output, PROGRESS_EVERY),
     );
-    if output
-        .write_all(text.as_bytes())
-        .and_then(|()| output.flush())
-        .is_err()
-    {
-        return 1;
-    }
-    if !approved(input, "oui") {
-        return say(output, "\nAbandon : rien n'a été touché.\n", 4);
-    }
-    match clean(plan.approve(), rules, env, quarantine, scanned_at) {
+    match cleaned {
         Err(error) => say(output, &format!("{}\n", unavailable(&error)), 1),
         Ok(cleaned) => {
-            let mut text = reconciled(&cleaned.reconciled, quarantine);
-            if let Some(name) = &cleaned.execution {
-                let _ = writeln!(text, "Exécution {name} :");
-            }
-            for (path, result) in &cleaned.report.items {
-                let _ = writeln!(
-                    text,
-                    "  {} : {}",
-                    display_path(path),
-                    item(result, quarantine)
-                );
-            }
-            if let Some(stopped) = &cleaned.report.stopped {
-                text.push_str(&stopped_line(stopped));
-            }
-            let _ = writeln!(
-                text,
-                "Mis en quarantaine : taille {}. Espace libéré : {} de place sur le disque.",
-                format_size(cleaned.report.quarantined_bytes),
-                freed(cleaned.report.freed_bytes)
-            );
-            // Non confirmé : déplacé quand même ; `restore` réconcilie d'abord.
-            let moved = cleaned.report.items.iter().any(|(_, result)| {
-                matches!(
-                    result,
-                    ItemResult::Done | ItemResult::KeptModified | ItemResult::Undecided
-                )
-            });
-            if let (Some(name), true) = (&cleaned.execution, moved) {
-                if let Ok(quarantine) = env.quarantine_dir() {
-                    let folder = display_path(&quarantine.join(name));
-                    let _ = writeln!(text, "Dossier de l'exécution : {folder}");
-                }
-                let _ = writeln!(text, "Pour les remettre en place : zaki restore {name}");
-            }
-            say(output, &text, if cleaned.has_failure() { 3 } else { 0 })
+            let code = if cleaned.has_failure() { 3 } else { 0 };
+            say(
+                output,
+                &report_text(&cleaned, rule_ids, env, quarantine),
+                code,
+            )
         }
+    }
+}
+
+fn planned(entry: &Finding) -> String {
+    format!(
+        "{}  taille {}  ({})",
+        display_path(&entry.path),
+        format_size(entry.identity.size),
+        entry.rule_id.0
+    )
+}
+
+fn by_rule(entries: &[Finding]) -> BTreeMap<&RuleId, Tally> {
+    let mut rules: BTreeMap<&RuleId, Tally> = BTreeMap::new();
+    for entry in entries {
+        let tally = rules.entry(&entry.rule_id).or_default();
+        tally.add(entry.identity.size, entry.link_count, entry.allocated);
+    }
+    rules
+}
+
+/// Le plan fichier par fichier, puis la question.
+fn every_file(
+    entries: &[Finding],
+    shown: &BTreeMap<&RuleId, Tally>,
+    rules: &[Rule],
+    processes: &impl Processes,
+) -> String {
+    let mut text = String::from("À mettre en quarantaine :\n");
+    for entry in entries {
+        let _ = writeln!(text, "  {}", planned(entry));
+    }
+    for (rule, warning) in tools_in_use(shown, rules, processes) {
+        let _ = writeln!(text, "{} : {warning}", rule.0);
+    }
+    let size = entries.iter().map(|entry| entry.identity.size).sum();
+    let _ = write!(
+        text,
+        "{}, taille {}. Rien n'est supprimé.\n\
+         Tapez « oui » pour mettre ces fichiers en quarantaine : ",
+        files(entries.len()),
+        format_size(size)
+    );
+    text
+}
+
+/// Le plan résumé par règle, puis la question. `liste` donne chaque fichier.
+fn summary(
+    shown: &BTreeMap<&RuleId, Tally>,
+    rules: &[Rule],
+    env: &(impl Environment + Processes),
+) -> String {
+    let mut text = String::from("À mettre en quarantaine :\n");
+    let warnings = tools_in_use(shown, rules, env);
+    let mut total = Tally::default();
+    for (id, tally) in shown {
+        total += *tally;
+        let _ = writeln!(text, "  {}  {}", id.0, tally.line());
+        let rule = rules.iter().find(|rule| rule.id == **id);
+        if let Some(root) = rule.and_then(|rule| env.resolve(rule.root).ok()) {
+            let _ = writeln!(text, "      {}", display_path(&root));
+        }
+        if let Some(warning) = warnings.get(id) {
+            let _ = writeln!(text, "      {warning}");
+        }
+    }
+    let _ = write!(
+        text,
+        "Total : {}.\n{}\
+         La place ne sera rendue qu'à la purge. Rien n'est supprimé.\n\
+         Tapez « oui » pour mettre ces fichiers en quarantaine, « liste » ou \
+         « liste <règle> » pour voir chaque fichier : ",
+        total.line(),
+        total.linked_line()
+    );
+    text
+}
+
+/// Ce que `clean` a fait. `rule_ids` : la règle de chaque élément, dans l'ordre du plan.
+fn report_text(
+    cleaned: &CleanReport,
+    rule_ids: Vec<RuleId>,
+    env: &impl Environment,
+    quarantine: &impl Quarantine,
+) -> String {
+    let mut text = reconciled(&cleaned.reconciled, quarantine);
+    if let Some(name) = &cleaned.execution {
+        let _ = writeln!(text, "Exécution {name} :");
+    }
+    let items = cleaned.report.items.iter().zip(rule_ids);
+    let lines: Vec<Line> = items
+        .map(|((path, result), rule)| {
+            let label = item(result, quarantine);
+            Line {
+                rule,
+                text: format!("{} : {label}", display_path(path)),
+                counted: counts(result).then_some(label),
+            }
+        })
+        .collect();
+    text.push_str(&report(&lines));
+    if let Some(stopped) = &cleaned.report.stopped {
+        text.push_str(&stopped_line(stopped));
+    }
+    let _ = writeln!(
+        text,
+        "Mis en quarantaine : taille {}. Espace libéré : {} de place sur le disque.",
+        format_size(cleaned.report.quarantined_bytes),
+        freed(cleaned.report.freed_bytes)
+    );
+    // Non confirmé : déplacé quand même ; `restore` réconcilie d'abord.
+    let moved = cleaned.report.items.iter().any(|(_, result)| {
+        matches!(
+            result,
+            ItemResult::Done | ItemResult::KeptModified | ItemResult::Undecided
+        )
+    });
+    if let (Some(name), true) = (&cleaned.execution, moved) {
+        if let Ok(quarantine) = env.quarantine_dir() {
+            let folder = display_path(&quarantine.join(name));
+            let _ = writeln!(text, "Dossier de l'exécution : {folder}");
+        }
+        let _ = writeln!(text, "Pour les remettre en place : zaki restore {name}");
+    }
+    text
+}
+
+/// Réussite, ignoré ou non traité : peut être compté. Le reste est toujours listé.
+fn counts(result: &ItemResult) -> bool {
+    match result {
+        ItemResult::Done
+        | ItemResult::Ignored(_)
+        | ItemResult::PutBack
+        | ItemResult::NotStarted => true,
+        ItemResult::KeptModified
+        | ItemResult::Failed(_)
+        | ItemResult::Missing
+        | ItemResult::KeptSubstitute { .. }
+        | ItemResult::Undecided => false,
     }
 }
 
 /// Par règle du plan, ses programmes en cours d'utilisation. Jamais un refus : rien ne
 /// dit qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié.
-fn tools_in_use(plan: &CleaningPlan, rules: &[Rule], processes: &impl Processes) -> String {
+fn tools_in_use<'a>(
+    shown: &BTreeMap<&RuleId, Tally>,
+    rules: &'a [Rule],
+    processes: &impl Processes,
+) -> BTreeMap<&'a RuleId, String> {
     const HELD: &str = "un fichier tenu en écriture restera à sa place.";
-    let mut text = String::new();
-    let mut names = None;
-    for rule in rules {
-        let planned = plan.entries().iter().any(|entry| entry.rule_id == rule.id);
-        if rule.used_by.is_empty() || !planned {
-            continue;
-        }
-        let id = &rule.id.0;
-        let Ok(names) = names.get_or_insert_with(|| processes.names()) else {
-            let _ = writeln!(
-                text,
-                "{id}, programmes en cours d'utilisation : vérification impossible. \
-                 Dans tous les cas, {HELD}"
-            );
-            continue;
-        };
-        let running: Vec<String> = rule
+    let mut concerned = rules
+        .iter()
+        .filter(|rule| !rule.used_by.is_empty() && shown.contains_key(&rule.id))
+        .peekable();
+    if concerned.peek().is_none() {
+        return BTreeMap::new();
+    }
+    let Ok(names) = processes.names() else {
+        let said = format!(
+            "Programmes en cours d'utilisation : vérification impossible. \
+             Dans tous les cas, {HELD}"
+        );
+        return concerned.map(|rule| (&rule.id, said.clone())).collect();
+    };
+    let mut running: BTreeMap<String, usize> = BTreeMap::new();
+    for name in names {
+        *running.entry(name.to_lowercase()).or_default() += 1;
+    }
+    let warning = |rule: &'a Rule| {
+        let tools: Vec<String> = rule
             .used_by
             .iter()
             .filter_map(|tool| {
-                let same = |name: &&String| name.to_lowercase() == tool.to_lowercase();
-                let count = names.iter().filter(same).count();
-                (count > 0).then(|| format!("{tool} ({count})"))
+                let count = running.get(&tool.to_lowercase())?;
+                Some(format!("{tool} ({count})"))
             })
             .collect();
-        if !running.is_empty() {
-            let _ = writeln!(
-                text,
-                "{id}, peut-être en cours d'utilisation : {}. \
-                 Fermez {} avant de continuer, ou laissez : {HELD}",
-                running.join(", "),
+        let id = &rule.id.0;
+        (!tools.is_empty()).then(|| {
+            let text = format!(
+                "Peut-être en cours d'utilisation : {}. \
+                 Fermez ce qui utilise {} avant de continuer, ou laissez : {HELD}",
+                tools.join(", "),
                 id.split('.').next().unwrap_or(id)
             );
-        }
-    }
-    text
+            (&rule.id, text)
+        })
+    };
+    concerned.filter_map(warning).collect()
 }
 
 fn other_volume(prepared: &Prepared) -> String {

@@ -179,11 +179,13 @@ function New-Quarantined([string[]] $Names) {
     Test-Expectation ($clean.Code -eq 0) 'oui | zaki clean sort en code 0'
     Test-Expectation ($clean.Text -match "(?m)^Dossier de l'exécution : (.+)$") 'dossier de l''exécution donné'
     $folder = $Matches[1].Trim()
-    # Numéro de chaque témoin, lu dans la liste de la quarantaine.
-    $listing = Invoke-Zaki @('quarantine')
     $number = Split-Path $folder -Leaf
+    $listing = Invoke-Zaki @('quarantine')
     Test-Expectation ($listing.Text -match "(?m)^Exécution $number : moins d'un jour en quarantaine, place sur le disque \d") "l'exécution $number a une durée et une taille occupée"
     Test-Expectation ($listing.Text -match '(?m)^Total : place sur le disque \d') 'la quarantaine donne un total'
+    # Numéro de chaque témoin, lu dans la liste complète de son exécution.
+    $listing = Invoke-Zaki @('quarantine', $number)
+    Test-Expectation ($listing.Code -eq 0) "zaki quarantine $number sort en code 0"
     $items = @{}
     foreach ($name in $Names) {
         $origin = [regex]::Escape("\$($tree.Name)\$name")

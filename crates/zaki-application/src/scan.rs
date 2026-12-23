@@ -290,6 +290,7 @@ mod tests {
             },
             changed: date,
             link_count,
+            allocated: Some(10),
             owned_by_user: true,
         }
     }

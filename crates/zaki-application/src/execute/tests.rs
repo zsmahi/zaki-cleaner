@@ -219,6 +219,7 @@ impl QuarantineStore for FakeStore {
             changed: identity.modified,
             identity,
             link_count: Some(1),
+            allocated: Some(10),
             owned_by_user: true,
         })
     }
@@ -493,6 +494,7 @@ pub(crate) fn finding(path: &str, file: u128) -> Finding {
         path: abs(path),
         identity: identity(file),
         link_count: Some(1),
+        allocated: Some(10),
         risk: RiskLevel::Low,
         action: ProposedAction::Quarantine,
         explanation: "Fichiers temporaires.".into(),
@@ -522,6 +524,7 @@ fn run(store: &FakeStore, journal: &mut FakeJournal, findings: Vec<Finding>) -> 
         store,
         journal,
         header(),
+        &mut |_, _| {},
     )
 }
 
@@ -797,6 +800,7 @@ fn reevaluation_uses_current_time_and_rule() {
             &store,
             &mut journal,
             header(),
+            &mut |_, _| {},
         );
         assert_eq!(results(&report), vec![expected]);
         assert!(store.disk.borrow().quarantine.is_empty());

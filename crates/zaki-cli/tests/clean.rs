@@ -160,6 +160,7 @@ fn finding(path: PathBuf, volume: u64, action: ProposedAction) -> Finding {
             modified: std::time::SystemTime::UNIX_EPOCH,
         },
         link_count: Some(1),
+        allocated: Some(10),
         risk: RiskLevel::Low,
         action,
         explanation: String::new(),

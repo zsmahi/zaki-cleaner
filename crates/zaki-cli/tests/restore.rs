@@ -1,7 +1,7 @@
 //! `zaki quarantine` et `zaki restore` en process, après un `zaki clean`.
 
 use std::fs;
-use zaki_cli::restore::{quarantine, run};
+use zaki_cli::restore::{quarantine, quarantine_execution, run};
 
 use zaki_infra::FsQuarantine;
 
@@ -11,6 +11,13 @@ use support::{Bench, TWO, bench};
 fn listing(bench: &Bench) -> (u8, String) {
     let mut output = Vec::new();
     let code = quarantine(&bench.env, &FsQuarantine, &mut output);
+    (code, String::from_utf8(output).unwrap())
+}
+
+/// `zaki quarantine 1` : chaque élément.
+fn detail(bench: &Bench) -> (u8, String) {
+    let mut output = Vec::new();
+    let code = quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
     (code, String::from_utf8(output).unwrap())
 }
 
@@ -25,7 +32,7 @@ fn quarantine_lists_executions_and_states() {
     let bench = bench(&TWO);
     assert_eq!(listing(&bench), (0, "La quarantaine est vide.\n".into()));
     assert_eq!(bench.answer("oui\n").0, 0);
-    let (code, output) = listing(&bench);
+    let (code, output) = detail(&bench);
     assert_eq!(code, 0, "{output}");
     assert!(output.starts_with("Exécution 1 : "), "{output}");
     assert_eq!(output.matches(": en quarantaine (").count(), 2, "{output}");
@@ -34,7 +41,7 @@ fn quarantine_lists_executions_and_states() {
     assert!(output.contains("a.tmp"), "{output}");
 
     assert_eq!(restored(&bench, "1", Some(&[0])).0, 0);
-    let (_, output) = listing(&bench);
+    let (_, output) = detail(&bench);
     assert_eq!(output.matches(": restauré").count(), 1, "{output}");
     assert_eq!(output.matches(": en quarantaine (").count(), 1, "{output}");
 }

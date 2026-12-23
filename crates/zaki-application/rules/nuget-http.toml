@@ -9,5 +9,5 @@ root = "nuget_http"
 min_age_days = 7
 risk = "low"
 action = "quarantine"
-explanation = "Réponses gardées par NuGet depuis au moins 7 jours, hors paquets installés. NuGet les redemande au besoin ; hors ligne, une restauration peut échouer."
+explanation = "Réponses gardées par NuGet depuis au moins 7 jours, hors paquets installés. L'âge compte depuis le téléchargement : des fichiers utilisés récemment peuvent être pris. NuGet les redemande au besoin ; hors ligne, une restauration peut échouer."
 used_by = ["devenv.exe", "MSBuild.exe", "dotnet.exe", "nuget.exe"]

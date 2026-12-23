@@ -12,7 +12,7 @@ use zaki_domain::{
     reconcile_quarantine, reconcile_restore,
 };
 
-use crate::ports::{Environment, Journal, Outcome, QuarantineStore, RootCheck};
+use crate::ports::{Environment, Journal, Outcome, Progress, QuarantineStore, RootCheck};
 
 /// Issue d'un élément du plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +89,7 @@ pub(crate) fn execute<S: QuarantineStore>(
     store: &S,
     journal: &mut impl Journal,
     header: Header,
+    progress: Progress,
 ) -> ExecutionReport {
     let mut report = ExecutionReport {
         items: Vec::new(),
@@ -129,6 +130,7 @@ pub(crate) fn execute<S: QuarantineStore>(
         };
         report.quarantined_bytes += processed.quarantined_bytes;
         report.items.push((finding.path.clone(), processed.result));
+        progress(report.items.len(), entries.len());
         if let Err(error) = written.and(processed.stop) {
             stop(&mut report, index + 1, error);
             return report;

@@ -420,7 +420,15 @@ fn clean_with<Q: zaki_application::Quarantine>(
     let rules = zaki_application::builtin_rules().unwrap();
     let scanned_at = std::time::SystemTime::now();
     let _no_spawn = support::no_spawn();
-    zaki_application::clean(plan, &rules, &bench.env(), quarantine, scanned_at).unwrap()
+    zaki_application::clean(
+        plan,
+        &rules,
+        &bench.env(),
+        quarantine,
+        scanned_at,
+        &mut |_, _| {},
+    )
+    .unwrap()
 }
 
 /// `list`, sans processus lancé pendant qu'il tient le verrou.
@@ -467,7 +475,7 @@ fn second_command_is_refused_while_locked() {
     let _held = FsQuarantine.lock(&dir).unwrap();
     let rules = zaki_application::builtin_rules().unwrap();
     let now = std::time::SystemTime::now();
-    let result = zaki_application::clean(plan, &rules, &env, &FsQuarantine, now);
+    let result = zaki_application::clean(plan, &rules, &env, &FsQuarantine, now, &mut |_, _| {});
     assert!(matches!(
         result,
         Err(zaki_application::QuarantineUnavailable::Locked)

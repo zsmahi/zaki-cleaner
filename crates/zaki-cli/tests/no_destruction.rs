@@ -86,10 +86,10 @@ const FORBIDDEN_PREFIXES: &[&str] = &[
     "RenameInformationEx",
     "RenameInfoEx",
     "SetFileInformationByHandle",
-    // Zaki lit le nom des processus, il n'en ouvre et n'en arrête aucun.
+    // Zaki lit le nom des processus : il n'en ouvre, n'en lit et n'en arrête aucun.
     "OpenProcess",
     "TerminateProcess",
-    "libc::kill",
+    "ReadProcessMemory",
     "#[path",
     "include!",
 ];
@@ -104,6 +104,7 @@ const FORBIDDEN_WORDS: &[&str] = &[
     "libc::truncate",
     "libc::creat",
     "set_len",
+    "kill",
 ];
 /// Fonctions de `std::fs` qui écrasent, interdites à l'import même sans préfixe.
 const FORBIDDEN_FS_IMPORTS: &[&str] = &["write", "copy"];
@@ -749,6 +750,8 @@ fn no_process_is_ever_opened() {
         "NtOpenProcess(&mut handle)",
         "TerminateProcess(handle, 1)",
         "libc::kill(pid, 9)",
+        "kill(pid, SIGTERM)",
+        "ToolHelp::Toolhelp32ReadProcessMemory(pid, a, b, n, r)",
     ] {
         let source = format!("fn f() {{ unsafe {{ {call} }}; }}");
         assert_eq!(scan(&source).violations.len(), 1, "{call}");

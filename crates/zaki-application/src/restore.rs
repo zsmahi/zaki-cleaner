@@ -6,11 +6,11 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ElementStatus, Failure, Planned, Record, RootVar, Seen, TargetIdentity, is_within,
+    ElementStatus, Failure, Planned, Record, RootVar, RuleId, Seen, TargetIdentity, is_within,
 };
 
 use crate::command::{ExecutionRefused, Opened, Reconciled, open_execution, select};
-use crate::ports::{Environment, Journal, Quarantine, QuarantineStore, RootCheck};
+use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
 
 /// Issue de la restauration d'un élément.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,7 @@ pub enum RestoreResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoredItem {
     pub item: u64,
+    pub rule_id: RuleId,
     pub origin: PathBuf,
     /// Chemin complet en quarantaine.
     pub in_quarantine: PathBuf,
@@ -87,6 +88,7 @@ pub fn restore<Q: Quarantine>(
     items: Option<&[u64]>,
     env: &impl Environment,
     quarantine: &Q,
+    progress: Progress,
 ) -> Result<RestoreReport, ExecutionRefused> {
     let Opened {
         _locked, // lié en premier, donc rendu en dernier
@@ -102,6 +104,7 @@ pub fn restore<Q: Quarantine>(
         explicit: items.is_some(),
         stopped: None,
     };
+    let total = selected.len();
     for state in selected {
         let planned = &state.planned;
         let result = if report.stopped.is_some() {
@@ -128,10 +131,12 @@ pub fn restore<Q: Quarantine>(
         };
         report.items.push(RestoredItem {
             item: planned.item,
+            rule_id: planned.rule_id.clone(),
             origin: planned.origin.clone(),
             in_quarantine: opened.store.path_in_quarantine(planned.item),
             result,
         });
+        progress(report.items.len(), total);
     }
     Ok(report)
 }

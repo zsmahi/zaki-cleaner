@@ -9,5 +9,5 @@ root = "pip_http"
 min_age_days = 7
 risk = "low"
 action = "quarantine"
-explanation = "Téléchargements gardés par pip depuis au moins 7 jours. pip les refait au besoin ; hors ligne, une installation peut échouer."
+explanation = "Téléchargements gardés par pip depuis au moins 7 jours. L'âge compte depuis le téléchargement : des fichiers utilisés récemment peuvent être pris. pip les refait au besoin ; hors ligne, une installation peut échouer."
 used_by = ["pip.exe", "python.exe", "pythonw.exe", "py.exe"]

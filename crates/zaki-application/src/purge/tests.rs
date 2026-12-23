@@ -22,7 +22,7 @@ fn prepare<'a>(
 
 fn approve_and_purge(mut prepared: Prepared) -> PurgeReport {
     let approved = prepared.plan.take().unwrap().approve();
-    purge(prepared, approved)
+    purge(prepared, approved, &mut |_, _| {})
 }
 
 fn run(quarantine: &FakeQuarantine) -> PurgeReport {
@@ -136,7 +136,7 @@ fn changed_after_display_is_ignored() {
 
     // Toujours restaurable.
     let env = FakeEnv { now: now() };
-    let restored = restore("1", Some(&[1]), &env, &&quarantine).unwrap();
+    let restored = restore("1", Some(&[1]), &env, &&quarantine, &mut |_, _| {}).unwrap();
     assert!(!restored.has_failure());
 }
 
@@ -462,7 +462,7 @@ fn named_element_not_in_quarantine_is_a_failure() {
     let log = Log::default();
     let (quarantine, disk) = three(&log);
     let env = FakeEnv { now: now() };
-    restore("1", Some(&[0]), &env, &&quarantine).unwrap();
+    restore("1", Some(&[0]), &env, &&quarantine, &mut |_, _| {}).unwrap();
     let prepared = prepare(&&quarantine, Some(&[0])).unwrap();
     assert_eq!(
         excluded(&prepared),
@@ -533,9 +533,20 @@ fn stale_approval_writes_and_destroys_nothing() {
     let mut shown = prepare(&&quarantine, None).unwrap();
     let approved = shown.plan.take().unwrap().approve();
     drop(shown);
-    restore("1", Some(&[0]), &FakeEnv { now: now() }, &&quarantine).unwrap();
+    restore(
+        "1",
+        Some(&[0]),
+        &FakeEnv { now: now() },
+        &&quarantine,
+        &mut |_, _| {},
+    )
+    .unwrap();
     let before = records(&quarantine);
-    let report = purge(prepare(&&quarantine, None).unwrap(), approved);
+    let report = purge(
+        prepare(&&quarantine, None).unwrap(),
+        approved,
+        &mut |_, _| {},
+    );
     assert_eq!(results(&report), vec![PurgeResult::NotStarted; 3]);
     assert!(report.has_failure());
     assert_eq!(records(&quarantine), before);
@@ -557,7 +568,11 @@ fn approval_of_another_execution_destroys_nothing() {
     let mut shown = prepare_purge("2", None, &env, &&quarantine).unwrap();
     let approved = shown.plan.take().unwrap().approve();
     drop(shown);
-    let report = purge(prepare(&&quarantine, None).unwrap(), approved);
+    let report = purge(
+        prepare(&&quarantine, None).unwrap(),
+        approved,
+        &mut |_, _| {},
+    );
     assert_eq!(results(&report), vec![PurgeResult::NotStarted; 3]);
     assert!(report.has_failure());
     assert_eq!(disk.borrow().quarantine.len(), 3);
