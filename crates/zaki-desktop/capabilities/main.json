@@ -9,6 +9,10 @@
     "allow-progress",
     "allow-stop",
     "allow-total",
-    "allow-files"
+    "allow-files",
+    "allow-freeze",
+    "allow-abandon",
+    "allow-set-aside",
+    "allow-moved"
   ]
 }

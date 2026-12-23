@@ -277,6 +277,9 @@ Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le ra
 - Le bouton approuve le plan figé, tenu en mémoire côté Rust (ADR 0001). La page n'envoie qu'un identifiant à usage unique, jamais un chemin ni une liste.
 - Une touche maintenue ou répétée depuis l'écran précédent est ignorée.
 - L'écran dit que la place n'est libérée qu'à la suppression.
+- Pendant le déplacement, l'avancement est celui du moteur, et la fenêtre ne se ferme pas : elle dit qu'elle pourra être fermée à la fin. Le rapport s'affiche ensuite, pour qu'un échec soit vu.
+- Le rapport dit ce qui est de côté, puis chaque raison pour laquelle un fichier est resté, avec leur nombre et leur liste. Un seul fichier resté, ou un arrêt, et le titre dit « Mise de côté incomplète ».
+- Après un déplacement, l'examen ne vaut plus : le nettoyage repart de l'accueil.
 - Un programme ouvert qui utilise un cache est annoncé sur sa ligne, sans refuser, comme en ligne de commande.
 
 ### Supprimer définitivement

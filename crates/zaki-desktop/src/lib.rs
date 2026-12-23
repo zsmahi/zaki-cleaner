@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod files;
+mod report;
 mod session;
 pub mod words;
 
@@ -11,7 +12,10 @@ use session::{Engine, Session};
 
 use std::path::Path;
 
-use tauri::{App, Builder, Context, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    App, Builder, Context, Manager, RunEvent, Runtime, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
+};
 use zaki_infra::{StdFileSystem, SystemEnvironment};
 
 /// Ce que la page affiche en permanence : « Démonstration : fichiers d'exemple ».
@@ -37,6 +41,12 @@ pub fn is_page(url: &tauri::Url) -> bool {
     url.as_str().starts_with(page)
 }
 
+/// La fermeture demandée : fausse au milieu d'un déplacement, que la page annonce alors.
+/// Vraie, plus aucun déplacement ne commence.
+pub fn may_close<R: Runtime>(app: &impl Manager<R>) -> bool {
+    app.state::<Session>().may_close()
+}
+
 /// L'application sans sa fenêtre : commandes, état et refus de quitter la page.
 pub fn build<R: Runtime>(
     builder: Builder<R>,
@@ -50,6 +60,13 @@ pub fn build<R: Runtime>(
         .plugin(stay_on_page)
         .manage(Notice(notice_text.map(str::to_owned)))
         .manage(Session::new(engine))
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && !may_close(window)
+            {
+                api.prevent_close();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             notice,
             session::home,
@@ -57,7 +74,11 @@ pub fn build<R: Runtime>(
             session::progress,
             session::stop,
             session::total,
-            session::files
+            session::files,
+            session::freeze,
+            session::abandon,
+            session::set_aside,
+            session::moved
         ])
         .build(context())
 }
@@ -93,6 +114,13 @@ fn show(
 ) -> tauri::Result<()> {
     let app = build(Builder::default(), engine, notice)?;
     open_window(&app, data)?;
-    app.run_return(|_, _| {});
+    // macOS quitte l'application sans fermer d'abord la fenêtre.
+    app.run_return(|app, event| {
+        if let RunEvent::ExitRequested { api, .. } = event
+            && !may_close(app)
+        {
+            api.prevent_exit();
+        }
+    });
     Ok(())
 }

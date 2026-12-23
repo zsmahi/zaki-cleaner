@@ -41,7 +41,17 @@ fn our_commands_need_a_permission() {
     assert_eq!(bench.call("notice", json!({})), Ok(json!(null)));
     let other = bench.other_window();
     for cmd in [
-        "notice", "home", "analyse", "progress", "stop", "total", "files",
+        "notice",
+        "home",
+        "analyse",
+        "progress",
+        "stop",
+        "total",
+        "files",
+        "freeze",
+        "abandon",
+        "set_aside",
+        "moved",
     ] {
         let refused = support::call(&other, cmd, json!({})).unwrap_err();
         assert!(

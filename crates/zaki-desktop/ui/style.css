@@ -512,6 +512,47 @@ summary {
   border-bottom: 1px solid var(--color-line);
 }
 
+/* Confirmation : les cartes sans leur case. */
+#confirm .row {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+}
+
+footer .second,
+footer .main {
+  margin-block: 12px 0;
+}
+
+footer .link {
+  margin-top: 12px;
+}
+
+/* Déplacement */
+progress {
+  width: 320px;
+  height: 8px;
+  margin: 24px 0 12px;
+  accent-color: var(--color-accent);
+}
+
+#closing {
+  min-height: 20px;
+  margin-top: 16px;
+}
+
+/* Rapport */
+#report-reasons {
+  padding: 0;
+  list-style: none;
+}
+
+#report-reasons li {
+  margin-top: 12px;
+}
+
+#finish {
+  min-width: 160px;
+}
+
 /* Un fichier : nom et taille, dossier dessous. */
 #list li {
   display: grid;

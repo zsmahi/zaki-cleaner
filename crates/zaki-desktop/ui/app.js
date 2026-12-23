@@ -10,10 +10,15 @@ const unchecked = new Set();
 let latest = 0;
 /** Examens affichés : plus récents que la réponse de l'accueil, ils la remplacent. */
 let exams = 0;
-/** L'écran où en est le nettoyage, gardé pendant que « Mis de côté » est affiché. */
-let cleaning = "home";
+/** Où en est chaque entrée de la navigation, gardé pendant que l'autre est affichée. */
+const place = { cleaning: "home", aside: "aside" };
+let here = "cleaning";
+/** Le plan montré par l'écran de confirmation. Quitter l'écran l'abandonne. */
+let frozen = null;
 
-const SCREENS = ["home", "working", "refused", "exam", "aside", "files"];
+const SCREENS = [
+  "home", "working", "refused", "exam", "confirm", "moving", "report", "aside", "files",
+];
 
 /** Icônes de Windows (Segoe Fluent Icons), par catégorie. */
 const ICONS = {
@@ -33,17 +38,25 @@ function text(element, value) {
 
 function show(screen) {
   for (const id of SCREENS) $(id).hidden = id !== screen;
-  for (const [id, here] of [["to-cleaning", screen !== "aside"], ["to-aside", screen === "aside"]]) {
-    if (here) $(id).setAttribute("aria-current", "page");
+  for (const [id, track] of [["to-cleaning", "cleaning"], ["to-aside", "aside"]]) {
+    $(id).disabled = screen === "moving";
+    if (track === here) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
   $(screen).querySelector(screen === "home" ? "#analyse" : "h1").focus();
 }
 
-/** Le nettoyage avance. Il ne quitte pas « Mis de côté » à la place de l'utilisateur. */
-function reach(screen) {
-  cleaning = screen;
-  if ($("aside").hidden) show(screen);
+/** L'utilisateur change d'entrée. */
+function go(track) {
+  abandon();
+  here = track;
+  show(place[track]);
+}
+
+/** Une entrée avance. Elle ne prend pas la place de l'autre. */
+function reach(screen, track = "cleaning") {
+  place[track] = screen;
+  if (here === track) show(screen);
 }
 
 function list(element, lines) {
@@ -59,8 +72,13 @@ function list(element, lines) {
 /** L'accueil : rien n'est analysé avant « Analyser ». */
 async function home() {
   latest++;
-  const before = exams;
   reach("home");
+  await refresh();
+}
+
+/** Le disque et ce qui est de côté. */
+async function refresh() {
+  const before = exams;
   const { aside, attention, message, disk } = await invoke("home").catch(() => ({
     message: "Les fichiers déjà mis de côté n’ont pas pu être lus.",
   }));
@@ -116,15 +134,130 @@ async function analyse() {
   if (mine !== latest) return;
   if (result.state === "exam") await fill(result);
   if (mine !== latest) return;
-  if (result.state === "refused") {
-    $("message").textContent = result.message;
-    list($("reasons"), result.details);
+  if (result.state === "refused") refuse("L’analyse n’a pas abouti", result);
+  else reach(result.state);
+}
+
+function refuse(title, { message, details }) {
+  $("refused-title").textContent = title;
+  $("message").textContent = message;
+  list($("reasons"), details);
+  reach("refused");
+}
+
+/** Fige les cartes cochées et montre ce qui sera déplacé. Rien ne bouge encore. */
+async function confirm() {
+  $("go").disabled = true;
+  const plan = await invoke("freeze", { rules: checked() });
+  $("go").disabled = false;
+  // Une autre entrée a été choisie entre-temps : rien n'est confirmé.
+  if (here !== "cleaning" || $("exam").hidden) {
+    if (plan.id) invoke("abandon", { id: plan.id });
+    return;
   }
-  reach(result.state);
+  if (plan.state === "refused") return refuse("Rien n’a été mis de côté", plan);
+  frozen = plan.id;
+  $("confirm-title").textContent = `Mettre de côté ${plan.files}\u{a0}?`;
+  $("confirm-size").textContent = plan.atLeast ? `${plan.size} au moins` : plan.size;
+  $("confirm-rows").replaceChildren(
+    ...plan.rows.map((data) => {
+      const element = card(data);
+      element.querySelector("input").remove();
+      return element;
+    }),
+  );
+  $("confirm-see").textContent = plan.count > 1 ? `Voir les ${plan.files}` : "Voir le fichier";
+  reach("confirm");
+}
+
+function abandon() {
+  if (frozen === null) return;
+  invoke("abandon", { id: frozen });
+  frozen = null;
+  place.cleaning = "exam";
+}
+
+const LEFT = "La place n’est pas encore libérée : elle le sera à la suppression.";
+
+async function setAside() {
+  const id = frozen;
+  if (id === null) return;
+  frozen = null;
+  const report = await operate("Mise de côté en cours…", "set_aside", { id });
+  if (report.state === "refused") refuse("Rien n’a été mis de côté", report);
+  else tell(report, "cleaning", LEFT);
+}
+
+/** Un déplacement, de son écran d'avancement à son compte rendu. */
+async function operate(title, command, args) {
+  latest++; // une analyse en cours est arrêtée par Rust
+  $("moving-title").textContent = title;
+  $("moving-count").textContent = $("closing").textContent = "";
+  $("moving-bar").removeAttribute("value");
+  show("moving");
+  const timer = setInterval(async () => {
+    const { done, total, closing } = await invoke("moved");
+    if (total) {
+      $("moving-bar").max = total;
+      $("moving-bar").value = done;
+      $("moving-count").textContent = `${number(done)} sur ${number(total)}`;
+    }
+    const wait = "La fenêtre pourra être fermée à la fin.";
+    if (closing && !$("closing").textContent) $("closing").textContent = wait;
+  }, 100);
+  try {
+    return await invoke(command, args);
+  } catch {
+    // Jamais « rien n'a bougé » sans le savoir.
+    return {
+      state: "report",
+      title: "Le déplacement s’est interrompu",
+      stopped: "Regardez dans « Mis de côté » ce qui a été déplacé.",
+      reasons: [],
+    };
+  } finally {
+    clearInterval(timer);
+    await refresh();
+  }
+}
+
+/** Le compte rendu, sous l'entrée `track`. */
+function tell(report, track, space) {
+  $("report-title").textContent = report.title;
+  text($("report-size"), report.size);
+  text($("report-done"), report.done && `${report.done}.`);
+  text($("report-space"), report.size && space);
+  $("report-stopped").hidden = !report.stopped;
+  $("report-stopped").lastElementChild.textContent = report.stopped ?? "";
+  $("report-reasons").replaceChildren(
+    ...report.reasons.map((reason) => {
+      const element = $("reason").content.cloneNode(true);
+      element.querySelector(".icon").hidden = !reason.problem;
+      element.querySelector("li").lastElementChild.textContent = reason.text;
+      return element;
+    }),
+  );
+  const { others } = report;
+  text($("report-see"), others && (others > 1 ? `Voir ces ${number(others)} fichiers` : "Voir ce fichier"));
+  reach("report", track);
+}
+
+/** Une carte, avec une case que l'appelant règle ou retire. */
+function card(data) {
+  const element = $("row").content.cloneNode(true);
+  const find = (selector) => element.querySelector(selector);
+  find(".row").dataset.rule = data.available ? data.rule : "";
+  find(".icon").textContent = ICONS[data.rule] ?? "";
+  find("label").textContent = data.name;
+  text(find(".phrase"), data.phrase);
+  find(".alert").hidden = !data.alert;
+  find(".alert :last-child").textContent = data.alert ?? "";
+  find(".size").textContent = data.size ? (data.atLeast ? `${data.size} au moins` : data.size) : "";
+  return element;
 }
 
 function row(data) {
-  const element = $("row").content.cloneNode(true);
+  const element = card(data);
   const find = (selector) => element.querySelector(selector);
   const box = find("input");
   box.id = `rule-${data.rule}`;
@@ -138,14 +271,7 @@ function row(data) {
   });
   find(".about").id = `about-${data.rule}`;
   box.setAttribute("aria-describedby", `about-${data.rule}`);
-  find(".row").dataset.rule = data.available ? data.rule : "";
-  find(".icon").textContent = ICONS[data.rule] ?? "";
-  find("label").textContent = data.name;
   find("label").htmlFor = box.id;
-  text(find(".phrase"), data.phrase);
-  find(".alert").hidden = !data.alert;
-  find(".alert :last-child").textContent = data.alert ?? "";
-  find(".size").textContent = data.size ? (data.atLeast ? `${data.size} au moins` : data.size) : "";
   return element;
 }
 
@@ -185,13 +311,14 @@ async function total() {
   bar(sum.parts);
   $("see").textContent = sum.count > 1 ? `Voir les ${sum.files}` : `Voir le fichier`;
   $("see").hidden = sum.count === 0;
+  $("go").disabled = sum.count === 0;
 }
 
 /** La liste affichée : ce qui la désigne, et le bouton qui l'a ouverte. */
 let listed;
 
 async function openList(title, what) {
-  listed = { what, from: cleaning, opener: document.activeElement };
+  listed = { what, opener: document.activeElement };
   $("list-title").textContent = title;
   $("list").replaceChildren();
   $("shown").textContent = "";
@@ -228,7 +355,7 @@ function file(data) {
 
 /** Une bande par carte cochée, dans le même ordre, large comme sa part du total. */
 function bar(parts) {
-  const cards = [...document.querySelectorAll(".row")].filter((card) => parts[card.dataset.rule]);
+  const cards = [...document.querySelectorAll("#rows .row")].filter((card) => parts[card.dataset.rule]);
   $("bar").replaceChildren(
     ...cards.map((card) => {
       const band = document.createElement("span");
@@ -254,15 +381,31 @@ $("stop").addEventListener("click", () => {
 for (const button of document.querySelectorAll(".again")) button.addEventListener("click", analyse);
 
 $("see").addEventListener("click", () => openList("Fichiers à mettre de côté", { rules: checked() }));
+$("confirm-see").addEventListener("click", () => openList("Fichiers à mettre de côté", { plan: frozen }));
+$("report-see").addEventListener("click", () => openList("À vérifier", {}));
 $("next").addEventListener("click", more);
 $("back").addEventListener("click", () => {
-  show(listed.from);
+  show(place[here]);
   listed.opener.focus();
 });
 
 $("analyse").addEventListener("click", analyse);
-$("to-cleaning").addEventListener("click", () => show(cleaning));
-$("to-aside").addEventListener("click", () => show("aside"));
+$("go").addEventListener("click", confirm);
+$("cancel").addEventListener("click", () => {
+  abandon();
+  show("exam");
+  $("go").focus();
+});
+// Le second clic d'un double-clic sur « Continuer » n'approuve rien.
+$("move").addEventListener("click", (event) => {
+  if (event.detail < 2) setAside();
+});
+$("finish").addEventListener("click", () => {
+  place[here] = here === "aside" ? "aside" : "home";
+  show(place[here]);
+});
+$("to-cleaning").addEventListener("click", () => go("cleaning"));
+$("to-aside").addEventListener("click", () => go("aside"));
 
 invoke("notice").then((value) => text($("notice"), value));
 // Page rechargée pendant une analyse : elle s'arrête, au lieu de continuer sans être vue.

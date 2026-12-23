@@ -44,6 +44,11 @@ impl Bench {
         call(&self.window, cmd, args)
     }
 
+    /// L'utilisateur ferme la fenêtre : vrai si elle peut se fermer.
+    pub fn may_close(&self) -> bool {
+        zaki_desktop::may_close(&self.app)
+    }
+
     /// Une fenêtre sans permission.
     pub fn other_window(&self) -> WebviewWindow<MockRuntime> {
         WebviewWindowBuilder::new(&self.app, "other", WebviewUrl::default())

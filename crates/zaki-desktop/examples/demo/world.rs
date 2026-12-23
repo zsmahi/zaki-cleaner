@@ -27,6 +27,8 @@ pub struct DemoEnvironment {
     pub caches: CacheRoots,
     /// Programmes que la démonstration dit ouverts. Jamais ceux du système.
     pub processes: Vec<String>,
+    /// Attente à chaque fichier déplacé, le temps de voir l'avancement.
+    pub pause: Duration,
     /// Écart avec l'heure du système, en jours.
     clock: i64,
 }
@@ -55,6 +57,7 @@ impl Environment for DemoEnvironment {
     }
     /// Les vrais dossiers protégés, en plus : la démonstration n'y touche pas non plus.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+        std::thread::sleep(self.pause);
         SystemEnvironment::new().protected_paths()
     }
     fn now(&self) -> SystemTime {
@@ -102,6 +105,7 @@ pub fn create(base: &Path, unit: usize) -> io::Result<DemoEnvironment> {
         home,
         caches: CacheRoots::default(),
         processes: vec!["explorer.exe".into(), "Code.exe".into()],
+        pause: Duration::ZERO,
         clock: today - i64::from(SET_ASIDE),
     };
     for index in 0..18 {

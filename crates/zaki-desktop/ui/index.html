@@ -58,7 +58,7 @@
     </main>
 
     <main id="refused" class="zone" hidden>
-      <h1 tabindex="-1">L’analyse n’a pas abouti</h1>
+      <h1 id="refused-title" tabindex="-1"></h1>
       <p id="message"></p>
       <ul id="reasons" class="files"></ul>
       <button type="button" class="second again">Recommencer</button>
@@ -72,7 +72,7 @@
           <span class="unseen">à mettre de côté</span>
           <span id="least" class="muted" hidden>au minimum</span>
         </p>
-        <button type="button" id="go" class="main" disabled>Continuer</button>
+        <button type="button" id="go" class="main">Continuer</button>
         <div id="bar" aria-hidden="true"></div>
       </header>
       <div class="zone">
@@ -94,6 +94,57 @@
         <button type="button" class="link again">Analyser à nouveau</button>
       </footer>
     </main>
+
+    <main id="confirm" class="screen" hidden>
+      <header class="zone">
+        <h1 id="confirm-title" tabindex="-1"></h1>
+        <p id="confirm-size" class="big"></p>
+      </header>
+      <div class="zone">
+        <div id="confirm-rows"></div>
+      </div>
+      <footer class="zone">
+        <p>Ces fichiers seront déplacés, pas supprimés : vous pourrez les remettre en place.</p>
+        <p class="muted">La place ne sera libérée qu’à la suppression.</p>
+        <button type="button" id="move" class="main">Mettre de côté</button>
+        <button type="button" id="cancel" class="second">Retour</button>
+        <button type="button" id="confirm-see" class="link"></button>
+      </footer>
+    </main>
+
+    <main id="moving" class="zone center" hidden>
+      <h1 id="moving-title" tabindex="-1"></h1>
+      <progress id="moving-bar" aria-labelledby="moving-title"></progress>
+      <p id="moving-count" class="muted"></p>
+      <p id="closing" role="status"></p>
+    </main>
+
+    <main id="report" class="screen" hidden>
+      <header class="zone">
+        <h1 id="report-title" tabindex="-1"></h1>
+        <p id="report-size" class="big"></p>
+      </header>
+      <div class="zone">
+        <p id="report-done"></p>
+        <p id="report-space" class="muted"></p>
+        <p id="report-stopped" class="alert" hidden>
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span></span>
+        </p>
+        <ul id="report-reasons"></ul>
+      </div>
+      <footer class="zone">
+        <button type="button" id="finish" class="main">Terminer</button>
+        <button type="button" id="report-see" class="link" hidden></button>
+      </footer>
+    </main>
+
+    <template id="reason">
+      <li class="alert">
+        <span class="icon" aria-hidden="true">&#xe7ba;</span>
+        <span></span>
+      </li>
+    </template>
 
     <main id="aside" class="zone" hidden>
       <h1 tabindex="-1">Mis de côté</h1>

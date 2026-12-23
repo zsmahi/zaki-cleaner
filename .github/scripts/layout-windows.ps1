@@ -89,13 +89,22 @@ $worst = @'
 $longList = @'
 (() => {
   document.getElementById("list-title").textContent = "Fichiers à mettre de côté";
-  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place : il reste de côté." };
+  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place. Il reste de côté." };
   document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }));
   document.getElementById("shown").textContent = "200 sur 1 394";
   document.getElementById("next").hidden = false;
   show("files");
   if (document.querySelector("#list b")) throw new Error("un nom de fichier a été lu comme du HTML");
 })()
+'@
+
+# Le rapport le plus chargé.
+$longReport = @'
+tell({
+  title: "Mise de côté incomplète", size: "1023\u00a0Mo au moins", done: "1\u00a0393\u00a0fichiers mis de côté", others: 1234,
+  stopped: "Tout s'est arrêté : accès refusé (os error 5). La suite n'a pas été traitée.",
+  reasons: [{ text: "3\u00a0fichiers : un programme l'utilise. Il reste à sa place.", problem: true }, { text: "1\u00a0fichier : à vérifier à la main : C:\\" + "dossier-sans-espace".repeat(12), problem: false }],
+}, "cleaning", LEFT)
 '@
 
 # Tout texte et tout bouton visibles tiennent dans leur zone, sans défilement de côté ;
@@ -229,8 +238,8 @@ try {
     # « Analyser » pressé avant la réponse de l'accueil : « Mis de côté » n'est pas dit vide.
     [void] (Read-Page "held(null, false, null); void home(); document.getElementById('analyse').click(); document.getElementById('to-aside').click()")
     Wait-Page "document.getElementById('kept').checkVisibility()" 'les fichiers mis de côté, pendant l''analyse'
-    if (Read-Page "cleaning !== 'working' || document.getElementById('empty').checkVisibility()") { throw '« Mis de côté » est dit vide à tort.' }
-    Wait-Page "document.getElementById('total').textContent !== '' && cleaning === 'exam'" 'la fin de l''analyse'
+    if (Read-Page "place.cleaning !== 'working' || document.getElementById('empty').checkVisibility()") { throw '« Mis de côté » est dit vide à tort.' }
+    Wait-Page "document.getElementById('total').textContent !== '' && place.cleaning === 'exam'" 'la fin de l''analyse'
     if (-not (Read-Page "document.getElementById('aside').checkVisibility() && !document.getElementById('exam').checkVisibility()")) { throw 'L''analyse a remplacé « Mis de côté ».' }
     [void] (Read-Page "document.getElementById('to-cleaning').click()")
     Wait-Page "document.getElementById('exam').checkVisibility()" "l'écran Examen"
@@ -253,6 +262,20 @@ try {
     if (-not (Read-Page "document.getElementById('exam').checkVisibility() && document.activeElement.id === 'see'")) { throw 'La liste ne ramène pas à l''examen.' }
     Write-Host "Liste complète : $count fichiers."
 
+    # Entrée maintenue sur « Continuer » : la confirmation s'ouvre, et rien n'est approuvé.
+    [void] (Read-Page "document.getElementById('go').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('confirm').checkVisibility()" 'la confirmation'
+    foreach ($i in 1..5) { Send-Enter -Held }
+    [void] (Read-Page "document.getElementById('move').focus()")
+    foreach ($i in 1..5) { Send-Enter -Held }
+    Start-Sleep -Milliseconds 500
+    if (-not (Read-Page "document.getElementById('confirm').checkVisibility() && frozen !== null")) { throw 'Entrée maintenue a approuvé le plan.' }
+    [void] (Read-Page "document.getElementById('to-aside').click()")
+    if (Read-Page "frozen !== null || place.cleaning !== 'exam'") { throw 'Quitter la confirmation n''abandonne pas le plan.' }
+    [void] (Read-Page "document.getElementById('to-cleaning').click()")
+    Write-Host 'Confirmation : Entrée maintenue ignorée, quitter abandonne.'
+
     # Une fenêtre de 1044 x 657 laisse 1028 x 618 à la page. À 150 %, ces mesures sont
     # celles d'avant l'agrandissement, ou les points de l'écran : 1012 x 600 / 1,5.
     $sizes = @(
@@ -261,9 +284,11 @@ try {
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
     )
     # Boutons par écran, avec les deux de la navigation.
-    foreach ($screen in 'exam', 'worst', 'files', 'home', 'aside', 'working', 'refused') {
+    foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'working', 'refused') {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
         elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
+        elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
+        elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; show('moving')") }
         elseif ($screen -ne 'exam') { [void] (Read-Page "show('$screen')") }
         foreach ($size in $sizes) {
             foreach ($theme in 'light', 'dark') {
@@ -279,12 +304,26 @@ try {
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                 if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; files = 4; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
+                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
         }
     }
+
+    # Une vraie mise de côté, et la fermeture demandée au milieu : la fenêtre attend et le dit.
+    [void] (Invoke-Page 'Emulation.clearDeviceMetricsOverride')
+    [void] (Read-Page "go('cleaning'); show('exam'); document.getElementById('go').click()")
+    Wait-Page "document.getElementById('confirm').checkVisibility()" 'la confirmation'
+    [void] (Read-Page "document.getElementById('move').click()")
+    Wait-Page "/^[1-9]/.test(document.getElementById('moving-count').textContent)" 'l''avancement du déplacement'
+    [void] $process.CloseMainWindow()
+    Wait-Page "document.getElementById('closing').textContent !== ''" 'l''annonce que la fenêtre attend'
+    Wait-Page "document.getElementById('report').checkVisibility()" 'le rapport'
+    if ($process.HasExited) { throw 'La fenêtre s''est fermée au milieu du déplacement.' }
+    $title = Read-Page "document.getElementById('report-title').textContent"
+    if ($title -notmatch "^$count.fichiers mis de côté$") { throw "Rapport inattendu : $title." }
+    Write-Host "Fermeture demandée pendant le déplacement : attendue. $title."
 
     if (-not $process.CloseMainWindow()) { throw 'La fenêtre refuse de se fermer.' }
     if (-not $process.WaitForExit(20000)) { throw 'La démonstration tourne encore après la fermeture.' }

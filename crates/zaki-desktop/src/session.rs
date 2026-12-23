@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use tauri::State;
@@ -15,18 +15,19 @@ use zaki_application::text::{
     self, Tally, display_path, issue_label, screen_size, unavailable, visible,
 };
 use zaki_application::{
-    Environment, FileSystem, IssueKind, Listing, Processes, QuarantineUnavailable, ScanIssue,
-    ScanReport, SkipReason, ToolsInUse, list, prepare, quarantine_volume, rules_for, scan_while,
-    tools_in_use,
+    Environment, FileSystem, IssueKind, Listing, Processes, Progress, QuarantineUnavailable,
+    Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list, prepare,
+    quarantine_volume, rules_for, scan_while, tools_in_use,
 };
-use zaki_domain::{ElementStatus, Finding, PlanRefusal, Rule};
+use zaki_domain::{CleaningPlan, ElementStatus, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
 
 use crate::files::{Shown, page};
+use crate::report::{self, Noted, Report, Verb};
 use crate::words::{Words, words};
 
 /// Problèmes détaillés au plus ; les autres sont comptés.
-const DETAILS: usize = 50;
+pub const DETAILS: usize = 50;
 
 /// Appelé avec le nom de la règle et le nombre de fichiers vus ; `Break` arrête.
 pub type Watch<'a> = &'a mut dyn FnMut(&str, usize) -> ControlFlow<()>;
@@ -37,6 +38,10 @@ pub trait Engine: Send + Sync {
     fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>>;
     /// Ce qui est déjà de côté, sans rien analyser.
     fn set_aside(&self) -> Result<SetAside, Refusal>;
+    /// Les lignes d'un plan figé, programmes ouverts relus à l'instant.
+    fn rows(&self, plan: &CleaningPlan) -> Vec<Value>;
+    /// Met de côté un plan que l'utilisateur vient d'approuver.
+    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
     /// Le disque du dossier personnel. `null` : illisible, donc aucun chiffre.
     fn disk(&self) -> Value;
 }
@@ -50,6 +55,8 @@ pub struct SetAside {
 
 /// Ce que l'analyse a trouvé et que la fenêtre montre.
 pub struct Exam {
+    /// Avant l'analyse.
+    at: SystemTime,
     /// Le texte pour la page.
     view: Value,
     /// Les fichiers du plan, dans son ordre.
@@ -58,6 +65,15 @@ pub struct Exam {
     tallies: BTreeMap<String, Tally>,
     /// Un problème touche des fichiers déjà mis de côté.
     attention: bool,
+    /// Le plan montré par l'écran de confirmation. Oublié avec l'examen.
+    frozen: Option<Frozen>,
+}
+
+/// Un plan montré, en attente du bouton : `id` ne sert qu'une fois.
+pub struct Frozen {
+    id: u64,
+    plan: CleaningPlan,
+    scanned_at: SystemTime,
 }
 
 /// Aucun plan possible : pourquoi, et le détail.
@@ -81,10 +97,11 @@ where
             // Un test interdit une règle intégrée invalide.
             Err(_) => return Some(Err(Refusal::because("Une règle intégrée est invalide."))),
         };
+        let at = env.now();
         let report = scan_while(&rules, env, fs, &mut |rule, seen| {
             watch(words(&rule.id).map_or(&rule.id.0, |words| words.name), seen)
         })?;
-        Some(self.examine(&rules, &report))
+        Some(self.examine(&rules, &report, at))
     }
 
     fn set_aside(&self) -> Result<SetAside, Refusal> {
@@ -102,6 +119,61 @@ where
             view: aside(&listing),
             attention: listing.has_failure(),
         })
+    }
+
+    fn rows(&self, plan: &CleaningPlan) -> Vec<Value> {
+        let env = &self.0;
+        let tallies = tallied(plan.entries());
+        let rules = rules_for(env.platform()).unwrap_or_default();
+        let running = tools_in_use(
+            rules.iter().filter(|rule| tallies.contains_key(&rule.id.0)),
+            env,
+        );
+        let row = |rule: &Rule| Some(offered(rule, tallies.get(&rule.id.0)?, &running));
+        rules.iter().filter_map(row).collect()
+    }
+
+    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal> {
+        let env = &self.0;
+        let rules = rules_for(env.platform())
+            .map_err(|_| Refusal::because("Une règle intégrée est invalide."))?;
+        let shown = frozen.plan.entries().to_vec();
+        let done = clean(
+            frozen.plan.approve(),
+            &rules,
+            env,
+            &FsQuarantine,
+            frozen.scanned_at,
+            progress,
+        )
+        .map_err(|error| Refusal::from(&error))?;
+        let mut moved = Tally::default();
+        let mut others = Vec::new();
+        // Un résultat par fichier du plan, dans le même ordre.
+        for (finding, (_, result)) in shown.iter().zip(&done.report.items) {
+            let (aside, note) = report::set_aside(result);
+            if aside {
+                add(&mut moved, finding);
+            }
+            others.extend(note.map(|note| Noted {
+                path: finding.path.clone(),
+                size: finding.identity.size,
+                note,
+                problem: !aside,
+            }));
+        }
+        let verb = Verb {
+            done: "mis de côté",
+            incomplete: "Mise de côté incomplète",
+        };
+        Ok(Report::new(
+            &verb,
+            moved.count,
+            Some(at_least(&moved)),
+            others,
+            done.report.stopped.as_deref(),
+            done.reconciled.iter().any(Reconciled::needs_attention),
+        ))
     }
 
     fn disk(&self) -> Value {
@@ -133,7 +205,12 @@ fn disk_name(path: &Path) -> String {
 }
 
 impl<E: Environment + Processes, F> Desk<E, F> {
-    fn examine(&self, rules: &[Rule], report: &ScanReport) -> Result<Exam, Refusal> {
+    fn examine(
+        &self,
+        rules: &[Rule],
+        report: &ScanReport,
+        at: SystemTime,
+    ) -> Result<Exam, Refusal> {
         let env = &self.0;
         if report.has_refused_root() {
             let mut refusal = Refusal::because("Un dossier à analyser n'est pas celui attendu.");
@@ -155,11 +232,7 @@ impl<E: Environment + Processes, F> Desk<E, F> {
                 ));
             }
         };
-        let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
-        for finding in &planned {
-            let tally = tallies.entry(finding.rule_id.0.clone()).or_default();
-            tally.add(finding.identity.size, finding.link_count, finding.allocated);
-        }
+        let tallies = tallied(&planned);
         let shown = rules.iter().filter(|rule| tallies.contains_key(&rule.id.0));
         let running = tools_in_use(shown, env);
         let rows: Vec<Value> = rules
@@ -184,15 +257,45 @@ impl<E: Environment + Processes, F> Desk<E, F> {
             "aside": aside(&listing),
         });
         Ok(Exam {
+            at,
             view,
             planned,
             tallies,
             attention: listing.has_failure(),
+            frozen: None,
         })
     }
 }
 
+fn tallied(findings: &[Finding]) -> BTreeMap<String, Tally> {
+    let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
+    for finding in findings {
+        add(
+            tallies.entry(finding.rule_id.0.clone()).or_default(),
+            finding,
+        );
+    }
+    tallies
+}
+
+fn add(tally: &mut Tally, finding: &Finding) {
+    tally.add(finding.identity.size, finding.link_count, finding.allocated);
+}
+
+fn at_least(tally: &Tally) -> String {
+    let size = screen_size(tally.space);
+    if tally.at_least {
+        format!("{size} au moins")
+    } else {
+        size
+    }
+}
+
 impl Refusal {
+    fn view(&self) -> Value {
+        json!({ "state": "refused", "message": self.message, "details": self.details })
+    }
+
     fn because(message: &str) -> Self {
         Self {
             message: format!("{message} Aucun fichier n'a été déplacé."),
@@ -282,7 +385,7 @@ fn details(issues: &[ScanIssue]) -> Vec<String> {
 }
 
 /// « 1 394 fichiers », sans coupure de ligne.
-fn screen_files(count: usize) -> String {
+pub fn screen_files(count: usize) -> String {
     text::files(count).replace(' ', "\u{a0}")
 }
 
@@ -331,8 +434,34 @@ struct Run {
     seen: AtomicUsize,
 }
 
+/// Un déplacement en cours, et la fermeture demandée pendant ce temps.
+#[derive(Default)]
+struct Moving {
+    active: bool,
+    done: usize,
+    total: usize,
+    /// L'utilisateur a voulu fermer la fenêtre pendant le déplacement.
+    closing: bool,
+    /// La fenêtre se ferme : plus rien ne commence.
+    closed: bool,
+}
+
+/// Rend la main à la fin du déplacement, même interrompu par une panique.
+struct Busy<'a>(&'a Mutex<Moving>);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        lock(self.0).active = false;
+    }
+}
+
 pub struct Session {
     engine: Box<dyn Engine>,
+    /// Dernier identifiant donné à un plan ; jamais deux fois le même.
+    last_id: AtomicU64,
+    moving: Mutex<Moving>,
+    /// Les fichiers à signaler du dernier rapport.
+    others: Mutex<Vec<Noted>>,
     /// Tenu pendant toute une analyse : deux ne tournent jamais ensemble.
     working: Mutex<()>,
     /// La dernière analyse demandée.
@@ -353,6 +482,9 @@ impl Session {
     pub fn new(engine: impl Engine + 'static) -> Self {
         Self {
             engine: Box::new(engine),
+            last_id: AtomicU64::default(),
+            moving: Mutex::default(),
+            others: Mutex::default(),
             working: Mutex::default(),
             current: Mutex::default(),
             exam: Mutex::default(),
@@ -410,11 +542,7 @@ impl Session {
         match found {
             Some(_) if run.stopped.load(Ordering::Relaxed) => json!({ "state": "stopped" }),
             None => json!({ "state": "stopped" }),
-            Some(Err(refusal)) => json!({
-                "state": "refused",
-                "message": refusal.message,
-                "details": refusal.details,
-            }),
+            Some(Err(refusal)) => refusal.view(),
             Some(Ok(exam)) => {
                 let mut view = exam.view.clone();
                 view["attention"] = self.attention.load(Ordering::Relaxed).into();
@@ -451,13 +579,136 @@ impl Session {
         })
     }
 
-    /// Les fichiers que désignent les règles cochées, par pages.
-    fn files(&self, rules: &[String], from: usize) -> Value {
-        let exam = lock(&self.exam);
-        let planned = exam.iter().flat_map(|exam| &exam.planned);
-        let checked = planned.filter(|finding| rules.contains(&finding.rule_id.0));
-        page(checked.map(of_plan), from)
+    /// Les fichiers que désigne la page, par pages.
+    fn files(&self, which: &Which, from: usize) -> Value {
+        match which {
+            Which::Rules(rules) => {
+                let exam = lock(&self.exam);
+                let planned = exam.iter().flat_map(|exam| &exam.planned);
+                let checked = planned.filter(|finding| rules.contains(&finding.rule_id.0));
+                page(checked.map(of_plan), from)
+            }
+            Which::Plan(id) => {
+                let exam = lock(&self.exam);
+                let frozen = exam.iter().filter_map(|exam| exam.frozen.as_ref());
+                let shown = frozen.filter(|frozen| frozen.id == *id);
+                page(
+                    shown.flat_map(|frozen| frozen.plan.entries()).map(of_plan),
+                    from,
+                )
+            }
+            Which::Reported => page(lock(&self.others).iter().map(Noted::shown), from),
+        }
     }
+
+    /// Fige les règles cochées : c'est ce plan, et lui seul, que le bouton approuvera.
+    fn freeze(&self, rules: &[String]) -> Value {
+        let mut exam = lock(&self.exam);
+        let plan = exam.as_ref().and_then(|exam| {
+            let checked = |finding: &&Finding| rules.contains(&finding.rule_id.0);
+            let checked = exam.planned.iter().filter(checked).cloned().collect();
+            Some((CleaningPlan::new(checked).ok()?, exam.at))
+        });
+        let (Some((plan, scanned_at)), Some(exam)) = (plan, exam.as_mut()) else {
+            return Refusal::because("Il n'y a rien à mettre de côté dans cette liste.").view();
+        };
+        let mut total = Tally::default();
+        for finding in plan.entries() {
+            add(&mut total, finding);
+        }
+        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let view = json!({
+            "state": "confirm",
+            "id": id,
+            "count": total.count,
+            "files": screen_files(total.count),
+            "size": screen_size(total.space),
+            "atLeast": total.at_least,
+            "rows": self.engine.rows(&plan),
+        });
+        exam.frozen = Some(Frozen {
+            id,
+            plan,
+            scanned_at,
+        });
+        view
+    }
+
+    /// Le plan `id`, retiré : un second appel ne le trouve plus.
+    fn take_frozen(&self, id: u64) -> Option<Frozen> {
+        let mut exam = lock(&self.exam);
+        exam.as_mut()?.frozen.take_if(|frozen| frozen.id == id)
+    }
+
+    fn set_aside(&self, id: u64) -> Value {
+        self.operate(
+            || {
+                self.take_frozen(id).ok_or_else(|| {
+                    Refusal::because("Cette liste n'est plus celle qui vous a été montrée.")
+                })
+            },
+            |frozen, progress| self.engine.clean(frozen, progress),
+        )
+    }
+
+    /// Un déplacement à la fois, suivi, que la fermeture de la fenêtre n'interrompt pas.
+    /// L'examen affiché ne vaut plus : il est oublié.
+    fn operate<T>(
+        &self,
+        ready: impl FnOnce() -> Result<T, Refusal>,
+        work: impl FnOnce(T, Progress) -> Result<Report, Refusal>,
+    ) -> Value {
+        let _busy = {
+            let mut moving = lock(&self.moving);
+            if moving.closed {
+                return Refusal::because("La fenêtre se ferme.").view();
+            }
+            if moving.active {
+                return Refusal::because("Un déplacement est déjà en cours.").view();
+            }
+            *moving = Moving {
+                active: true,
+                ..Moving::default()
+            };
+            Busy(&self.moving)
+        };
+        let ready = match ready() {
+            Ok(ready) => ready,
+            Err(refusal) => return refusal.view(),
+        };
+        self.stop();
+        let _working = lock(&self.working);
+        let result = work(ready, &mut |done, total| {
+            let mut moving = lock(&self.moving);
+            (moving.done, moving.total) = (done, total);
+        });
+        match result {
+            Err(refusal) => refusal.view(),
+            Ok(report) => {
+                self.attention.fetch_or(report.attention, Ordering::Relaxed);
+                *lock(&self.others) = report.others;
+                report.view
+            }
+        }
+    }
+
+    /// L'utilisateur ferme la fenêtre : jamais au milieu d'un déplacement.
+    pub fn may_close(&self) -> bool {
+        let mut moving = lock(&self.moving);
+        moving.closing = moving.active;
+        moving.closed = !moving.active;
+        moving.closed
+    }
+}
+
+/// Une liste que la page peut demander.
+enum Which {
+    /// Les fichiers des règles cochées.
+    Rules(Vec<String>),
+    /// Ceux du plan figé.
+    Plan(u64),
+    /// Ceux que signale le dernier rapport.
+    Reported,
 }
 
 fn of_plan(finding: &Finding) -> Shown<'_> {
@@ -500,6 +751,40 @@ pub fn total(session: State<'_, Session>, rules: Vec<String>) -> Value {
 }
 
 #[tauri::command]
-pub fn files(session: State<'_, Session>, rules: Vec<String>, from: usize) -> Value {
-    session.files(&rules, from)
+pub fn files(
+    session: State<'_, Session>,
+    rules: Option<Vec<String>>,
+    plan: Option<u64>,
+    from: usize,
+) -> Value {
+    let which = match (rules, plan) {
+        (Some(rules), _) => Which::Rules(rules),
+        (None, Some(id)) => Which::Plan(id),
+        (None, None) => Which::Reported,
+    };
+    session.files(&which, from)
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn freeze(session: State<'_, Session>, rules: Vec<String>) -> Value {
+    session.freeze(&rules)
+}
+
+#[tauri::command]
+pub fn abandon(session: State<'_, Session>, id: u64) {
+    session.take_frozen(id);
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn set_aside(session: State<'_, Session>, id: u64) -> Value {
+    session.set_aside(id)
+}
+
+/// Où en est le déplacement.
+#[tauri::command]
+pub fn moved(session: State<'_, Session>) -> Value {
+    let moving = lock(&session.moving);
+    json!({ "done": moving.done, "total": moving.total, "closing": moving.closing })
 }

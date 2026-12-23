@@ -124,6 +124,10 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 
 « Vous pouvez mettre de côté », le chiffre, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Tout reste récupérable avant. » et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
 
+### Confirmation et rapport d'un déplacement
+
+Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant le déplacement, la barre de progression du système, avec « 12 sur 61 ».
+
 ### Boîte de confirmation
 
 Réservée à la suppression définitive. 540 px de large.
