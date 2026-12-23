@@ -11,6 +11,8 @@ mod quarantine;
 mod restore;
 mod rules;
 mod scan;
+pub mod text;
+mod tools;
 
 pub use command::{
     CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Occupied, Reconciled,
@@ -31,3 +33,4 @@ pub use quarantine::{QuarantineRefused, validate_quarantine_dir};
 pub use restore::{RestoreReport, RestoreResult, RestoredItem, restore};
 pub use rules::{RuleError, builtin_rules, parse_rule, rules_for};
 pub use scan::{IssueKind, ScanIssue, ScanReport, SkipReason, SkippedRule, scan};
+pub use tools::{ToolsInUse, tools_in_use};

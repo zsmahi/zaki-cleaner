@@ -7,13 +7,12 @@ license.workspace = true
 
 # Versions exactes, approuvées pour cette crate seulement (ADR 0008).
 [dependencies]
+zaki-application = { path = "../zaki-application" }
+zaki-domain = { path = "../zaki-domain" }
 # Sans `dynamic-acl` : aucune permission ne s'ajoute pendant l'exécution.
 tauri = { version = "=2.13.1", default-features = false, features = ["custom-protocol", "wry", "x11"] }
 
 [dev-dependencies]
-# Le monde de la démonstration (`examples/demo`), partagé avec les tests.
-zaki-application = { path = "../zaki-application" }
-zaki-domain = { path = "../zaki-domain" }
 zaki-infra = { path = "../zaki-infra" }
 serde_json = "=1.0.157"
 tauri = { version = "=2.13.1", default-features = false, features = ["test"] }

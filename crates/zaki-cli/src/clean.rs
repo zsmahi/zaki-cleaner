@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use zaki_application::{
     CleanReport, Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes,
-    Quarantine, SkippedRule, clean, prepare, quarantine_volume, rules_for, scan,
+    Quarantine, SkippedRule, clean, prepare, quarantine_volume, rules_for, scan, tools_in_use,
 };
 use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
 
@@ -183,7 +183,7 @@ fn every_file(
     for entry in entries {
         let _ = writeln!(text, "  {}", planned(entry));
     }
-    for (rule, warning) in tools_in_use(shown, rules, processes) {
+    for (rule, warning) in warnings(shown, rules, processes) {
         let _ = writeln!(text, "{} : {warning}", rule.0);
     }
     let size = entries.iter().map(|entry| entry.identity.size).sum();
@@ -204,7 +204,7 @@ fn summary(
     env: &(impl Environment + Processes),
 ) -> String {
     let mut text = String::from("À mettre en quarantaine :\n");
-    let warnings = tools_in_use(shown, rules, env);
+    let warnings = warnings(shown, rules, env);
     let mut total = Tally::default();
     for (id, tally) in shown {
         total += *tally;
@@ -294,53 +294,38 @@ fn counts(result: &ItemResult) -> bool {
     }
 }
 
-/// Par règle du plan, ses programmes en cours d'utilisation. Jamais un refus : rien ne
-/// dit qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié.
-fn tools_in_use<'a>(
+/// Par règle du plan, ses programmes en cours d'utilisation.
+fn warnings<'a>(
     shown: &BTreeMap<&RuleId, Tally>,
     rules: &'a [Rule],
     processes: &impl Processes,
 ) -> BTreeMap<&'a RuleId, String> {
     const HELD: &str = "un fichier tenu en écriture restera à sa place.";
-    let mut concerned = rules
-        .iter()
-        .filter(|rule| !rule.used_by.is_empty() && shown.contains_key(&rule.id))
-        .peekable();
-    if concerned.peek().is_none() {
-        return BTreeMap::new();
-    }
-    let Ok(names) = processes.names() else {
-        let said = format!(
-            "Programmes en cours d'utilisation : vérification impossible. \
-             Dans tous les cas, {HELD}"
-        );
-        return concerned.map(|rule| (&rule.id, said.clone())).collect();
-    };
-    let mut running: BTreeMap<String, usize> = BTreeMap::new();
-    for name in names {
-        *running.entry(name.to_lowercase()).or_default() += 1;
-    }
-    let warning = |rule: &'a Rule| {
-        let tools: Vec<String> = rule
-            .used_by
-            .iter()
-            .filter_map(|tool| {
-                let count = running.get(&tool.to_lowercase())?;
-                Some(format!("{tool} ({count})"))
-            })
-            .collect();
-        let id = &rule.id.0;
-        (!tools.is_empty()).then(|| {
+    let planned = rules.iter().filter(|rule| shown.contains_key(&rule.id));
+    let warning = |(id, tools): (&'a RuleId, Option<Vec<(&str, usize)>>)| {
+        let Some(tools) = tools else {
             let text = format!(
-                "Peut-être en cours d'utilisation : {}. \
-                 Fermez ce qui utilise {} avant de continuer, ou laissez : {HELD}",
-                tools.join(", "),
-                id.split('.').next().unwrap_or(id)
+                "Programmes en cours d'utilisation : vérification impossible. \
+                 Dans tous les cas, {HELD}"
             );
-            (&rule.id, text)
-        })
+            return (id, text);
+        };
+        let tools: Vec<String> = tools
+            .iter()
+            .map(|(tool, count)| format!("{tool} ({count})"))
+            .collect();
+        let text = format!(
+            "Peut-être en cours d'utilisation : {}. \
+             Fermez ce qui utilise {} avant de continuer, ou laissez : {HELD}",
+            tools.join(", "),
+            id.0.split('.').next().unwrap_or(&id.0)
+        );
+        (id, text)
     };
-    concerned.filter_map(warning).collect()
+    tools_in_use(planned, processes)
+        .into_iter()
+        .map(warning)
+        .collect()
 }
 
 fn other_volume(prepared: &Prepared) -> String {

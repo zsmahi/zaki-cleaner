@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod words;
+
 use std::path::Path;
 
 use tauri::{App, Builder, Context, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};

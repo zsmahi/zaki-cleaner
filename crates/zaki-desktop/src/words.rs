@@ -1,0 +1,50 @@
+//! Les mots de l'écran pour chaque règle : courts, sans jargon, sans rien promettre que le
+//! moteur ne garantit pas.
+
+use zaki_domain::RuleId;
+
+pub struct Words {
+    pub name: &'static str,
+    /// Une phrase. L'avertissement de la règle y reste, en plus court.
+    pub phrase: &'static str,
+}
+
+/// `None` : règle sans texte ; un test l'interdit pour les règles intégrées.
+pub fn words(rule: &RuleId) -> Option<Words> {
+    let (name, phrase) = match rule.0.as_str() {
+        "temp.user" => ("Fichiers temporaires", "Vieux de plus de 7 jours."),
+        "npm.cache" => (
+            "Paquets gardés par npm",
+            "npm les retélécharge au besoin, avec Internet.",
+        ),
+        "nuget.http" => (
+            "Réponses gardées par NuGet",
+            "NuGet les redemande au besoin, avec Internet.",
+        ),
+        "pip.http" => (
+            "Téléchargements gardés par pip",
+            "pip les refait au besoin, avec Internet.",
+        ),
+        "vscode.vsix" => (
+            "Extensions téléchargées par VS Code",
+            "VS Code les retélécharge au besoin, avec Internet. Celles installées restent.",
+        ),
+        _ => return None,
+    };
+    Some(Words { name, phrase })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_rule_has_words() {
+        let rules = zaki_application::builtin_rules().unwrap();
+        assert!(!rules.is_empty());
+        for rule in rules {
+            let words = words(&rule.id).unwrap_or_else(|| panic!("sans texte : {}", rule.id.0));
+            assert!(!words.name.is_empty() && words.phrase.ends_with('.'));
+        }
+    }
+}

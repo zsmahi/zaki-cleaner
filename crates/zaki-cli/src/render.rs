@@ -7,13 +7,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+pub use zaki_application::text::{
+    disk_space, display_path, failure, format_size, hidden, ignore_reason, plain_path, visible,
+};
 use zaki_application::{
     EntryKind, ExecutionRefused, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable,
     ReconcileError, Reconciled, RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
-use zaki_domain::{
-    EvaluationIssue, Failure, IgnoreReason, ProposedAction, Record, RiskLevel, Rule,
-};
+use zaki_domain::{EvaluationIssue, Failure, ProposedAction, Record, RiskLevel, Rule};
 
 /// Exemples affichés au plus par type de problème.
 const EXAMPLES: usize = 3;
@@ -212,53 +213,6 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
     Ok(out)
 }
 
-/// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
-/// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
-pub fn display_path(path: &Path) -> String {
-    visible(&plain_path(path))
-}
-
-/// Le texte, ses caractères invisibles écrits `\u{…}` : un nom de fichier ou un journal ne
-/// peut ni effacer ou forger une ligne du rapport, ni en inverser le sens de lecture.
-pub fn visible(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for c in text.chars() {
-        if hidden(c) {
-            shown.extend(c.escape_unicode());
-        } else {
-            shown.push(c);
-        }
-    }
-    shown
-}
-
-/// Contrôle, fin de ligne, ou caractère qu'Unicode dit ignorable à l'affichage
-/// (`Default_Ignorable_Code_Point` : sens d'écriture, sans largeur, remplissage,
-/// sélecteurs de variante, « tags ») ; de même les marques d'annotation.
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}'..='\u{1160}'
-            | '\u{17B4}'..='\u{17B5}' | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}'
-            | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
-            | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}')
-}
-
-/// Comme `display_path`, sans rien échapper : JSON, qui a son propre échappement.
-fn plain_path(path: &Path) -> String {
-    let text = path.to_string_lossy();
-    if cfg!(windows) {
-        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{rest}");
-        }
-        if let Some(rest) = text.strip_prefix(r"\\?\") {
-            return rest.to_owned();
-        }
-    }
-    text.into_owned()
-}
-
 /// Secondes depuis 1970, négatives avant ; saturées aux bornes de `i64`.
 fn unix_seconds(time: SystemTime) -> i64 {
     match time.duration_since(UNIX_EPOCH) {
@@ -398,23 +352,6 @@ fn action_label(action: ProposedAction) -> &'static str {
     }
 }
 
-/// Unités binaires, une décimale, virgule française.
-/// Limite : précision de `f64`, sans effet visible sous 8 Pio.
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["Kio", "Mio", "Gio", "Tio"];
-    if bytes < 1024 {
-        return format!("{bytes} o");
-    }
-    let mut value = bytes as f64 / 1024.0;
-    let mut unit = 0;
-    // 1023,95 s'arrondirait en « 1024,0 » : on passe à l'unité suivante.
-    while value >= 1023.95 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
-}
-
 /// Écrit le message et rend le code ; une sortie fermée ne change pas le code.
 pub fn say(output: &mut dyn std::io::Write, text: &str, code: u8) -> u8 {
     let _ = output.write_all(text.as_bytes());
@@ -458,12 +395,6 @@ pub fn duration(days: Option<u64>) -> String {
         Some(1) => "1 jour".into(),
         Some(days) => format!("{days} jours"),
     }
-}
-
-/// « place sur le disque 8,0 Kio », ou « au moins » si une place est inconnue.
-pub fn disk_space(bytes: u64, at_least: bool) -> String {
-    let at_least = if at_least { "au moins " } else { "" };
-    format!("place sur le disque {at_least}{}", format_size(bytes))
 }
 
 /// Un substitut conservé : jamais restauré ni purgé par l'outil. Ce que c'est d'après
@@ -519,26 +450,6 @@ pub fn freed(bytes: u64) -> String {
         "0 octet".into()
     } else {
         format_size(bytes)
-    }
-}
-
-pub fn failure(failure: &Failure) -> String {
-    match failure {
-        Failure::Locked => "fichier verrouillé".into(),
-        Failure::PermissionDenied => "accès refusé".into(),
-        Failure::OtherVolume => "autre volume".into(),
-        Failure::Occupied => "emplacement occupé".into(),
-        Failure::Unsupported => "renommage sans écrasement non pris en charge".into(),
-        Failure::Io(detail) => format!("erreur d'entrée-sortie : {}", visible(detail)),
-    }
-}
-
-pub fn ignore_reason(reason: IgnoreReason) -> &'static str {
-    match reason {
-        IgnoreReason::Changed => "le fichier a changé",
-        IgnoreReason::Vanished => "le fichier a disparu",
-        IgnoreReason::Protected => "chemin protégé ou hors de la racine",
-        IgnoreReason::NoLongerSelected => "la règle ne le retient plus",
     }
 }
 
