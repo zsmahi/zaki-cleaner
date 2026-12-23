@@ -13,6 +13,8 @@ let exams = 0;
 /** L'écran où en est le nettoyage, gardé pendant que « Mis de côté » est affiché. */
 let cleaning = "home";
 
+const SCREENS = ["home", "working", "refused", "exam", "aside", "files"];
+
 /** Icônes de Windows (Segoe Fluent Icons), par catégorie. */
 const ICONS = {
   "temp.user": "\u{e81c}",
@@ -30,7 +32,7 @@ function text(element, value) {
 }
 
 function show(screen) {
-  for (const id of ["home", "working", "refused", "exam", "aside"]) $(id).hidden = id !== screen;
+  for (const id of SCREENS) $(id).hidden = id !== screen;
   for (const [id, here] of [["to-cleaning", screen !== "aside"], ["to-aside", screen === "aside"]]) {
     if (here) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
@@ -168,12 +170,14 @@ async function fill(exam) {
   await total();
 }
 
+const checked = () =>
+  [...document.querySelectorAll("#rows input:checked")].map((box) => box.value);
+
 let asked = 0;
 
 async function total() {
   const mine = ++asked;
-  const rules = [...document.querySelectorAll("#rows input:checked")].map((box) => box.value);
-  const sum = await invoke("total", { rules });
+  const sum = await invoke("total", { rules: checked() });
   // Deux clics rapides : la dernière réponse demandée gagne.
   if (mine !== asked) return;
   $("total").textContent = sum.size;
@@ -183,11 +187,50 @@ async function total() {
   $("see").hidden = sum.count === 0;
 }
 
+/** La liste affichée : ce qui la désigne, et le bouton qui l'a ouverte. */
+let listed;
+
+async function openList(title, what) {
+  listed = { what, from: cleaning, opener: document.activeElement };
+  $("list-title").textContent = title;
+  $("list").replaceChildren();
+  $("shown").textContent = "";
+  $("next").hidden = true;
+  show("files");
+  await more();
+}
+
+/** La page suivante, à la suite des autres. */
+async function more() {
+  const mine = listed;
+  const already = $("list").children.length;
+  $("next").disabled = true;
+  const { files, total, left } = await invoke("files", { ...mine.what, from: already });
+  if (mine !== listed) return;
+  $("next").disabled = false;
+  $("list").append(...files.map(file));
+  $("shown").textContent = left ? `${number(total - left)} sur ${number(total)}` : "";
+  $("next").hidden = !left;
+}
+
+const number = (value) => value.toLocaleString("fr-FR");
+
+function file(data) {
+  const element = $("file").content.cloneNode(true);
+  const find = (selector) => element.querySelector(selector);
+  find(".name").textContent = data.name;
+  find(".size").textContent = data.size;
+  find("small").textContent = data.folder ?? "";
+  find(".alert").hidden = !data.note;
+  find(".alert :last-child").textContent = data.note ?? "";
+  return element;
+}
+
 /** Une bande par carte cochée, dans le même ordre, large comme sa part du total. */
 function bar(parts) {
-  const checked = [...document.querySelectorAll(".row")].filter((card) => parts[card.dataset.rule]);
+  const cards = [...document.querySelectorAll(".row")].filter((card) => parts[card.dataset.rule]);
   $("bar").replaceChildren(
-    ...checked.map((card) => {
+    ...cards.map((card) => {
       const band = document.createElement("span");
       band.dataset.rule = card.dataset.rule;
       band.style.flexGrow = parts[card.dataset.rule];
@@ -209,6 +252,13 @@ $("stop").addEventListener("click", () => {
   invoke("stop").finally(home);
 });
 for (const button of document.querySelectorAll(".again")) button.addEventListener("click", analyse);
+
+$("see").addEventListener("click", () => openList("Fichiers à mettre de côté", { rules: checked() }));
+$("next").addEventListener("click", more);
+$("back").addEventListener("click", () => {
+  show(listed.from);
+  listed.opener.focus();
+});
 
 $("analyse").addEventListener("click", analyse);
 $("to-cleaning").addEventListener("click", () => show(cleaning));

@@ -341,14 +341,14 @@ button:disabled {
 
 /* Résultats : le total et la suite restent en vue, les cartes défilent */
 
-#exam {
+.screen {
   grid-column: 2;
   min-height: 0;
   display: grid;
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
 }
 
-#exam > .zone {
+.screen > .zone {
   grid-column: 1;
 }
 
@@ -360,7 +360,7 @@ header.zone {
   padding-bottom: 12px;
 }
 
-header h1 {
+#title {
   font-size: 15px;
   font-weight: 400;
   line-height: 20px;
@@ -510,6 +510,31 @@ summary {
 .files li {
   padding: 8px 0;
   border-bottom: 1px solid var(--color-line);
+}
+
+/* Un fichier : nom et taille, dossier dessous. */
+#list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 16px;
+}
+
+#list .name {
+  font-weight: 600;
+}
+
+#list small,
+#list .alert {
+  grid-column: 1 / -1;
+}
+
+#list small {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+header .second {
+  margin-top: 0;
 }
 
 footer,

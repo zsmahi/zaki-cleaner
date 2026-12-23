@@ -138,7 +138,7 @@ La sélection reste dans la boîte, puis revient au bouton qui l'a ouverte. Clav
 
 ### Liste de fichiers
 
-Nom en gras, dossier dessous, séparés par un trait. Les caractères invisibles sont écrits comme en ligne de commande.
+Un écran à part, avec « Retour ». Nom en gras et taille, dossier dessous, séparés par un trait ; 200 fichiers à la fois, puis « Afficher la suite ». Les caractères invisibles sont écrits comme en ligne de commande.
 
 ## Mots de l'interface
 

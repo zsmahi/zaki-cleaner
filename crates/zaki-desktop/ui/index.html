@@ -64,7 +64,7 @@
       <button type="button" class="second again">Recommencer</button>
     </main>
 
-    <main id="exam" hidden>
+    <main id="exam" class="screen" hidden>
       <header class="zone">
         <h1 id="title" class="muted" tabindex="-1"></h1>
         <p id="sum" aria-live="polite" aria-atomic="true">
@@ -90,7 +90,7 @@
       </div>
       <footer class="zone">
         <p class="muted">La place sera libérée à la suppression. Tout reste récupérable avant.</p>
-        <button type="button" id="see" class="link" disabled></button>
+        <button type="button" id="see" class="link"></button>
         <button type="button" class="link again">Analyser à nouveau</button>
       </footer>
     </main>
@@ -113,6 +113,32 @@
         <button type="button" class="link" disabled>Remettre en place</button>
       </div>
     </main>
+
+    <main id="files" class="screen" hidden>
+      <header class="zone">
+        <h1 id="list-title" tabindex="-1"></h1>
+        <button type="button" id="back" class="second">Retour</button>
+      </header>
+      <div class="zone">
+        <ul id="list" class="files"></ul>
+      </div>
+      <footer class="zone">
+        <span id="shown" class="muted" role="status"></span>
+        <button type="button" id="next" class="link">Afficher la suite</button>
+      </footer>
+    </main>
+
+    <template id="file">
+      <li>
+        <span class="name"></span>
+        <span class="size"></span>
+        <small class="muted"></small>
+        <p class="alert">
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span></span>
+        </p>
+      </li>
+    </template>
 
     <template id="row">
       <section class="row">

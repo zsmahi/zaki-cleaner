@@ -8,6 +8,7 @@
     "allow-analyse",
     "allow-progress",
     "allow-stop",
-    "allow-total"
+    "allow-total",
+    "allow-files"
   ]
 }

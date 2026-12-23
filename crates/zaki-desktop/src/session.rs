@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 use serde_json::{Value, json};
 use tauri::State;
 use zaki_application::text::{
-    Tally, display_path, files, issue_label, screen_size, unavailable, visible,
+    self, Tally, display_path, issue_label, screen_size, unavailable, visible,
 };
 use zaki_application::{
     Environment, FileSystem, IssueKind, Listing, Processes, QuarantineUnavailable, ScanIssue,
@@ -22,6 +22,7 @@ use zaki_application::{
 use zaki_domain::{ElementStatus, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
 
+use crate::files::{Shown, page};
 use crate::words::{Words, words};
 
 /// Problèmes détaillés au plus ; les autres sont comptés.
@@ -51,6 +52,8 @@ pub struct SetAside {
 pub struct Exam {
     /// Le texte pour la page.
     view: Value,
+    /// Les fichiers du plan, dans son ordre.
+    planned: Vec<Finding>,
     /// Par règle proposée, ses fichiers.
     tallies: BTreeMap<String, Tally>,
     /// Un problème touche des fichiers déjà mis de côté.
@@ -143,9 +146,9 @@ impl<E: Environment + Processes, F> Desk<E, F> {
         let prepared = prepare(report, volume)
             .map_err(|_| Refusal::because("Un dossier à analyser n'est pas celui attendu."))?;
         // Les chiffres montrés sont ceux du plan, pas ceux de l'analyse.
-        let planned: &[Finding] = match &prepared.plan {
-            Ok(plan) => plan.entries(),
-            Err(refused) if refused.reasons == [PlanRefusal::Empty] => &[],
+        let planned = match &prepared.plan {
+            Ok(plan) => plan.entries().to_vec(),
+            Err(refused) if refused.reasons == [PlanRefusal::Empty] => Vec::new(),
             Err(_) => {
                 return Err(Refusal::because(
                     "Un fichier trouvé ne peut pas être mis de côté sans risque.",
@@ -153,7 +156,7 @@ impl<E: Environment + Processes, F> Desk<E, F> {
             }
         };
         let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
-        for finding in planned {
+        for finding in &planned {
             let tally = tallies.entry(finding.rule_id.0.clone()).or_default();
             tally.add(finding.identity.size, finding.link_count, finding.allocated);
         }
@@ -182,6 +185,7 @@ impl<E: Environment + Processes, F> Desk<E, F> {
         });
         Ok(Exam {
             view,
+            planned,
             tallies,
             attention: listing.has_failure(),
         })
@@ -279,7 +283,7 @@ fn details(issues: &[ScanIssue]) -> Vec<String> {
 
 /// « 1 394 fichiers », sans coupure de ligne.
 fn screen_files(count: usize) -> String {
-    files(count).replace(' ', "\u{a0}")
+    text::files(count).replace(' ', "\u{a0}")
 }
 
 fn issue_text(issue: &ScanIssue) -> String {
@@ -446,6 +450,22 @@ impl Session {
             "parts": parts,
         })
     }
+
+    /// Les fichiers que désignent les règles cochées, par pages.
+    fn files(&self, rules: &[String], from: usize) -> Value {
+        let exam = lock(&self.exam);
+        let planned = exam.iter().flat_map(|exam| &exam.planned);
+        let checked = planned.filter(|finding| rules.contains(&finding.rule_id.0));
+        page(checked.map(of_plan), from)
+    }
+}
+
+fn of_plan(finding: &Finding) -> Shown<'_> {
+    Shown {
+        path: &finding.path,
+        size: finding.identity.size,
+        note: None,
+    }
 }
 
 /// Hors du fil de la fenêtre.
@@ -477,4 +497,9 @@ pub fn stop(session: State<'_, Session>) {
 #[tauri::command]
 pub fn total(session: State<'_, Session>, rules: Vec<String>) -> Value {
     session.total(&rules)
+}
+
+#[tauri::command]
+pub fn files(session: State<'_, Session>, rules: Vec<String>, from: usize) -> Value {
+    session.files(&rules, from)
 }

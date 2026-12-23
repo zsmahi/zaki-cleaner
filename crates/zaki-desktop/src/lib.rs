@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod files;
 mod session;
 pub mod words;
 
@@ -55,7 +56,8 @@ pub fn build<R: Runtime>(
             session::analyse,
             session::progress,
             session::stop,
-            session::total
+            session::total,
+            session::files
         ])
         .build(context())
 }

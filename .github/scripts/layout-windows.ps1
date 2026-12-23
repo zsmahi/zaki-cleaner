@@ -85,6 +85,19 @@ $worst = @'
 })()
 '@
 
+# Une liste de plusieurs pages : noms sans espace, balises, notes.
+$longList = @'
+(() => {
+  document.getElementById("list-title").textContent = "Fichiers à mettre de côté";
+  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place : il reste de côté." };
+  document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }));
+  document.getElementById("shown").textContent = "200 sur 1 394";
+  document.getElementById("next").hidden = false;
+  show("files");
+  if (document.querySelector("#list b")) throw new Error("un nom de fichier a été lu comme du HTML");
+})()
+'@
+
 # Tout texte et tout bouton visibles tiennent dans leur zone, sans défilement de côté ;
 # chaque bouton est entier dans la fenêtre sans rien faire défiler.
 $defects = @'
@@ -231,6 +244,15 @@ try {
     [void] (Read-Page "document.querySelector('#rows input').click()")
     Wait-Page "document.getElementById('total').textContent === '$before'" 'le premier total'
 
+    # La liste complète : autant de fichiers qu'annoncé, puis retour au bouton qui l'a ouverte.
+    $count = Read-Page "document.getElementById('see').textContent.replace(/\D/g, '')"
+    [void] (Read-Page "document.getElementById('see').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('files').checkVisibility() && document.querySelectorAll('#list li').length === $count" 'la liste complète'
+    [void] (Read-Page "document.getElementById('back').click()")
+    if (-not (Read-Page "document.getElementById('exam').checkVisibility() && document.activeElement.id === 'see'")) { throw 'La liste ne ramène pas à l''examen.' }
+    Write-Host "Liste complète : $count fichiers."
+
     # Une fenêtre de 1044 x 657 laisse 1028 x 618 à la page. À 150 %, ces mesures sont
     # celles d'avant l'agrandissement, ou les points de l'écran : 1012 x 600 / 1,5.
     $sizes = @(
@@ -239,8 +261,9 @@ try {
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
     )
     # Boutons par écran, avec les deux de la navigation.
-    foreach ($screen in 'exam', 'worst', 'home', 'aside', 'working', 'refused') {
+    foreach ($screen in 'exam', 'worst', 'files', 'home', 'aside', 'working', 'refused') {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
+        elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
         elseif ($screen -ne 'exam') { [void] (Read-Page "show('$screen')") }
         foreach ($size in $sizes) {
             foreach ($theme in 'light', 'dark') {
@@ -256,7 +279,7 @@ try {
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                 if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
+                $buttons = @{ exam = 5; worst = 5; files = 4; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
