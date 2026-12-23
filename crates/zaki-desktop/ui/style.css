@@ -27,3 +27,10 @@ h1 {
   line-height: 28px;
   font-weight: 600;
 }
+
+#notice {
+  position: sticky;
+  top: 0;
+  margin: 0 0 16px;
+  font-weight: 600;
+}

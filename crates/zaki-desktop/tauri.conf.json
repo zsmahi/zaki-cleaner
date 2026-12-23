@@ -4,8 +4,17 @@
   "identifier": "io.github.zsmahi.zaki-cleaner",
   "build": { "frontendDist": "ui" },
   "app": {
+    "withGlobalTauri": true,
     "windows": [
-      { "label": "main", "title": "Zaki Cleaner", "width": 1280, "height": 618, "center": true }
+      {
+        "label": "main",
+        "create": false,
+        "title": "Zaki Cleaner",
+        "width": 1280,
+        "height": 618,
+        "center": true,
+        "preventOverflow": true
+      }
     ],
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",

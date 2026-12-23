@@ -3842,6 +3842,9 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tempfile",
+ "zaki-application",
+ "zaki-domain",
+ "zaki-infra",
 ]
 
 [[package]]

@@ -2,5 +2,5 @@
   "identifier": "main",
   "description": "Ce que la page peut demander à Rust.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": ["allow-notice"]
 }

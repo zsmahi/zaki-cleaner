@@ -1,0 +1,29 @@
+//! Démonstration : la vraie fenêtre et le vrai moteur, sur des fichiers d'exemple créés
+//! dans un dossier temporaire, retiré à la fermeture. Aucun autre dossier n'est analysé.
+//! Sous macOS, les données de la page elle-même vont dans le profil : Tauri n'y offre pas
+//! le choix du dossier.
+//!
+//! `cargo run -p zaki-desktop --example demo`
+
+mod world;
+
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::Builder::new().prefix("zaki-demo-").tempdir()?;
+    world::create(dir.path(), 1024 * 1024)?;
+    println!("Fichiers d'exemple : {}", dir.path().display());
+    zaki_desktop::run_in(
+        &dir.path().join("WebView"),
+        "Démonstration : fichiers d'exemple",
+    )?;
+    // WebView2 finit de se fermer après la fenêtre et tient encore ses fichiers.
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(dir.path()).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    println!("Dossier à retirer à la main : {}", dir.keep().display());
+    Ok(())
+}

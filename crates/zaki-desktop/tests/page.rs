@@ -3,23 +3,15 @@
 use std::fs;
 use std::path::Path;
 
-use tauri::ipc::{CallbackFn, InvokeBody};
-use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
-use tauri::webview::InvokeRequest;
+use serde_json::json;
+
+mod support;
 
 /// Les commandes propres à Tauri, une par famille, demandées depuis la vraie fenêtre
 /// configurée : toutes refusées par les permissions.
 #[test]
 fn page_cannot_call_tauri_commands() {
-    // Sans dossier donné, Tauri en crée un dans le profil de l'utilisateur, même ici.
-    let data = tempfile::tempdir().unwrap();
-    let app = mock_builder().build(zaki_desktop::context()).unwrap();
-    let window = app.config().app.windows[0].clone();
-    let window = tauri::WebviewWindowBuilder::from_config(&app, &window)
-        .unwrap()
-        .data_directory(data.path().into())
-        .build()
-        .unwrap();
+    let bench = support::open(None);
     for cmd in [
         "plugin:app|version",
         "plugin:event|listen",
@@ -33,27 +25,29 @@ fn page_cannot_call_tauri_commands() {
         "plugin:window|close",
         "plugin:window|title",
     ] {
-        let request = InvokeRequest {
-            cmd: cmd.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: if cfg!(windows) {
-                "http://tauri.localhost"
-            } else {
-                "tauri://localhost"
-            }
-            .parse()
-            .unwrap(),
-            body: InvokeBody::default(),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.into(),
-        };
-        let refused = get_ipc_response(&window, request).expect_err(cmd);
+        let refused = bench.call(cmd, json!({})).expect_err(cmd);
         assert!(
             refused.to_string().contains("not allowed"),
             "{cmd} : {refused}"
         );
     }
+}
+
+/// Nos commandes sont déclarées à Tauri : hors de la fenêtre qui en a la permission, elles
+/// sont refusées. Sans déclaration, elles seraient ouvertes à toute page locale.
+#[test]
+fn our_commands_need_a_permission() {
+    let bench = support::open(None);
+    assert_eq!(bench.call("notice", json!({})), Ok(json!(null)));
+    let other = bench.other_window();
+    let refused = support::call(&other, "notice", json!({})).unwrap_err();
+    assert!(refused.to_string().contains("not allowed"), "{refused}");
+}
+
+#[test]
+fn page_is_told_that_it_is_a_demonstration() {
+    let bench = support::open(Some("Démonstration"));
+    assert_eq!(bench.call("notice", json!({})), Ok(json!("Démonstration")));
 }
 
 /// Aucune permission de Tauri n'est accordée, même parmi celles que le test précédent n'essaie pas.
