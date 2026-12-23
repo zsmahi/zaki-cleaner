@@ -63,7 +63,7 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 
 **Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées : une date dans le futur ou une cible protégée sous une racine acceptée produisent un problème, pas un silence. La version du schéma est indépendante de celle de l’application.
 
-**Exécution** : synchrone, sans Tokio. Parcours séquentiel d’abord ; Rayon si les mesures le justifient.
+**Exécution** : synchrone, sans Tokio (Tauri l'amène dans l'interface seulement, ADR 0008). Parcours séquentiel d’abord ; Rayon si les mesures le justifient.
 
 ## Exécution et quarantaine (v0.2)
 

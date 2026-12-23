@@ -1,0 +1,29 @@
+/* Jetons de docs/design-system.md. */
+:root {
+  color-scheme: light dark;
+  --color-bg: #ffffff;
+  --color-text: #1f1f1f;
+  --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: #1f1f1f;
+    --color-text: #f4f4f4;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 24px 40px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font: 400 15px/20px var(--font-text);
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}

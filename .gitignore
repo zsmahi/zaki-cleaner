@@ -1,1 +1,3 @@
 /target
+# Schémas écrits par tauri-build à chaque compilation.
+/crates/zaki-desktop/gen/

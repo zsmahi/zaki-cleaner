@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Zaki Cleaner",
+  "identifier": "io.github.zsmahi.zaki-cleaner",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "Zaki Cleaner", "width": 1280, "height": 618, "center": true }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'",
+      "capabilities": ["main"]
+    }
+  }
+}

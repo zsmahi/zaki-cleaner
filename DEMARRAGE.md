@@ -9,7 +9,7 @@
 
 > Lis CLAUDE.md, docs/design.md et docs/plans/v0.1.md. Signale-moi les incohérences ou les risques avant de coder. Ensuite, implémente la tâche 1 uniquement, montre-moi la sortie des tests, et attends ma validation.
 
-## Plus tard (v0.3, interface Tauri + React)
+## Plus tard (v0.3, interface Tauri)
 
     /plugin install frontend-design@claude-plugins-official
     /plugin marketplace add pbakaus/impeccable
