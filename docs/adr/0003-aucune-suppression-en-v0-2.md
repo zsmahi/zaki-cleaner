@@ -1,6 +1,6 @@
 # Aucune suppression en v0.2 : même volume seulement, copie et purge en v0.2.x
 
-> Remplacé en partie par l'ADR 0004 : la purge arrive en v0.2.1, la copie entre volumes en v0.2.3 (numéro changé par l'ADR 0006).
+> Remplacé en partie par l'ADR 0004 : la purge arrive en v0.2.1, la copie entre volumes en v1.1 (numéro changé par l'ADR 0006, puis le 23 décembre 2026).
 
 La v0.2 ne fait que des renommages sans écrasement, sur le volume de la quarantaine ; un fichier situé sur un autre volume est affiché à part et non traité. La copie entre volumes exigerait de retirer l'original (zone d'attente, revérification, `unlinkat`) et trois états de réconciliation de plus : c'est l'appareil de la purge, livré avec elle en v0.2.x. En échange, aucun appel qui supprime, remplace ou tronque n'existe dans le code de la v0.2, hors de la troncature du journal, et un test le prouve.
 

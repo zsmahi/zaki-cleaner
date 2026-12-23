@@ -1,6 +1,6 @@
 # La seule destruction est la purge, dans la quarantaine
 
-> Depuis l'ADR 0006, la quarantaine entre volumes est la v0.2.3 : lire « v0.2.3 » là où ce texte dit « v0.2.2 ».
+> La quarantaine entre volumes est désormais la v1.1 : lire « v1.1 » là où ce texte dit « v0.2.2 ».
 >
 > L'ADR 0007 ajoute la confirmation de la purge dans l'interface.
 

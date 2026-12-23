@@ -1,5 +1,7 @@
 # Les caches passent par la quarantaine
 
+> Depuis le 23 décembre 2026, la quarantaine entre volumes est la v1.1 : lire « v1.1 » là où ce texte dit « v0.2.3 ».
+
 La conception prévoyait la suppression directe des caches régénérables. Ils sont mis en quarantaine, puis purgés, comme les fichiers temporaires.
 
 Une suppression directe détruirait hors de la quarantaine et rouvrirait l'ADR 0004. « Régénérable » est aussi une hypothèse : un paquet peut avoir été retiré de sa source, ou la machine être hors ligne. En quarantaine, une règle fausse se répare.

@@ -51,11 +51,11 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 6. Les règles à risque sont décochées par défaut.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
 
-**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite de la v0.2 à la v0.2.2 ; à partir de la v0.2.3, il est copié, vérifié, puis retiré (voir Stockage).
+**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite de la v0.2 à la v0.2.2 ; à partir de la v1.1, il est copié, vérifié, puis retiré (voir Stockage).
 
 **Assistant privilégié** : il ne fait pas confiance à l’application. Il reçoit des identifiants de règles et de cibles, les revalide avec ses propres règles embarquées, jamais avec des fichiers modifiables par l’utilisateur, et refuse tout le reste. La v0.x s’en passe et se limite aux fichiers de l’utilisateur.
 
-**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v0.2.3 : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
+**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v1.1 : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
 
 **Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
@@ -128,7 +128,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ## Purge (v0.2.1)
 
-`zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.2.3 ; un plan de nettoyage qui contient une suppression reste refusé.
+`zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v1.1 ; un plan de nettoyage qui contient une suppression reste refusé.
 
 **Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger » en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface (ADR 0007), relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
 
@@ -292,10 +292,16 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.2** | Exécution, quarantaine et restauration sur un même volume, historique | Rien n’est touché hors du plan approuvé ; aucun contenu n’est perdu |
 | **v0.2.1** | Purge de la quarantaine | Rien n’est détruit hors de la quarantaine, ni sans avoir été affiché et confirmé |
 | **v0.2.2** | Caches de développement sous Windows : npm, NuGet, VS Code, pip | Aucun fichier hors des quatre dossiers fixes n’est touché ; 11 000 fichiers restent lisibles et traitables |
-| **v0.2.3** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
-| **v0.3** | Interface Tauri pour le nettoyage | L’écran reflète exactement le plan du moteur |
-| **v0.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
-| **v1.0** | Installateurs, signature, anglais | Distribution reproductible et signée |
+| **v0.3** | Interface Tauri, avec les règles actuelles | L’écran reflète exactement le plan du moteur |
+| **v0.4** | Navigateurs | Mots de passe et favoris jamais touchés |
+| **v0.5** | Corbeille | Conception et ADR propres, acceptés avant le code |
+| **v1.0** | Publication, sous Windows seulement : installateur, signature, anglais | Distribution reproductible et signée |
+| **v1.1** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
+| **v1.2** | Publication sous Linux | Mêmes garanties que sous Windows |
+| **v1.3** | Publication sous macOS | Mêmes garanties que sous Windows |
+| **v1.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
+
+La CI reste obligatoire sur les trois OS dans toutes les versions.
 
 **Tests** : unitaires sur le domaine, tests par propriétés sur les chemins protégés, intégration sur des arborescences temporaires, CI sur les trois OS dès la première tâche. Aucune variable d’environnement ni option ne permet d’élargir la liste blanche, même pour les tests : ceux-ci injectent un `Environment` de test.
 
