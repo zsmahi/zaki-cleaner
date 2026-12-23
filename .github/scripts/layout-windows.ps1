@@ -2,8 +2,8 @@
 <#
 Essaie l'écran Examen de la démonstration, qui n'utilise que ses propres fichiers :
 petite fenêtre, affichage à 150 %, clair et sombre, « Arrêter » puis « Recommencer ».
-La page est pilotée par le port de débogage de WebView2, ouvert par une variable
-d'environnement pour cet essai seulement : l'application ne le contient pas.
+La page est pilotée par le port de débogage de WebView2, ouvert de l'extérieur pour cet
+essai seulement : l'application ne le contient pas.
 Peut tourner sur un poste de travail. -Images : dossier où ranger les captures.
 #>
 param(
@@ -113,6 +113,19 @@ $defects = @'
 })()
 '@
 
+# En administrateur, WebView2 ignore la variable d'environnement et ne lit que le registre
+# de la machine. Il n'est écrit que sur le runner GitHub, jetable, et pour demo.exe seul.
+# https://learn.microsoft.com/microsoft-edge/webview2/concepts/security
+$identity = [System.Security.Principal.WindowsPrincipal]::new([System.Security.Principal.WindowsIdentity]::GetCurrent())
+$elevated = $identity.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($elevated) {
+    if ($env:GITHUB_ACTIONS -ne 'true') { throw 'À lancer sans droits d''administrateur.' }
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+    [void] (New-Item -Path $policy -Force)
+    [void] (New-ItemProperty -Path $policy -Name 'demo.exe' -Value "--remote-debugging-port=$port" -PropertyType String -Force)
+}
+Write-Host "Administrateur : $elevated."
+
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
 try { $process = Start-Process -FilePath $Demo -PassThru }
 finally { Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS }
@@ -185,6 +198,7 @@ try {
     Write-Host 'Fermée proprement.'
 }
 finally {
+    if ($elevated) { Remove-ItemProperty -Path $policy -Name 'demo.exe' }
     if ($script:socket) { $script:socket.Dispose() }
     # Fermée d'abord : c'est elle qui retire ses fichiers d'exemple.
     if (-not $process.HasExited -and -not ($process.CloseMainWindow() -and $process.WaitForExit(20000))) { $process.Kill($true) }
