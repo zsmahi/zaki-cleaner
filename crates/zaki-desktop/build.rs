@@ -13,6 +13,7 @@ fn main() {
         "abandon",
         "set_aside",
         "moved",
+        "restore",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("configuration de Tauri");

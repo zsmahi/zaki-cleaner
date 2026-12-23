@@ -1,20 +1,49 @@
 //! Le compte rendu d'un déplacement : ce qui a réussi, ce qui ne l'a pas été et pourquoi.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zaki_application::ItemResult;
 use zaki_application::text::{display_path, visible};
-use zaki_domain::{Failure, IgnoreReason};
+use zaki_application::{ItemResult, RestoreResult, SkipReason};
+use zaki_domain::{ElementStatus, Failure, IgnoreReason};
 
-use crate::files::Shown;
-use crate::session::{DETAILS, screen_files};
+use crate::files::{DETAILS, Shown, screen_files};
+
+/// Une phrase, pour un fichier et pour plusieurs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Note {
+    one: String,
+    many: String,
+}
+
+impl Note {
+    fn new(one: &str, many: &str) -> Self {
+        Self {
+            one: one.into(),
+            many: many.into(),
+        }
+    }
+
+    fn same(text: String) -> Self {
+        Self {
+            one: text.clone(),
+            many: text,
+        }
+    }
+
+    fn then(self, next: &Self) -> Self {
+        Self {
+            one: format!("{} {}", self.one, next.one),
+            many: format!("{} {}", self.many, next.many),
+        }
+    }
+}
 
 /// Un fichier dont le rapport a quelque chose à dire.
 pub struct Noted {
     pub path: PathBuf,
-    pub size: u64,
-    pub note: String,
+    pub size: Option<u64>,
+    pub note: Note,
     /// Il n'est pas là où on l'attendait. Sinon, simple information.
     pub problem: bool,
 }
@@ -24,7 +53,7 @@ impl Noted {
         Shown {
             path: &self.path,
             size: self.size,
-            note: Some(&self.note),
+            note: Some(&self.note.one),
         }
     }
 }
@@ -40,8 +69,8 @@ pub struct Report {
     pub view: Value,
     /// Les fichiers à signaler, les problèmes d'abord.
     pub others: Vec<Noted>,
-    /// Un problème touche des fichiers déjà mis de côté.
-    pub attention: bool,
+    /// Les problèmes qui touchent des fichiers déjà mis de côté.
+    pub alerts: Vec<String>,
 }
 
 impl Report {
@@ -52,7 +81,7 @@ impl Report {
         size: Option<String>,
         mut others: Vec<Noted>,
         stopped: Option<&str>,
-        attention: bool,
+        alerts: Vec<String>,
     ) -> Self {
         others.sort_by_key(|other| !other.problem);
         let problem = stopped.is_some() || others.iter().any(|other| other.problem);
@@ -76,7 +105,7 @@ impl Report {
         Self {
             view,
             others,
-            attention,
+            alerts,
         }
     }
 }
@@ -92,8 +121,10 @@ fn reasons(others: &[Noted]) -> Vec<Value> {
         }
     }
     let line = |(other, count): (&Noted, usize)| {
+        let Note { one, many } = &other.note;
+        let text = if count > 1 { many } else { one };
         json!({
-            "text": format!("{} : {}", screen_files(count), uncapitalized(&other.note)),
+            "text": format!("{} : {}", screen_files(count), uncapitalized(text)),
             "problem": other.problem,
         })
     };
@@ -107,52 +138,135 @@ fn uncapitalized(text: &str) -> String {
 }
 
 /// Ce que devient un fichier du plan : est-il de côté, et ce qu'il faut en dire.
-pub fn set_aside(result: &ItemResult) -> (bool, Option<String>) {
-    const STAYS: &str = "Il reste à sa place.";
+pub fn set_aside(result: &ItemResult) -> (bool, Option<Note>) {
+    let stays = Note::new("Il reste à sa place.", "Ils restent à leur place.");
     let note = match result {
         ItemResult::Done => return (true, None),
         ItemResult::KeptModified => {
-            let note = "Modifié pendant le déplacement. Il est de côté tel quel.";
-            return (true, Some(note.into()));
+            let note = Note::new(
+                "Modifié pendant le déplacement. Il est de côté tel quel.",
+                "Modifiés pendant le déplacement. Ils sont de côté tels quels.",
+            );
+            return (true, Some(note));
         }
-        ItemResult::Ignored(IgnoreReason::Changed) => {
-            format!("Il a changé depuis l'analyse. {STAYS}")
-        }
-        ItemResult::Ignored(IgnoreReason::Vanished) => {
-            "Il a disparu depuis l'analyse. Rien à mettre de côté.".into()
-        }
-        ItemResult::Ignored(IgnoreReason::Protected) => {
-            format!("Il est maintenant protégé ou derrière un lien. {STAYS}")
-        }
+        ItemResult::Ignored(IgnoreReason::Changed) => Note::new(
+            "Il a changé depuis l'analyse.",
+            "Ils ont changé depuis l'analyse.",
+        )
+        .then(&stays),
+        ItemResult::Ignored(IgnoreReason::Vanished) => Note::new(
+            "Il a disparu depuis l'analyse.",
+            "Ils ont disparu depuis l'analyse.",
+        ),
+        ItemResult::Ignored(IgnoreReason::Protected) => Note::new(
+            "Il est maintenant protégé ou derrière un lien.",
+            "Ils sont maintenant protégés ou derrière un lien.",
+        )
+        .then(&stays),
         ItemResult::Ignored(IgnoreReason::NoLongerSelected) => {
-            format!("Il n'est plus à nettoyer. {STAYS}")
+            Note::new("Il n'est plus à nettoyer.", "Ils ne sont plus à nettoyer.").then(&stays)
         }
-        ItemResult::PutBack => {
-            "Il a changé pendant le déplacement. Il a été remis à sa place.".into()
+        ItemResult::PutBack => Note::new(
+            "Il a changé pendant le déplacement. Il a été remis à sa place.",
+            "Ils ont changé pendant le déplacement. Ils ont été remis à leur place.",
+        ),
+        // Pas « sa place » : c'est la destination, dans la quarantaine, qui est prise.
+        ItemResult::Failed(Failure::Occupied) => {
+            Note::same("L'emplacement prévu est déjà occupé.".into()).then(&stays)
         }
-        ItemResult::Failed(failure) => format!("{}. {STAYS}", cause(failure)),
-        ItemResult::Missing => "Introuvable après le déplacement.".into(),
-        ItemResult::KeptSubstitute { in_quarantine } => substitute(in_quarantine),
-        ItemResult::Undecided => "Déplacement non confirmé. Regardez dans « Mis de côté ».".into(),
-        ItemResult::NotStarted => format!("Pas traité. {STAYS}"),
+        ItemResult::Failed(failure) => cause(failure).then(&stays),
+        ItemResult::Missing => Note::new(
+            "Introuvable après le déplacement.",
+            "Introuvables après le déplacement.",
+        ),
+        ItemResult::KeptSubstitute { in_quarantine } => Note::same(substitute(in_quarantine)),
+        ItemResult::Undecided => unconfirmed(),
+        ItemResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
     };
     (false, Some(note))
 }
 
-pub fn substitute(in_quarantine: &std::path::Path) -> String {
+/// Ce que devient un fichier remis en place : l'est-il, et ce qu'il faut en dire.
+pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<Note>) {
+    let stays = Note::new("Il reste de côté.", "Ils restent de côté.");
+    let note = match result {
+        RestoreResult::Restored { modified: false } => return (true, None),
+        RestoreResult::Restored { modified: true } => {
+            let note = Note::new(
+                "Modifié depuis sa mise de côté. Il est remis en place tel quel.",
+                "Modifiés depuis leur mise de côté. Ils sont remis en place tels quels.",
+            );
+            return (true, Some(note));
+        }
+        // Réglés avant : rien à en dire.
+        RestoreResult::AlreadyRestored
+        | RestoreResult::SubstituteRemoved
+        | RestoreResult::NotRestorable(
+            ElementStatus::NotMoved
+            | ElementStatus::Restored
+            | ElementStatus::InQuarantine { .. }
+            | ElementStatus::Purged { .. },
+        ) => return (false, None),
+        RestoreResult::Refused => {
+            Note::same("Le dossier d'origine n'est plus un dossier que Zaki nettoie.".into())
+                .then(&stays)
+        }
+        RestoreResult::RootGone { expected, reason } => {
+            let why = match reason {
+                SkipReason::Absent => "n'existe plus".to_owned(),
+                SkipReason::Moved { variable } => format!("a été changé par {variable}"),
+                SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
+                SkipReason::Unreadable(error) => format!("est illisible ({})", visible(error)),
+            };
+            let expected = display_path(expected);
+            Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
+        }
+        RestoreResult::Failed(failure) => cause(failure).then(&stays),
+        RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => Note::new(
+            "Introuvable parmi les fichiers mis de côté.",
+            "Introuvables parmi les fichiers mis de côté.",
+        ),
+        RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
+            Note::same(substitute(in_quarantine))
+        }
+        RestoreResult::Interrupted
+        | RestoreResult::NotRestorable(
+            ElementStatus::Pending
+            | ElementStatus::RestorePending { .. }
+            | ElementStatus::PurgePending { .. },
+        ) => unconfirmed(),
+        RestoreResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
+    };
+    (false, Some(note))
+}
+
+fn unconfirmed() -> Note {
+    Note::same("Déplacement non confirmé. Regardez dans « Mis de côté ».".into())
+}
+
+pub fn substitute(in_quarantine: &Path) -> String {
     format!(
-        "Un dossier ou un lien a pris sa place pendant le déplacement. À vérifier à la main : {}",
+        "Un dossier ou un lien a pris la place d'un fichier pendant le déplacement. À vérifier à la main : {}",
         display_path(in_quarantine)
     )
 }
 
-pub fn cause(failure: &Failure) -> String {
+fn cause(failure: &Failure) -> Note {
     match failure {
-        Failure::Locked => "Un programme l'utilise".into(),
-        Failure::PermissionDenied => "Accès refusé".into(),
-        Failure::OtherVolume => "Il est sur un autre disque".into(),
-        Failure::Occupied => "Un autre fichier a pris sa place".into(),
-        Failure::Unsupported => "Ce disque ne permet pas de le déplacer sans risque".into(),
-        Failure::Io(detail) => format!("Erreur du disque ({})", visible(detail)),
+        Failure::Locked => Note::new("Un programme l'utilise.", "Un programme les utilise."),
+        Failure::PermissionDenied => Note::same("Accès refusé.".into()),
+        Failure::OtherVolume => Note::new(
+            "Il est sur un autre disque.",
+            "Ils sont sur un autre disque.",
+        ),
+        Failure::Occupied => Note::new(
+            "Un autre fichier a pris sa place.",
+            "D'autres fichiers ont pris leur place.",
+        ),
+        Failure::Unsupported => Note::new(
+            "Ce disque ne permet pas de le déplacer sans risque.",
+            "Ce disque ne permet pas de les déplacer sans risque.",
+        ),
+        Failure::Io(detail) => Note::same(format!("Erreur du disque ({}).", visible(detail))),
     }
 }

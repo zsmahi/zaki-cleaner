@@ -2,13 +2,16 @@
 
 #![forbid(unsafe_code)]
 
+mod aside;
+mod desk;
 mod files;
 mod report;
 mod session;
 pub mod words;
 
-pub use session::Desk;
-use session::{Engine, Session};
+pub use desk::Desk;
+use desk::Engine;
+use session::Session;
 
 use std::path::Path;
 
@@ -57,6 +60,9 @@ pub fn build<R: Runtime>(
         .on_navigation(|_, url| is_page(url))
         .build();
     builder
+        // Sous macOS, « Quitter » du menu fourni par Tauri arrête tout sans rien demander.
+        // Celui du Dock reste à traiter avant la publication sur macOS (v1.3).
+        .enable_macos_default_menu(false)
         .plugin(stay_on_page)
         .manage(Notice(notice_text.map(str::to_owned)))
         .manage(Session::new(engine))
@@ -78,7 +84,8 @@ pub fn build<R: Runtime>(
             session::freeze,
             session::abandon,
             session::set_aside,
-            session::moved
+            session::moved,
+            session::restore
         ])
         .build(context())
 }
@@ -114,7 +121,7 @@ fn show(
 ) -> tauri::Result<()> {
     let app = build(Builder::default(), engine, notice)?;
     open_window(&app, data)?;
-    // macOS quitte l'application sans fermer d'abord la fenêtre.
+    // Une sortie demandée autrement que par la fenêtre.
     app.run_return(|app, event| {
         if let RunEvent::ExitRequested { api, .. } = event
             && !may_close(app)

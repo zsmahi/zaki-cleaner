@@ -90,11 +90,8 @@ fn old_set_aside_is_shown_with_its_date() {
     let (bench, _) = planned();
     let exam = bench.call("analyse", json!({})).unwrap();
     let aside = &exam["aside"];
-    assert!(aside["since"].as_u64().is_some(), "{aside}");
-    assert_eq!(
-        (&aside["atLeast"], &exam["attention"]),
-        (&json!(false), &json!(false))
-    );
+    assert!(aside["rows"][0]["date"].as_u64().is_some(), "{aside}");
+    assert_eq!(exam["attention"], false);
     assert_ne!(aside["size"], text::screen_size(0));
 }
 
@@ -130,7 +127,10 @@ fn home_shows_the_set_aside_without_scanning() {
     let env = world::create(data.path(), 1024).unwrap();
     let bench = support::open_with(data, Desk(env, Untouched), None);
     let home = bench.call("home", json!({})).unwrap();
-    assert!(home["aside"]["since"].as_u64().is_some(), "{home}");
+    assert!(
+        home["aside"]["rows"][0]["date"].as_u64().is_some(),
+        "{home}"
+    );
     assert_eq!(
         (&home["attention"], &home["message"]),
         (&json!(false), &Value::Null)
@@ -173,8 +173,9 @@ fn first_opening_creates_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
     let bench = support::open_with(data, Desk(env, Untouched), None);
     let home = bench.call("home", json!({})).unwrap();
-    let nothing =
-        json!({ "aside": null, "attention": false, "message": null, "disk": home["disk"] });
+    let nothing = json!({
+        "aside": null, "attention": false, "alerts": [], "message": null, "disk": home["disk"],
+    });
     assert_eq!(home, nothing);
     assert!(!dir.exists());
 }

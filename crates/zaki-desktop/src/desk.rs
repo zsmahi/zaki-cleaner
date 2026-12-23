@@ -1,0 +1,429 @@
+//! Le moteur, vu de la fenêtre : ses résultats en textes et en nombres.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::ops::ControlFlow;
+use std::path::Path;
+use std::time::SystemTime;
+
+use serde_json::{Value, json};
+use zaki_application::text::{Tally, display_path, issue_label, screen_size, unavailable, visible};
+use zaki_application::{
+    Environment, ExecutionRefused, FileSystem, IssueKind, Processes, Progress,
+    QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
+    prepare, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
+};
+use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
+use zaki_infra::{FsQuarantine, disk_space};
+
+use crate::aside::{Aside, alerts};
+use crate::files::{DETAILS, screen_files, size_text};
+use crate::report::{self, Noted, Report, Verb};
+use crate::words::{Words, words};
+
+/// Appelé avec le nom de la règle et le nombre de fichiers vus ; `Break` arrête.
+pub type Watch<'a> = &'a mut dyn FnMut(&str, usize) -> ControlFlow<()>;
+
+/// Le moteur, vu de la fenêtre.
+pub trait Engine: Send + Sync {
+    /// `None` : arrêtée.
+    fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>>;
+    /// Ce qui est déjà de côté, sans rien analyser.
+    fn aside(&self) -> Result<Aside, Refusal>;
+    /// Les lignes d'un plan figé, programmes ouverts relus à l'instant.
+    fn rows(&self, plan: &CleaningPlan) -> Vec<Value>;
+    /// Met de côté un plan que l'utilisateur vient d'approuver.
+    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
+    /// Remet en place les fichiers d'une mise de côté.
+    fn restore(&self, execution: &str, progress: Progress) -> Result<Report, Refusal>;
+    /// Le disque du dossier personnel. `null` : illisible, donc aucun chiffre.
+    fn disk(&self) -> Value;
+}
+
+/// Ce que l'analyse a trouvé et que la fenêtre montre.
+pub struct Exam {
+    /// Avant l'analyse.
+    pub at: SystemTime,
+    /// Le texte pour la page.
+    pub view: Value,
+    /// Les fichiers du plan, dans son ordre.
+    pub planned: Vec<Finding>,
+    /// Par règle proposée, ses fichiers.
+    pub tallies: BTreeMap<String, Tally>,
+    /// Ce qui est déjà de côté.
+    pub aside: Aside,
+    /// Le plan montré par l'écran de confirmation. Oublié avec l'examen.
+    pub frozen: Option<Frozen>,
+}
+
+/// Un plan montré, en attente du bouton : `id` ne sert qu'une fois.
+pub struct Frozen {
+    pub id: u64,
+    pub plan: CleaningPlan,
+    pub scanned_at: SystemTime,
+}
+
+/// Aucun plan possible : pourquoi, et le détail.
+pub struct Refusal {
+    pub message: String,
+    pub details: Vec<String>,
+}
+
+/// Le vrai moteur , sur un environnement et un parcours donnés.
+pub struct Desk<E, F>(pub E, pub F);
+
+impl<E, F> Engine for Desk<E, F>
+where
+    E: Environment + Processes + Send + Sync,
+    F: FileSystem + Send + Sync,
+{
+    fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>> {
+        let Self(env, fs) = self;
+        let rules = match rules_for(env.platform()) {
+            Ok(rules) => rules,
+            // Un test interdit une règle intégrée invalide.
+            Err(_) => return Some(Err(Refusal::because("Une règle intégrée est invalide."))),
+        };
+        let at = env.now();
+        let report = scan_while(&rules, env, fs, &mut |rule, seen| {
+            watch(words(&rule.id).map_or(&rule.id.0, |words| words.name), seen)
+        })?;
+        Some(self.examine(&rules, &report, at))
+    }
+
+    fn aside(&self) -> Result<Aside, Refusal> {
+        let env = &self.0;
+        let dir = env
+            .quarantine_dir()
+            .map_err(|refused| Refusal::from(&QuarantineUnavailable::Refused(refused)))?;
+        // Absente, la lire la créerait : rien n'est créé à la première ouverture.
+        let absent = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
+        if dir.symlink_metadata().is_err_and(absent) {
+            return Ok(Aside::default());
+        }
+        let listing = list(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
+        Ok(Aside::new(&listing, &dir, &FsQuarantine))
+    }
+
+    fn rows(&self, plan: &CleaningPlan) -> Vec<Value> {
+        let env = &self.0;
+        let tallies = tallied(plan.entries());
+        let rules = rules_for(env.platform()).unwrap_or_default();
+        let running = tools_in_use(
+            rules.iter().filter(|rule| tallies.contains_key(&rule.id.0)),
+            env,
+        );
+        let row = |rule: &Rule| Some(offered(rule, tallies.get(&rule.id.0)?, &running));
+        rules.iter().filter_map(row).collect()
+    }
+
+    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal> {
+        let env = &self.0;
+        let rules = rules_for(env.platform())
+            .map_err(|_| Refusal::because("Une règle intégrée est invalide."))?;
+        let shown = frozen.plan.entries().to_vec();
+        let done = clean(
+            frozen.plan.approve(),
+            &rules,
+            env,
+            &FsQuarantine,
+            frozen.scanned_at,
+            progress,
+        )
+        .map_err(|error| Refusal::from(&error))?;
+        let mut moved = Tally::default();
+        let mut others = Vec::new();
+        // Un résultat par fichier du plan, dans le même ordre.
+        for (finding, (_, result)) in shown.iter().zip(&done.report.items) {
+            let (aside, note) = report::set_aside(result);
+            if aside {
+                add(&mut moved, finding);
+            }
+            others.extend(note.map(|note| Noted {
+                path: finding.path.clone(),
+                size: Some(finding.identity.size),
+                note,
+                problem: !aside,
+            }));
+        }
+        let verb = Verb {
+            done: "mis de côté",
+            incomplete: "Mise de côté incomplète",
+        };
+        Ok(Report::new(
+            &verb,
+            moved.count,
+            Some(size_text(moved.space, moved.at_least)),
+            others,
+            done.report.stopped.as_deref(),
+            self.alerts(&done.reconciled),
+        ))
+    }
+
+    fn restore(&self, execution: &str, progress: Progress) -> Result<Report, Refusal> {
+        let done = restore(execution, None, &self.0, &FsQuarantine, progress)
+            .map_err(|refused| Refusal::from(&refused))?;
+        let mut count = 0;
+        let mut others = Vec::new();
+        for item in &done.items {
+            let (back, note) = report::put_back(&item.result, &item.in_quarantine);
+            count += usize::from(back);
+            others.extend(note.map(|note| Noted {
+                path: item.origin.clone(),
+                size: None,
+                note,
+                problem: !back,
+            }));
+        }
+        let verb = Verb {
+            done: "remis en place",
+            incomplete: "Remise en place incomplète",
+        };
+        Ok(Report::new(
+            &verb,
+            count,
+            None,
+            others,
+            done.stopped.as_deref(),
+            self.alerts(&done.reconciled),
+        ))
+    }
+
+    fn disk(&self) -> Value {
+        let Ok(home) = self.0.home_dir() else {
+            return Value::Null;
+        };
+        match disk_space(&home) {
+            Ok(space) if space.total > 0 => json!({
+                "name": disk_name(&home),
+                "free": screen_size(space.free),
+                "total": screen_size(space.total),
+                "used": 1.0 - space.free as f64 / space.total as f64,
+            }),
+            _ => Value::Null,
+        }
+    }
+}
+
+/// « Disque C: », ou « Disque » là où il n'a pas de lettre.
+fn disk_name(path: &Path) -> String {
+    use std::path::{Component, Prefix::*};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Disk(letter) | VerbatimDisk(letter) => format!("Disque {}:", char::from(letter)),
+            _ => "Disque".to_owned(),
+        },
+        _ => "Disque".to_owned(),
+    }
+}
+
+impl<E: Environment + Processes + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
+    fn alerts(&self, reconciled: &[Reconciled]) -> Vec<String> {
+        let dir = self.0.quarantine_dir().unwrap_or_default();
+        alerts(reconciled, &dir)
+    }
+
+    fn examine(
+        &self,
+        rules: &[Rule],
+        report: &ScanReport,
+        at: SystemTime,
+    ) -> Result<Exam, Refusal> {
+        let env = &self.0;
+        if report.has_refused_root() {
+            let mut refusal = Refusal::because("Un dossier à analyser n'est pas celui attendu.");
+            refusal.details = details(&report.issues);
+            return Err(refusal);
+        }
+        let aside = self.aside()?;
+        let volume =
+            quarantine_volume(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
+        let prepared = prepare(report, volume)
+            .map_err(|_| Refusal::because("Un dossier à analyser n'est pas celui attendu."))?;
+        // Les chiffres montrés sont ceux du plan, pas ceux de l'analyse.
+        let planned = match &prepared.plan {
+            Ok(plan) => plan.entries().to_vec(),
+            Err(refused) if refused.reasons == [PlanRefusal::Empty] => Vec::new(),
+            Err(_) => {
+                return Err(Refusal::because(
+                    "Un fichier trouvé ne peut pas être mis de côté sans risque.",
+                ));
+            }
+        };
+        let tallies = tallied(&planned);
+        let shown = rules.iter().filter(|rule| tallies.contains_key(&rule.id.0));
+        let running = tools_in_use(shown, env);
+        let rows: Vec<Value> = rules
+            .iter()
+            .filter_map(|rule| {
+                let skipped = report.skipped.iter().find(|s| s.rule_id == rule.id);
+                match (tallies.get(&rule.id.0), skipped) {
+                    (Some(tally), _) => Some(offered(rule, tally, &running)),
+                    (None, Some(skipped)) => left_alone(rule, &skipped.reason),
+                    (None, None) => None,
+                }
+            })
+            .collect();
+        let view = json!({
+            "state": "exam",
+            "rows": rows,
+            "otherDisk": match prepared.other_volume.len() {
+                0 => Value::Null,
+                n => format!("{} sur un autre disque : pas proposés.", screen_files(n)).into(),
+            },
+            "issues": issues(&report.issues),
+        });
+        Ok(Exam {
+            at,
+            view,
+            planned,
+            tallies,
+            aside,
+            frozen: None,
+        })
+    }
+}
+
+fn tallied(findings: &[Finding]) -> BTreeMap<String, Tally> {
+    let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
+    for finding in findings {
+        add(
+            tallies.entry(finding.rule_id.0.clone()).or_default(),
+            finding,
+        );
+    }
+    tallies
+}
+
+pub fn add(tally: &mut Tally, finding: &Finding) {
+    tally.add(finding.identity.size, finding.link_count, finding.allocated);
+}
+
+impl Refusal {
+    /// Le message et sa cause, à la suite.
+    pub fn text(&self) -> String {
+        let details = self.details.iter().map(String::as_str);
+        let all: Vec<&str> = std::iter::once(&*self.message).chain(details).collect();
+        all.join(" ")
+    }
+
+    pub fn view(&self) -> Value {
+        json!({ "state": "refused", "message": self.message, "details": self.details })
+    }
+
+    pub fn because(message: &str) -> Self {
+        Self {
+            message: format!("{message} Aucun fichier n'a été déplacé."),
+            details: Vec::new(),
+        }
+    }
+}
+
+impl From<&QuarantineUnavailable> for Refusal {
+    fn from(error: &QuarantineUnavailable) -> Self {
+        if *error == QuarantineUnavailable::Locked {
+            return Self::because(
+                "Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté.",
+            );
+        }
+        let mut refusal =
+            Self::because("Le dossier des fichiers mis de côté ne peut pas être utilisé.");
+        refusal.details.push(unavailable(error));
+        refusal
+    }
+}
+
+impl From<&ExecutionRefused> for Refusal {
+    fn from(refused: &ExecutionRefused) -> Self {
+        match refused {
+            ExecutionRefused::Unavailable(error) => Self::from(error),
+            ExecutionRefused::Unreadable(_) => {
+                Self::because("La liste de cette mise de côté est illisible.")
+            }
+            ExecutionRefused::UnknownExecution(_)
+            | ExecutionRefused::NotReconciled
+            | ExecutionRefused::UnknownElements(_)
+            | ExecutionRefused::UnknownRule(_)
+            | ExecutionRefused::ReversedRange(..) => {
+                Self::because("Ces fichiers ne sont plus parmi ceux mis de côté.")
+            }
+        }
+    }
+}
+
+/// Une ligne à cocher.
+fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse) -> Value {
+    let words = words_of(rule);
+    let alert = running.get(&rule.id).map(|tools| {
+        let tool = words.tool;
+        let open = match tools {
+            Some(_) => format!("{tool} est peut-être ouvert"),
+            None => format!("Impossible de savoir si {tool} est ouvert"),
+        };
+        format!("{open} : mieux vaut le fermer avant de continuer.")
+    });
+    json!({
+        "rule": rule.id.0,
+        "name": words.name,
+        "phrase": words.phrase,
+        "alert": alert,
+        "size": screen_size(tally.space),
+        "atLeast": tally.at_least,
+        "available": true,
+    })
+}
+
+/// Une ligne qui ne se coche pas. Un outil absent n'en a pas.
+fn left_alone(rule: &Rule, reason: &SkipReason) -> Option<Value> {
+    let alert = match reason {
+        SkipReason::Absent => return None,
+        SkipReason::Moved { variable } => {
+            format!("Rangé ailleurs par le réglage {variable} : laissé tel quel.")
+        }
+        SkipReason::NotAFolder => {
+            "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()
+        }
+        SkipReason::Unreadable(error) => {
+            format!("Dossier illisible, laissé tel quel : {}", visible(error))
+        }
+    };
+    let words = words_of(rule);
+    Some(json!({ "rule": rule.id.0, "name": words.name, "alert": alert, "available": false }))
+}
+
+fn words_of(rule: &Rule) -> Words {
+    // Un test interdit une règle intégrée sans texte.
+    words(&rule.id).unwrap_or(Words {
+        name: "Autres fichiers",
+        tool: "un programme",
+        phrase: "",
+    })
+}
+
+fn issues(issues: &[ScanIssue]) -> Value {
+    let summary = match issues.len() {
+        0 => return Value::Null,
+        1 => "1 élément n'a pas pu être vérifié : il n'est pas proposé.".to_owned(),
+        n => format!("{n} éléments n'ont pas pu être vérifiés : ils ne sont pas proposés."),
+    };
+    json!({
+        "summary": summary,
+        "details": details(issues),
+        "more": issues.len().saturating_sub(DETAILS),
+    })
+}
+
+fn details(issues: &[ScanIssue]) -> Vec<String> {
+    issues.iter().take(DETAILS).map(issue_text).collect()
+}
+
+fn issue_text(issue: &ScanIssue) -> String {
+    let label = match &issue.kind {
+        IssueKind::Vanished => "disparu pendant l'analyse".into(),
+        kind => issue_label(kind),
+    };
+    match issue.path.as_deref() {
+        Some(path) => format!("{} : {label}", display_path(path)),
+        None => label,
+    }
+}

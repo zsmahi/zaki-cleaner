@@ -116,7 +116,8 @@ Icône, nom, une phrase, taille puis case du système à droite. Toute la carte 
 | Ouvrir une suppression | Bord et texte rouges, 44 px, points de suspension | Ouvre la boîte, ne détruit rien |
 | Supprimer définitivement | Fond rouge, 44 px | Seulement dans la boîte |
 | Annuler | Fond de la page, bord en texte secondaire, 44 px | Boîte |
-| Lien | Bleu, souligné, gras | Voir une liste, remettre en place, réessayer |
+| Secondaire | Fond de carte, bord en texte secondaire, 40 px | Retour, arrêter, remettre en place |
+| Lien | Bleu, souligné, gras | Voir une liste, réessayer |
 
 Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écarté de 2 px. Un bouton inactif est un aplat gris (`--color-off`), sans pointillés, au texte secondaire encore lisible.
 
@@ -127,6 +128,10 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 ### Confirmation et rapport d'un déplacement
 
 Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant le déplacement, la barre de progression du système, avec « 12 sur 61 ».
+
+### Ligne d'une mise de côté
+
+Une carte sans case ni couleur de catégorie : date en gras, taille à droite, nombre de fichiers, puis « Remettre en place » et le lien « Voir les fichiers ».
 
 ### Boîte de confirmation
 

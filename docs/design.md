@@ -261,7 +261,7 @@ Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le ra
 - Un anneau montre le disque du dossier personnel : la place libre et la taille, lues au système, et la part occupée en bleu. Illisible, l'anneau reste vide et l'écran dit « Espace libre inconnu ».
 - Une phrase dit que l'analyse ne déplace et ne supprime rien. « Analyser » est le seul bouton hors de la navigation, sélectionné à l'ouverture.
 - « Arrêter » pendant l'analyse ramène à l'accueil. Aucun plan ne sort d'une analyse arrêtée.
-- S'il existe des fichiers mis de côté, la navigation dit leur place sur tous les écrans et mène à leur page, « Mis de côté », qui dit leur date. Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
+- S'il existe des fichiers mis de côté, la navigation dit leur place sur tous les écrans et mène à leur page, « Mis de côté ». Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
 
 ### Résultats
 
@@ -292,7 +292,11 @@ La purge se confirme par la boîte décrite dans l'ADR 0007. Elle porte sur les 
 
 ### Déjà mis de côté
 
-« Voir les fichiers » et « Remettre en place » sont offerts sur la page « Mis de côté », à un clic de tout écran. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
+La page « Mis de côté », à un clic de tout écran, a une ligne par mise de côté, la plus récente d'abord : date, nombre de fichiers, place, « Remettre en place » et « Voir les fichiers ».
+
+- Une remise en place ne demande pas de confirmation : elle ne peut rien écraser. Un fichier dont la place est prise reste de côté, et le rapport le dit.
+- Un fichier modifié depuis sa mise de côté est remis en place tel quel, et signalé.
+- Un problème qui touche ces fichiers est annoncé sur l'accueil, les résultats et les rapports, et détaillé ici, jusqu'à la fermeture de la fenêtre.
 
 ### Tests de l'interface
 

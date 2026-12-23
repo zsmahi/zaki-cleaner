@@ -132,12 +132,32 @@
           <span></span>
         </p>
         <ul id="report-reasons"></ul>
+        <p class="alert attention" hidden>
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span>Un problème touche des fichiers déjà mis de côté.</span>
+        </p>
       </div>
       <footer class="zone">
         <button type="button" id="finish" class="main">Terminer</button>
         <button type="button" id="report-see" class="link" hidden></button>
       </footer>
     </main>
+
+    <template id="held-row">
+      <section class="held">
+        <h2></h2>
+        <span class="size"></span>
+        <p class="count muted"></p>
+        <p class="alert">
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span></span>
+        </p>
+        <div class="actions">
+          <button type="button" class="second back">Remettre en place</button>
+          <button type="button" class="link see">Voir les fichiers</button>
+        </div>
+      </section>
+    </template>
 
     <template id="reason">
       <li class="alert">
@@ -146,22 +166,21 @@
       </li>
     </template>
 
-    <main id="aside" class="zone" hidden>
-      <h1 tabindex="-1">Mis de côté</h1>
-      <p id="empty" class="muted" hidden>Aucun fichier n’est mis de côté.</p>
-      <section id="kept" hidden>
+    <main id="aside" class="screen" hidden>
+      <header class="zone">
+        <h1 tabindex="-1">Mis de côté</h1>
         <p id="kept-size" class="big"></p>
-        <p id="since" class="muted"></p>
-        <p class="muted">La place sera libérée à la suppression.</p>
-      </section>
-      <p class="alert attention" hidden>
-        <span class="icon" aria-hidden="true">&#xe7ba;</span>
-        <span>Un problème touche des fichiers déjà mis de côté.</span>
-      </p>
-      <p class="message" hidden></p>
-      <div id="actions" hidden>
-        <button type="button" class="link" disabled>Voir les fichiers</button>
-        <button type="button" class="link" disabled>Remettre en place</button>
+      </header>
+      <div class="zone">
+        <p id="empty" class="muted" hidden>Aucun fichier n’est mis de côté.</p>
+        <p id="kept" class="muted" hidden>La place sera libérée à la suppression.</p>
+        <p class="alert attention" hidden>
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span>Un problème touche des fichiers déjà mis de côté.</span>
+        </p>
+        <ul id="alerts" class="files"></ul>
+        <p class="message" hidden></p>
+        <div id="held-rows"></div>
       </div>
     </main>
 

@@ -52,6 +52,7 @@ fn our_commands_need_a_permission() {
         "abandon",
         "set_aside",
         "moved",
+        "restore",
     ] {
         let refused = support::call(&other, cmd, json!({})).unwrap_err();
         assert!(

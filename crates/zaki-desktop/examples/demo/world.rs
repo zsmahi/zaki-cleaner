@@ -114,6 +114,11 @@ pub fn create(base: &Path, unit: usize) -> io::Result<DemoEnvironment> {
     }
     set_aside(&env)?;
     env.clock = today;
+    // Une place reprise depuis : sa remise en place est refusée, rien n'est écrasé.
+    let taken = env.temp.join("Installation").join("ancien-17.tmp");
+    fs::write(&taken, "nouveau fichier du même nom")?;
+    let taken = File::options().write(true).open(taken)?;
+    taken.set_modified(env.now())?;
 
     for index in 0..60 {
         let name = format!("~DF{:04X}.tmp", 0x3A10 + index * 7);

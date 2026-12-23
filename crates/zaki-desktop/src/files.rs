@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zaki_application::text::{display_path, screen_size, visible};
+use zaki_application::text::{self, display_path, screen_size, visible};
+
+/// Raisons ou problèmes détaillés au plus ; les autres sont comptés.
+pub const DETAILS: usize = 50;
 
 /// Fichiers par page.
 const PAGE: usize = 200;
@@ -11,7 +14,8 @@ const PAGE: usize = 200;
 /// Un fichier à montrer. `note` : ce qui le concerne, lui seul.
 pub struct Shown<'a> {
     pub path: &'a Path,
-    pub size: u64,
+    /// `None` : inconnue, donc pas montrée.
+    pub size: Option<u64>,
     pub note: Option<&'a str>,
 }
 
@@ -33,7 +37,22 @@ fn described(file: &Shown) -> Value {
     json!({
         "name": visible(&name.to_string_lossy()),
         "folder": file.path.parent().map(display_path),
-        "size": screen_size(file.size),
+        "size": file.size.map(screen_size),
         "note": file.note,
     })
+}
+
+/// « 1 394 fichiers », sans coupure de ligne.
+pub fn screen_files(count: usize) -> String {
+    text::files(count).replace(' ', "\u{a0}")
+}
+
+/// « 12 Mo », ou « 12 Mo au moins » si une place n'a pas pu être lue.
+pub fn size_text(bytes: u64, at_least: bool) -> String {
+    let size = screen_size(bytes);
+    if at_least {
+        format!("{size} au moins")
+    } else {
+        size
+    }
 }

@@ -1,0 +1,175 @@
+//! Ce qui est déjà de côté : une ligne par mise de côté, ses fichiers, ses problèmes.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use zaki_application::text::{display_path, visible};
+use zaki_application::{
+    EntryKind, ExecutionSummary, ListedElement, Listing, Quarantine, ReconcileError, Reconciled,
+};
+use zaki_domain::{ElementStatus, Record};
+
+use crate::files::{Shown, screen_files, size_text};
+use crate::report::substitute;
+
+/// Un fichier de côté.
+pub struct Kept {
+    path: PathBuf,
+    size: u64,
+    note: Option<String>,
+}
+
+impl Kept {
+    pub fn shown(&self) -> Shown<'_> {
+        Shown {
+            path: &self.path,
+            size: Some(self.size),
+            note: self.note.as_deref(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Aside {
+    /// `null` : rien de côté.
+    pub view: Value,
+    /// Par mise de côté montrée, ses fichiers.
+    pub kept: BTreeMap<String, Vec<Kept>>,
+    /// Les problèmes, en toutes lettres.
+    pub alerts: Vec<String>,
+}
+
+impl Aside {
+    /// `dir` : le dossier de la quarantaine.
+    pub fn new(listing: &Listing, dir: &Path, quarantine: &impl Quarantine) -> Self {
+        let alerts = alerts(&listing.reconciled, dir);
+        let mut rows = Vec::new();
+        let mut kept = BTreeMap::new();
+        // La plus récente d'abord.
+        for execution in listing.executions.iter().rev() {
+            let (files, present) = files_of(execution, quarantine);
+            if files.is_empty() && execution.occupied.bytes == 0 && execution.elements.is_ok() {
+                continue;
+            }
+            rows.push(row(execution, &files, present));
+            kept.insert(execution.name.clone(), files);
+        }
+        let (bytes, at_least) = listing.total_occupied();
+        let view = if rows.is_empty() {
+            Value::Null
+        } else {
+            json!({ "size": size_text(bytes, at_least), "rows": rows })
+        };
+        Self { view, kept, alerts }
+    }
+}
+
+fn row(execution: &ExecutionSummary, files: &[Kept], present: usize) -> Value {
+    let approved = execution.header.as_ref().map(|header| header.approved_at);
+    let occupied = &execution.occupied;
+    let to_check = files.len() - present;
+    json!({
+        "id": execution.name,
+        "date": approved.and_then(milliseconds),
+        "files": screen_files(present),
+        "size": size_text(occupied.bytes, occupied.at_least),
+        "restorable": present > 0,
+        "listed": !files.is_empty(),
+        "problem": match (&execution.elements, to_check) {
+            (Err(_), _) => Some("Liste illisible : ces fichiers ne sont pas touchés.".to_owned()),
+            (_, 0) => None,
+            (_, n) => Some(format!("{} à vérifier : voir la liste.", screen_files(n))),
+        },
+    })
+}
+
+fn milliseconds(date: SystemTime) -> Option<u64> {
+    let elapsed = date.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(elapsed.as_millis()).ok()
+}
+
+/// Les fichiers à montrer, et combien sont bien là.
+fn files_of(execution: &ExecutionSummary, quarantine: &impl Quarantine) -> (Vec<Kept>, usize) {
+    let mut present = 0;
+    let mut files = Vec::new();
+    for element in execution.elements.iter().flatten() {
+        let (size, note, here) = match &element.state.status {
+            // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
+            ElementStatus::InQuarantine { identity } => {
+                let note = unusual(element, quarantine);
+                let here = note.is_none();
+                (identity.size, note, here)
+            }
+            ElementStatus::KeptSubstitute
+                if quarantine.kind_of(&element.in_quarantine) != EntryKind::Nothing =>
+            {
+                let note = substitute(&element.in_quarantine);
+                (element.state.planned.identity.size, Some(note), false)
+            }
+            _ => continue,
+        };
+        present += usize::from(here);
+        files.push(Kept {
+            path: element.state.planned.origin.clone(),
+            size,
+            note,
+        });
+    }
+    (files, present)
+}
+
+/// Pourquoi un fichier de côté n'est pas là où il devrait être.
+fn unusual(element: &ListedElement, quarantine: &impl Quarantine) -> Option<String> {
+    let place = display_path(&element.in_quarantine);
+    match quarantine.kind_of(&element.in_quarantine) {
+        EntryKind::File => None,
+        EntryKind::Nothing => Some(format!("Introuvable : {place}")),
+        EntryKind::Unreadable => Some(format!("Illisible : {place}")),
+        _ => Some(format!("Un dossier ou un lien a pris sa place : {place}")),
+    }
+}
+
+/// Ce que la remise en ordre des journaux signale, une phrase par problème.
+pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
+    let mut alerts = Vec::new();
+    for execution in reconciled.iter().filter(|one| one.needs_attention()) {
+        let folder = display_path(&dir.join(&execution.execution));
+        match &execution.outcome {
+            Err(error) => {
+                let why = match error {
+                    ReconcileError::Inconsistent(_) => "son journal est incohérent".to_owned(),
+                    ReconcileError::Unreadable(_) => "son journal est illisible".to_owned(),
+                    ReconcileError::Journal(error) => {
+                        format!(
+                            "son journal ne peut pas être écrit ({})",
+                            visible(&error.to_string())
+                        )
+                    }
+                    ReconcileError::Read(error) => {
+                        format!(
+                            "le disque ne peut pas être lu ({})",
+                            visible(&error.to_string())
+                        )
+                    }
+                };
+                alerts.push(format!(
+                    "Une mise de côté est laissée telle quelle, {why} : {folder}"
+                ));
+            }
+            Ok(items) => alerts.extend(items.iter().filter_map(|item| {
+                let origin = display_path(&item.origin);
+                match item.record {
+                    Record::Missing { .. } | Record::RestoreMissing { .. } => {
+                        Some(format!("Fichier introuvable après un arrêt : {origin}"))
+                    }
+                    Record::KeptSubstitute { .. } => Some(substitute(&item.in_quarantine)),
+                    _ if item.not_a_file => Some(substitute(&item.in_quarantine)),
+                    _ => None,
+                }
+            })),
+        }
+    }
+    alerts
+}

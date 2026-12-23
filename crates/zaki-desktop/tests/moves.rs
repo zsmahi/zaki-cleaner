@@ -239,6 +239,119 @@ fn busy_quarantine_moves_nothing() {
     assert!(env.temp.join("mise-a-jour.log").exists());
 }
 
+/// Aller et retour : chaque fichier revient, avec son contenu.
+#[test]
+fn set_aside_then_put_back() {
+    let (bench, _) = bench();
+    let old = bench.call("home", json!({})).unwrap()["aside"]["rows"].take();
+    let plan = frozen(&bench, &["temp.user"]);
+    let listed = every(&bench, json!({ "plan": plan["id"] }));
+    let before: Vec<Vec<u8>> = listed.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    bench
+        .call("set_aside", json!({ "id": plan["id"] }))
+        .unwrap();
+
+    let home = bench.call("home", json!({})).unwrap();
+    let rows = home["aside"]["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), old.as_array().unwrap().len() + 1);
+    let row = rows
+        .iter()
+        .find(|row| !old.as_array().unwrap().contains(row))
+        .unwrap();
+    assert_eq!(row["files"], format!("{}\u{a0}fichiers", listed.len()));
+    let kept = every(&bench, json!({ "kept": row["id"] }));
+    assert_eq!(
+        BTreeSet::from_iter(kept),
+        BTreeSet::from_iter(listed.clone())
+    );
+
+    let report = bench.call("restore", json!({ "id": row["id"] })).unwrap();
+    assert_eq!(
+        report["title"],
+        format!("{}\u{a0}fichiers remis en place", listed.len())
+    );
+    assert_eq!(
+        (&report["problem"], &report["others"]),
+        (&json!(false), &json!(0))
+    );
+    let after: Vec<Vec<u8>> = listed.iter().map(|p| std::fs::read(p).unwrap()).collect();
+    assert_eq!(before, after);
+    assert_eq!(bench.call("home", json!({})).unwrap()["aside"]["rows"], old);
+}
+
+/// Une place reprise n'est jamais écrasée ; un fichier modifié est rendu, et signalé.
+#[test]
+fn a_taken_place_is_never_overwritten() {
+    let (bench, env) = bench();
+    let taken = env.temp.join("Installation").join("ancien-17.tmp");
+    let mine = std::fs::read(&taken).unwrap();
+    let home = bench.call("home", json!({})).unwrap();
+    let report = bench
+        .call("restore", json!({ "id": home["aside"]["rows"][0]["id"] }))
+        .unwrap();
+    assert_eq!(report["title"], "Remise en place incomplète");
+    assert_eq!(report["problem"], true);
+    let others = bench.call("files", json!({ "from": 0 })).unwrap();
+    let notes: Vec<(&str, &str)> = others["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            (
+                file["name"].as_str().unwrap(),
+                file["note"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(notes.len(), 3, "{notes:?}");
+    // Le problème d'abord.
+    assert_eq!(notes[0].0, "ancien-17.tmp");
+    assert!(notes[0].1.contains("a pris sa place") && notes[0].1.contains("reste de côté"));
+    assert!(
+        notes[1..]
+            .iter()
+            .all(|(_, note)| note.contains("Modifié depuis")),
+        "{notes:?}"
+    );
+    assert_eq!(std::fs::read(&taken).unwrap(), mine);
+}
+
+/// La page ne désigne qu'une mise de côté qui lui a été montrée.
+#[test]
+fn unknown_execution_is_refused() {
+    let (bench, _) = bench();
+    let refused = bench
+        .call("restore", json!({ "id": "../ailleurs" }))
+        .unwrap();
+    assert_eq!(refused["state"], "refused");
+    assert!(every(&bench, json!({ "kept": "../ailleurs" })).is_empty());
+}
+
+/// Le détail d'un problème est dit, et reste jusqu'à la fermeture.
+#[test]
+fn a_problem_is_detailed() {
+    let (bench, env) = bench();
+    let folder = list(&env, &FsQuarantine).unwrap().executions[0]
+        .folder
+        .clone();
+    let journal = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_file())
+        .unwrap();
+    std::fs::write(journal, "illisible\n".repeat(20)).unwrap();
+    for _ in 0..2 {
+        let home = bench.call("home", json!({})).unwrap();
+        let alerts = home["alerts"].as_array().unwrap();
+        assert_eq!(alerts.len(), 1, "{home}");
+        assert!(
+            alerts[0].as_str().unwrap().contains(&shown(&folder)),
+            "{home}"
+        );
+        assert_eq!(home["aside"]["rows"][0]["restorable"], false);
+    }
+}
+
 /// Un environnement qui attend au premier fichier déplacé.
 struct Paused {
     env: DemoEnvironment,

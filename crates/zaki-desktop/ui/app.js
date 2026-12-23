@@ -51,6 +51,8 @@ function go(track) {
   abandon();
   here = track;
   show(place[track]);
+  // Rien d'affiché : peut-être une lecture refusée, que l'on retente.
+  if (track === "aside" && $("kept").hidden) refresh();
 }
 
 /** Une entrée avance. Elle ne prend pas la place de l'autre. */
@@ -79,12 +81,12 @@ async function home() {
 /** Le disque et ce qui est de côté. */
 async function refresh() {
   const before = exams;
-  const { aside, attention, message, disk } = await invoke("home").catch(() => ({
+  const found = await invoke("home").catch(() => ({
     message: "Les fichiers déjà mis de côté n’ont pas pu être lus.",
   }));
-  ring(disk);
+  ring(found.disk);
   // Même si une analyse a commencé entre-temps : sinon rien ne dirait ce qui est de côté.
-  if (exams === before) held(aside, attention, message);
+  if (exams === before) held(found);
 }
 
 /** L'anneau : la part occupée du disque. Illisible, il reste vide et le dit. */
@@ -97,19 +99,54 @@ function ring(disk) {
 }
 
 /** « Mis de côté » : dans la navigation, dans sa page, et l'alerte sur chaque écran. */
-function held(aside, attention, message) {
+function held({ aside, attention, alerts, message }) {
   for (const alert of document.querySelectorAll(".attention")) alert.hidden = !attention;
   for (const element of document.querySelectorAll(".message")) text(element, message);
-  const size = aside && (aside.atLeast ? `${aside.size} au moins` : aside.size);
-  text($("held"), size);
-  text($("kept-size"), size);
-  $("kept").hidden = $("actions").hidden = !aside;
+  text($("held"), aside?.size);
+  text($("kept-size"), aside?.size);
+  $("kept").hidden = !aside;
   $("empty").hidden = Boolean(aside || attention || message);
-  if (!aside) return;
-  const date = new Date(aside.since);
+  list($("alerts"), alerts ?? []);
+  $("held-rows").replaceChildren(...(aside?.rows ?? []).map(heldRow));
+}
+
+/** Une mise de côté : sa date, ses fichiers, et de quoi les remettre en place. */
+function heldRow(data) {
+  const element = $("held-row").content.cloneNode(true);
+  const find = (selector) => element.querySelector(selector);
+  const title = data.date ? `Mis de côté le ${day(data.date)}` : "Date inconnue";
+  find("h2").textContent = title;
+  find("h2").id = `held-${data.id}`;
+  find(".size").textContent = data.size;
+  text(find(".count"), data.restorable && data.files);
+  find(".alert").hidden = !data.problem;
+  find(".alert :last-child").textContent = data.problem ?? "";
+  for (const button of element.querySelectorAll("button")) {
+    button.setAttribute("aria-describedby", `held-${data.id}`);
+  }
+  find(".back").hidden = !data.restorable;
+  find(".back").addEventListener("click", () => putBack(data.id));
+  find(".see").hidden = !data.listed;
+  find(".see").addEventListener("click", () => openList(title, { kept: data.id }));
+  return element;
+}
+
+function day(milliseconds) {
+  const date = new Date(milliseconds);
   const format = { day: "numeric", month: "long" };
   if (date.getFullYear() !== new Date().getFullYear()) format.year = "numeric";
-  text($("since"), aside.since && `Depuis le ${date.toLocaleDateString("fr-FR", format)}`);
+  // Deux mises de côté du même jour se distinguent par l'heure.
+  const written = date.toLocaleDateString("fr-FR", format).replace(/^1 /, "1er ");
+  return `${written} à ${date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** Sans confirmation : rien ne peut être écrasé. L'examen, lui, ne vaut plus. */
+async function putBack(id) {
+  place.cleaning = "home";
+  const report = await operate("Remise en place en cours…", "restore", { id });
+  if (report.state !== "refused") return tell(report, "aside");
+  reach("aside", "aside");
+  text($("aside").querySelector(".message"), [report.message, ...report.details].join(" "));
 }
 
 async function analyse() {
@@ -183,6 +220,7 @@ async function setAside() {
   const id = frozen;
   if (id === null) return;
   frozen = null;
+  place.aside = "aside"; // un ancien rapport y serait remplacé par celui-ci
   const report = await operate("Mise de côté en cours…", "set_aside", { id });
   if (report.state === "refused") refuse("Rien n’a été mis de côté", report);
   else tell(report, "cleaning", LEFT);
@@ -292,7 +330,7 @@ async function fill(exam) {
   }
 
   exams++;
-  held(exam.aside, exam.attention);
+  held(exam);
   await total();
 }
 
@@ -372,6 +410,22 @@ document.addEventListener("keydown", (event) => {
   if (event.repeat && event.key === "Enter") event.preventDefault();
 });
 
+// Recharger la page en plein déplacement ferait perdre son avancement et son rapport.
+document.addEventListener("keydown", (event) => {
+  const reload = event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r");
+  if (reload) event.preventDefault();
+});
+document.addEventListener("contextmenu", (event) => event.preventDefault());
+
+// Le second clic d'un double-clic tomberait sur un bouton de l'écran suivant.
+document.addEventListener(
+  "click",
+  (event) => {
+    if (event.detail > 1 && event.target.closest("button")) event.stopPropagation();
+  },
+  true,
+);
+
 $("stop").addEventListener("click", () => {
   latest++;
   $("stop").disabled = true;
@@ -386,7 +440,8 @@ $("report-see").addEventListener("click", () => openList("À vérifier", {}));
 $("next").addEventListener("click", more);
 $("back").addEventListener("click", () => {
   show(place[here]);
-  listed.opener.focus();
+  // La ligne a pu être redessinée entre-temps.
+  if (listed.opener.isConnected) listed.opener.focus();
 });
 
 $("analyse").addEventListener("click", analyse);
@@ -396,10 +451,7 @@ $("cancel").addEventListener("click", () => {
   show("exam");
   $("go").focus();
 });
-// Le second clic d'un double-clic sur « Continuer » n'approuve rien.
-$("move").addEventListener("click", (event) => {
-  if (event.detail < 2) setAside();
-});
+$("move").addEventListener("click", setAside);
 $("finish").addEventListener("click", () => {
   place[here] = here === "aside" ? "aside" : "home";
   show(place[here]);

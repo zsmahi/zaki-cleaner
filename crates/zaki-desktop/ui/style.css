@@ -579,7 +579,7 @@ header .second {
 }
 
 footer,
-#actions {
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -597,9 +597,41 @@ footer p {
 
 /* Mis de côté */
 
-#kept,
-#actions {
+#held-rows {
   margin-top: 16px;
+}
+
+.held {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+  padding: 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: var(--color-card);
+}
+
+.held + .held {
+  margin-top: 4px;
+}
+
+.held > :not(h2, .size) {
+  grid-column: 1 / -1;
+}
+
+.held h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.held .second {
+  margin-top: 12px;
+}
+
+.held .link {
+  margin-top: 12px;
 }
 
 /* Petite fenêtre, ou affichage très agrandi : tout se resserre, les boutons restent. */

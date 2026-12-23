@@ -13,6 +13,7 @@
     "allow-freeze",
     "allow-abandon",
     "allow-set-aside",
-    "allow-moved"
+    "allow-moved",
+    "allow-restore"
   ]
 }
