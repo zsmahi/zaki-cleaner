@@ -23,7 +23,10 @@ use zaki_application::{
 use zaki_domain::{
     ApprovedPlan, InvalidProtectedPath, Platform, ProtectedPaths, Record, RootVar, Rule,
 };
-use zaki_infra::{FsQuarantine, FsQuarantineStore, JournalFile, LockedFsQuarantine, StdFileSystem};
+use zaki_infra::{
+    FsQuarantine, FsQuarantineStore, JournalFile, LockedFsQuarantine, StdFileSystem,
+    SystemEnvironment,
+};
 
 mod support;
 use support::TestEnvironment;
@@ -61,10 +64,12 @@ impl Meter {
     }
 }
 
-/// L'environnement d'essai, dont la liste protégée, celle du système, est chronométrée.
+/// L'environnement d'essai, dont la liste protégée, celle du système, et la résolution
+/// des racines sont chronométrées.
 struct MeteredEnvironment {
     inner: TestEnvironment,
     protected: Meter,
+    roots: Meter,
 }
 
 impl Environment for MeteredEnvironment {
@@ -72,10 +77,16 @@ impl Environment for MeteredEnvironment {
         self.inner.platform()
     }
     fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
-        self.inner.resolve(var)
+        self.roots.measure(|| self.inner.resolve(var))
     }
     fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
-        self.inner.allowed_roots(var)
+        self.roots.measure(|| {
+            if var == RootVar::UserTemp {
+                // Injectée, elle ne coûterait rien : la vraie est lue aussi, sans servir.
+                SystemEnvironment::new().allowed_roots(var);
+            }
+            self.inner.allowed_roots(var)
+        })
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         self.protected.measure(|| self.inner.protected_paths())
@@ -167,6 +178,7 @@ struct Sample {
     journal: Reading,
     on_disk: Reading,
     protected: Reading,
+    roots: Reading,
 }
 
 struct Bench {
@@ -180,17 +192,20 @@ struct Bench {
 }
 
 impl Bench {
+    /// Dans le dernier des caches, celui dont la racine est la plus longue à retrouver :
     /// `files` fichiers dans deux niveaux de 256 dossiers, comme le cache de npm. Leur
     /// âge vient de l'horloge de l'essai, avancée de 30 jours.
     fn new(files: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let env = TestEnvironment::new(&fs::canonicalize(dir.path()).unwrap());
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let mut env = TestEnvironment::new(&base);
+        env.caches.local = Some(base.join("Local"));
+        let root = base.join("Local/pip/Cache/http-v2");
         for index in 0..files {
             // Multiplicateur impair : répartit sans hasard, donc toujours pareil.
             let spread = u32::try_from(index).unwrap().wrapping_mul(2_654_435_761);
             let [first, second, ..] = spread.to_be_bytes();
-            let folder = env
-                .root
+            let folder = root
                 .join(format!("{first:02x}"))
                 .join(format!("{second:02x}"));
             fs::create_dir_all(&folder).unwrap();
@@ -199,12 +214,14 @@ impl Bench {
         let mut rules = builtin_rules().unwrap();
         rules.retain(|rule| rule.id.0 == "temp.user");
         assert_eq!(rules.len(), 1);
+        rules[0].root = RootVar::PipHttp;
         Self {
             _dir: dir,
             files,
             env: MeteredEnvironment {
                 inner: env,
                 protected: Meter::default(),
+                roots: Meter::default(),
             },
             quarantine: MeteredQuarantine::default(),
             rules,
@@ -216,6 +233,7 @@ impl Bench {
         self.quarantine.journal.take();
         self.quarantine.on_disk.take();
         self.env.protected.take();
+        self.env.roots.take();
         let start = Instant::now();
         let result = action(self);
         self.samples.push(Sample {
@@ -224,6 +242,7 @@ impl Bench {
             journal: self.quarantine.journal.take(),
             on_disk: self.quarantine.on_disk.take(),
             protected: self.env.protected.take(),
+            roots: self.env.roots.take(),
         });
         result
     }
@@ -361,7 +380,7 @@ fn measure() {
     assert!(passes_asked % 2 == 1);
     let _guard = support::no_spawn();
     println!(
-        "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels)"
+        "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels) | racines s (appels)"
     );
     for files in SIZES {
         let mut passes = Vec::new();
@@ -383,7 +402,7 @@ fn measure() {
             let max = totals.iter().copied().fold(0.0, f64::max);
             let sample = &passes[0][index];
             println!(
-                "{files:>8} | {:<14} | {:>8.2} ({min:.2} à {max:.2}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({})",
+                "{files:>8} | {:<14} | {:>8.2} ({min:.2} à {max:.2}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({})",
                 sample.command,
                 median(totals),
                 median(column(|sample| sample.journal.time)),
@@ -392,6 +411,8 @@ fn measure() {
                 sample.on_disk.calls,
                 median(column(|sample| sample.protected.time)),
                 sample.protected.calls,
+                median(column(|sample| sample.roots.time)),
+                sample.roots.calls,
             );
         }
         println!("{files:>8} | journal après clean : {journal_bytes} octets");

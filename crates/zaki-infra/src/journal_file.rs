@@ -156,7 +156,7 @@ impl zaki_application::Journal for JournalFile {
 
     fn still_on_disk(&self) -> io::Result<()> {
         let lost = |reason: &str| io::Error::other(format!("journal {reason} pendant la purge"));
-        let named = open_journal(&self.path, false).map_err(|error| match error {
+        let named = open_for_check(&self.path).map_err(|error| match error {
             Unreadable::Io(error) => lost(&format!("devenu illisible ({error})")),
             _ => lost("remplacé"),
         })?;
@@ -230,10 +230,29 @@ fn open_journal(path: &Path, write: bool) -> Result<File, Unreadable> {
             Unreadable::Io(error)
         }
     })?;
-    if !is_single_regular_file(&file).map_err(Unreadable::Io)? {
-        return Err(Unreadable::NotRegular);
+    single_regular_file(file)
+}
+
+fn single_regular_file(file: File) -> Result<File, Unreadable> {
+    if is_single_regular_file(&file).map_err(Unreadable::Io)? {
+        Ok(file)
+    } else {
+        Err(Unreadable::NotRegular)
     }
-    Ok(file)
+}
+
+/// Le fichier qui porte le nom du journal, pour le comparer à celui qui est ouvert : les
+/// contrôles de `open_journal`, sans droit de lire. Windows : ouvrir pour lire juste
+/// après une écriture coûte environ 20 ms, deux fois par fichier purgé (plan v0.2.2,
+/// levier 4). Un journal en suppression est refusé de même.
+#[cfg(windows)]
+fn open_for_check(path: &Path) -> Result<File, Unreadable> {
+    single_regular_file(crate::sys::open_for_identity(path).map_err(Unreadable::Io)?)
+}
+
+#[cfg(unix)]
+fn open_for_check(path: &Path) -> Result<File, Unreadable> {
+    open_journal(path, false)
 }
 
 #[cfg(unix)]
