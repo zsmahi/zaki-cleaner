@@ -9,11 +9,16 @@ mod world;
 
 use std::time::Duration;
 
+use zaki_desktop::Desk;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::Builder::new().prefix("zaki-demo-").tempdir()?;
-    world::create(dir.path(), 1024 * 1024)?;
+    let env = world::create(dir.path(), 1024 * 1024)?;
     println!("Fichiers d'exemple : {}", dir.path().display());
+    // Ralentie exprès : 20 ms par fichier, le temps de voir l'avancement et « Arrêter ».
+    let engine = Desk(env, world::SlowFileSystem(Duration::from_millis(20)));
     zaki_desktop::run_in(
+        engine,
         &dir.path().join("WebView"),
         "Démonstration : fichiers d'exemple",
     )?;

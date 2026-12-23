@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use walkdir::{DirEntry, WalkDir};
-use zaki_application::{FileSystem, IssueKind, ScanIssue};
+use zaki_application::{FileSystem, IssueKind, ScanIssue, Visitor};
 use zaki_domain::Candidate;
 
 use crate::identity;
@@ -12,19 +12,23 @@ use crate::identity;
 pub struct StdFileSystem;
 
 impl FileSystem for StdFileSystem {
-    fn walk(&self, root: &Path) -> Vec<Result<Candidate, ScanIssue>> {
-        WalkDir::new(root)
+    fn visit(&self, root: &Path, visitor: Visitor) {
+        let entries = WalkDir::new(root)
             .follow_links(false)
             .follow_root_links(false)
             .into_iter()
             // Un point d'analyse (jonction, lien) n'est ni listé ni traversé.
-            .filter_entry(|entry| !is_reparse_point(entry))
-            .filter_map(|entry| match entry {
+            .filter_entry(|entry| !is_reparse_point(entry));
+        for entry in entries {
+            let entry = match entry {
                 Ok(entry) if entry.file_type().is_file() => Some(candidate(&entry)),
                 Ok(_) => None,
                 Err(error) => Some(Err(walk_issue(error))),
-            })
-            .collect()
+            };
+            if visitor(entry).is_break() {
+                return;
+            }
+        }
     }
 }
 

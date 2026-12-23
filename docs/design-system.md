@@ -86,7 +86,7 @@ Case, icône, nom, une phrase, taille à droite. Le nom coche la case ; la phras
 | Annuler | Fond de la page, bord en texte secondaire, 44 px | Boîte |
 | Lien | Bleu, souligné, gras | Voir une liste, remettre en place, réessayer |
 
-Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écarté de 2 px. Un bouton inactif garde un texte lisible.
+Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écarté de 2 px. Un bouton inactif est un aplat gris (`--color-line`), sans pointillés, au texte secondaire encore lisible.
 
 ### Total
 

@@ -1,36 +1,388 @@
-/* Jetons de docs/design-system.md. */
+/* Jetons et composants de docs/design-system.md. */
 :root {
   color-scheme: light dark;
   --color-bg: #ffffff;
+  --color-side: #f4f4f4;
   --color-text: #1f1f1f;
+  --color-text-muted: #595959;
+  --color-line: #dcdcdc;
+  --color-accent: #1a5fb4;
+  --color-on-fill: #ffffff;
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --zone: 24px 40px;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     --color-bg: #1f1f1f;
+    --color-side: #2a2a2a;
     --color-text: #f4f4f4;
+    --color-text-muted: #bdbdbd;
+    --color-line: #444444;
+    --color-accent: #8dbbf2;
+    --color-on-fill: #1f1f1f;
   }
 }
 
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
   margin: 0;
-  padding: 24px 40px;
   background: var(--color-bg);
   color: var(--color-text);
   font: 400 15px/20px var(--font-text);
+  font-variant-numeric: tabular-nums;
 }
 
-h1 {
+h1,
+h2,
+h3,
+p,
+ul {
   margin: 0;
+}
+
+h1,
+h2 {
   font-size: 20px;
-  line-height: 28px;
   font-weight: 600;
+  line-height: 28px;
+}
+
+h1:focus {
+  outline: none;
+}
+
+h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 #notice {
-  position: sticky;
-  top: 0;
-  margin: 0 0 16px;
+  flex: none;
+  padding: 4px 40px;
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-side);
   font-weight: 600;
+}
+
+/* Quand la place manque, chaque zone défile ; un mot trop long passe à la ligne. */
+.zone {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--zone);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+#exam {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(310px, 36.7%, 470px);
+}
+
+.muted {
+  color: var(--color-text-muted);
+}
+
+.item {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.light {
+  font-weight: 400;
+}
+
+.icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--color-text-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Analyse, arrêt, refus */
+
+#working > *,
+#stopped > *,
+#refused > * {
+  max-width: 640px;
+}
+
+#rule {
+  min-height: 24px;
+  margin-top: 20px;
+}
+
+#seen {
+  min-height: 20px;
+  margin-bottom: 20px;
+}
+
+/* Boutons et liens */
+
+button {
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.second {
+  display: block;
+  min-height: 44px;
+  margin-top: 24px;
+  padding: 0 24px;
+  border: 1px solid var(--color-text-muted);
+  border-radius: 6px;
+  background: var(--color-bg);
+}
+
+#go {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 16px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--color-accent);
+  color: var(--color-on-fill);
+  font-size: 17px;
+}
+
+.link {
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Inactif, comme sous Windows : aplat gris, texte encore lisible. */
+button:disabled {
+  cursor: default;
+}
+
+.link:disabled {
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+#go:disabled {
+  background: var(--color-line);
+  color: var(--color-text-muted);
+}
+
+/* Lignes */
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 20px;
+}
+
+.group {
+  margin-top: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 24px 24px minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+  min-height: 72px;
+  padding: 12px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--color-line);
+}
+
+.row input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.row label {
+  display: block;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.row input:disabled ~ div label {
+  color: var(--color-text-muted);
+}
+
+.size {
+  font-size: 17px;
+  line-height: 24px;
+  text-align: right;
+}
+
+.alert {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.alert .icon {
+  width: 20px;
+  height: 20px;
+  color: var(--color-text);
+}
+
+#nothing {
+  margin-top: 16px;
+}
+
+.note {
+  margin-top: 16px;
+}
+
+summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.files {
+  padding: 0;
+  list-style: none;
+}
+
+.files li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+/* Total et « Déjà mis de côté » */
+
+aside.zone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-side);
+}
+
+aside > * {
+  flex: none;
+}
+
+#total {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: 52px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 60px;
+}
+
+#see {
+  margin-bottom: 4px;
+}
+
+#aside {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-line);
+}
+
+.actions {
+  grid-column: 2 / -1;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+}
+
+/* Petite fenêtre, ou affichage très agrandi : tout se resserre, les boutons restent. */
+@media (max-width: 860px), (max-height: 520px) {
+  :root {
+    --zone: 12px 20px;
+  }
+
+  #notice {
+    padding: 4px 20px;
+  }
+
+  #total {
+    margin-top: 0;
+    font-size: 32px;
+    line-height: 40px;
+  }
+
+  #go {
+    margin: 8px 0 4px;
+  }
+
+  .group {
+    margin-top: 8px;
+  }
+
+  .row {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    column-gap: 12px;
+  }
+
+  .row > .icon,
+  #aside > .icon {
+    display: none;
+  }
+
+  #aside {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-top: 8px;
+  }
+
+  .actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  #go {
+    border-color: ButtonBorder;
+  }
 }

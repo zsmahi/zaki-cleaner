@@ -1,6 +1,7 @@
 //! Ports : ce que les cas d'usage attendent du système, sans le connaître.
 
 use std::io;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -12,9 +13,23 @@ use zaki_domain::{
 use crate::quarantine::QuarantineRefused;
 use crate::scan::ScanIssue;
 
+/// Appelé à chaque entrée d'un parcours ; `Break` l'arrête.
+pub type Visitor<'a> = &'a mut dyn FnMut(Option<Result<Candidate, ScanIssue>>) -> ControlFlow<()>;
+
 /// Parcours en lecture seule d'une racine.
 pub trait FileSystem {
-    fn walk(&self, root: &Path) -> Vec<Result<Candidate, ScanIssue>>;
+    /// Donne à `visitor` chaque entrée, au fil du parcours : un fichier lu, un problème, ou
+    /// `None` pour toute autre entrée. S'arrête dès que `visitor` le demande.
+    fn visit(&self, root: &Path, visitor: Visitor);
+    /// Tout le parcours d'un coup.
+    fn walk(&self, root: &Path) -> Vec<Result<Candidate, ScanIssue>> {
+        let mut entries = Vec::new();
+        self.visit(root, &mut |entry| {
+            entries.extend(entry);
+            ControlFlow::Continue(())
+        });
+        entries
+    }
 }
 
 pub trait Environment {

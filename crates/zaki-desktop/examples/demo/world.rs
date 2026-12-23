@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use zaki_application::{
-    Environment, Processes, QuarantineRefused, ScanIssue, clean, list, prepare, quarantine_volume,
-    rules_for, scan,
+    Environment, FileSystem, Processes, QuarantineRefused, ScanIssue, Visitor, clean, list,
+    prepare, quarantine_volume, rules_for, scan,
 };
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 use zaki_infra::{CacheRoots, FsQuarantine, StdFileSystem, SystemEnvironment};
@@ -70,6 +70,18 @@ impl Environment for DemoEnvironment {
     }
     fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
         Ok(self.home.clone())
+    }
+}
+
+/// Le vrai parcours, ralenti pour laisser voir l'analyse et le bouton « Arrêter ».
+pub struct SlowFileSystem(pub Duration);
+
+impl FileSystem for SlowFileSystem {
+    fn visit(&self, root: &Path, visitor: Visitor) {
+        StdFileSystem.visit(root, &mut |entry| {
+            std::thread::sleep(self.0);
+            visitor(entry)
+        });
     }
 }
 

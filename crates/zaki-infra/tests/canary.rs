@@ -52,6 +52,34 @@ fn candidates(root: &Path) -> Vec<Candidate> {
     found
 }
 
+/// Un dossier de 200 fichiers quitté au dixième : le disque n'est plus lu ensuite. Les
+/// dossiers aussi sont donnés, sans fichier : un arbre de dossiers vides s'arrête donc.
+#[test]
+fn walk_stops_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir(root.join("vide")).unwrap();
+    for n in 0..200 {
+        std::fs::write(root.join(format!("{n}.tmp")), "x").unwrap();
+    }
+    let (mut files, mut others) = (0, 0);
+    StdFileSystem.visit(&root, &mut |entry| {
+        match entry {
+            Some(file) => files += usize::from(file.is_ok()),
+            None => others += 1,
+        }
+        if files == 10 {
+            std::ops::ControlFlow::Break(())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    });
+    assert_eq!(files, 10);
+    // La racine au moins ; l'ordre du disque décide du reste.
+    assert!(others >= 1);
+    assert_eq!(StdFileSystem.walk(&root).len(), 200);
+}
+
 #[test]
 fn never_crosses_links() {
     let (_dir, tmp) = tree();

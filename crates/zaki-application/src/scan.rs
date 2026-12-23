@@ -1,6 +1,7 @@
 //! Cas d'usage Scanner : parcours en lecture seule, rien n'est modifié.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate};
@@ -94,6 +95,36 @@ impl ScanReport {
 
 pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanReport {
     let mut report = ScanReport::default();
+    // Ne s'arrête jamais : le rapport est complet.
+    let _ = scan_into(&mut report, rules, env, fs, &mut |_, _| {
+        ControlFlow::Continue(())
+    });
+    report
+}
+
+/// Comme `scan`, en appelant `watch` au début de chaque règle puis à chaque entrée, avec
+/// la règle et le nombre de fichiers vus depuis le début. `watch` arrête l'analyse en
+/// rendant `Break` ; rien n'en sort alors, donc aucun plan.
+pub fn scan_while(
+    rules: &[Rule],
+    env: &dyn Environment,
+    fs: &dyn FileSystem,
+    watch: &mut dyn FnMut(&Rule, usize) -> ControlFlow<()>,
+) -> Option<ScanReport> {
+    let mut report = ScanReport::default();
+    scan_into(&mut report, rules, env, fs, watch)
+        .is_continue()
+        .then_some(report)
+}
+
+fn scan_into(
+    report: &mut ScanReport,
+    rules: &[Rule],
+    env: &dyn Environment,
+    fs: &dyn FileSystem,
+    watch: &mut dyn FnMut(&Rule, usize) -> ControlFlow<()>,
+) -> ControlFlow<()> {
+    let mut seen = 0;
     // Un seul instant pour tout le scan.
     let now = env.now();
     // Sans liste protégée valide, aucune racine n'est parcourue.
@@ -104,11 +135,12 @@ pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanR
                 path: None,
                 kind: IssueKind::InvalidProtectedPath(invalid),
             });
-            return report;
+            return ControlFlow::Continue(());
         }
     };
     let platform = env.platform();
     for rule in rules.iter().filter(|r| r.platforms.contains(&platform)) {
+        watch(rule, seen)?;
         let root = match env.resolve(rule.root) {
             Ok(root) => root,
             Err(ScanIssue {
@@ -143,19 +175,27 @@ pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanR
             });
             continue;
         }
-        for entry in fs.walk(&root) {
+        let mut state = ControlFlow::Continue(());
+        fs.visit(&root, &mut |entry| {
             match entry {
-                Ok(candidate) => match evaluate(rule, &candidate, &protected, now) {
-                    Ok(Some(finding)) => report.findings.push(finding),
-                    Ok(None) => {}
-                    Err(issue) => report.issues.push(ScanIssue {
-                        path: Some(candidate.path),
-                        kind: IssueKind::Evaluation(issue),
-                    }),
-                },
-                Err(issue) => report.issues.push(issue),
+                None => {}
+                Some(Ok(candidate)) => {
+                    seen += 1;
+                    match evaluate(rule, &candidate, &protected, now) {
+                        Ok(Some(finding)) => report.findings.push(finding),
+                        Ok(None) => {}
+                        Err(issue) => report.issues.push(ScanIssue {
+                            path: Some(candidate.path),
+                            kind: IssueKind::Evaluation(issue),
+                        }),
+                    }
+                }
+                Some(Err(issue)) => report.issues.push(issue),
             }
-        }
+            state = watch(rule, seen);
+            state
+        });
+        state?;
     }
     // Ordre total : (rule_id, path), puis l'identité si un chemin revient.
     report
@@ -163,7 +203,7 @@ pub fn scan(rules: &[Rule], env: &dyn Environment, fs: &dyn FileSystem) -> ScanR
         .sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
     // Ordre (path, kind) : indépendant de l'ordre du parcours.
     report.issues.sort();
-    report
+    ControlFlow::Continue(())
 }
 
 fn sort_key(f: &Finding) -> impl Ord + '_ {
@@ -269,12 +309,19 @@ mod tests {
     struct FakeFs {
         entries: Vec<Result<Candidate, ScanIssue>>,
         calls: Cell<usize>,
+        /// Entrées données avant l'arrêt.
+        given: Cell<usize>,
     }
 
     impl FileSystem for FakeFs {
-        fn walk(&self, _root: &Path) -> Vec<Result<Candidate, ScanIssue>> {
+        fn visit(&self, _root: &Path, visitor: crate::ports::Visitor) {
             self.calls.set(self.calls.get() + 1);
-            self.entries.clone()
+            for entry in &self.entries {
+                self.given.set(self.given.get() + 1);
+                if visitor(Some(entry.clone())).is_break() {
+                    return;
+                }
+            }
         }
     }
 
@@ -297,6 +344,56 @@ mod tests {
 
     fn kinds(report: &ScanReport) -> Vec<IssueKind> {
         report.issues.iter().map(|i| i.kind.clone()).collect()
+    }
+
+    /// Arrêtée au milieu d'un dossier : le parcours cesse là, et aucun rapport n'en sort.
+    #[test]
+    fn stopped_scan_gives_no_report() {
+        let fs = FakeFs {
+            entries: (0..100)
+                .map(|n| Ok(file(&format!("/tmp/{n}"), 30, n, Some(1))))
+                .collect(),
+            ..FakeFs::default()
+        };
+        let stop_at_7 = &mut |_: &Rule, seen| {
+            if seen == 7 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let rules = [rule(Platform::Linux), rule(Platform::Linux)];
+        let env = env("/tmp", &["/tmp"]);
+        assert_eq!(scan_while(&rules, &env, &fs, stop_at_7), None);
+        assert_eq!((fs.calls.get(), fs.given.get()), (1, 7));
+    }
+
+    /// Suivie jusqu'au bout : même rapport que `scan`, chaque fichier compté une fois, ceux
+    /// qui sont trop récents compris.
+    #[test]
+    fn watched_scan_gives_the_same_report() {
+        let fs = FakeFs {
+            entries: vec![
+                Ok(file("/tmp/a", 30, 1, Some(1))),
+                Ok(file("/tmp/b", 1, 2, Some(1))),
+                Err(ScanIssue {
+                    path: Some(abs("/tmp/c")),
+                    kind: IssueKind::Vanished,
+                }),
+            ],
+            ..FakeFs::default()
+        };
+        let rules = [rule(Platform::Linux)];
+        let env = env("/tmp", &["/tmp"]);
+        let mut steps = Vec::new();
+        let watched = scan_while(&rules, &env, &fs, &mut |rule, seen| {
+            steps.push((rule.id.0.clone(), seen));
+            ControlFlow::Continue(())
+        });
+        assert_eq!(watched, Some(scan(&rules, &env, &fs)));
+        let seen: Vec<usize> = steps.iter().map(|(_, seen)| *seen).collect();
+        assert_eq!(seen, [0, 1, 2, 2]);
+        assert!(steps.iter().all(|(rule, _)| rule == "temp.user"));
     }
 
     #[test]

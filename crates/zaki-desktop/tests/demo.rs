@@ -1,8 +1,8 @@
 //! La démonstration ne sort pas de son dossier, et montre ce qu'elle promet.
 
-#[path = "../examples/demo/world.rs"]
-mod world;
+mod support;
 
+use support::world;
 use zaki_application::{
     Environment, SkipReason, list, prepare, prepare_purge, quarantine_volume, rules_for, scan,
 };

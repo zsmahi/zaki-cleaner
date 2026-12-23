@@ -8,11 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 pub use zaki_application::text::{
-    disk_space, display_path, failure, format_size, hidden, ignore_reason, plain_path, visible,
+    disk_space, display_path, failure, format_size, hidden, ignore_reason, issue_label, plain_path,
+    unavailable, visible,
 };
 use zaki_application::{
-    EntryKind, ExecutionRefused, IssueKind, Quarantine, QuarantineRefused, QuarantineUnavailable,
-    ReconcileError, Reconciled, RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
+    EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled, RuleError,
+    ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
 use zaki_domain::{EvaluationIssue, Failure, ProposedAction, Record, RiskLevel, Rule};
 
@@ -320,23 +321,6 @@ fn issue_groups(issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> 
     groups
 }
 
-fn issue_label(kind: &IssueKind) -> String {
-    match kind {
-        IssueKind::PermissionDenied => "accès refusé".into(),
-        IssueKind::Vanished => "fichier disparu pendant le scan".into(),
-        IssueKind::RootNotAllowed => "racine non autorisée".into(),
-        IssueKind::ProtectedRoot => "racine protégée".into(),
-        IssueKind::InvalidProtectedPath(entry) => {
-            format!("liste protégée invalide : {}", display_path(&entry.0))
-        }
-        IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
-        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
-        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
-        IssueKind::Skipped(_) => "règle écartée".into(),
-        IssueKind::Other(message) => format!("problème inattendu : {}", visible(message)),
-    }
-}
-
 fn risk_label(risk: RiskLevel) -> &'static str {
     match risk {
         RiskLevel::Low => "faible",
@@ -476,43 +460,6 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
         }
         ExecutionRefused::ReversedRange(first, last) => {
             format!("Plage inversée : {first}-{last}")
-        }
-    }
-}
-
-pub fn unavailable(error: &QuarantineUnavailable) -> String {
-    match error {
-        QuarantineUnavailable::Locked => {
-            "La quarantaine est utilisée par une autre commande zaki.".into()
-        }
-        QuarantineUnavailable::Io(detail) => {
-            format!("Quarantaine inaccessible : {}", visible(detail))
-        }
-        QuarantineUnavailable::Refused(refused) => {
-            let (why, path) = match refused {
-                QuarantineRefused::Unresolved => {
-                    return "Quarantaine refusée : dossier personnel ou temporaire introuvable."
-                        .into();
-                }
-                QuarantineRefused::NotComparable(path) => ("chemin non comparable", path),
-                QuarantineRefused::OutsideHome(path) => ("hors du dossier personnel", path),
-                QuarantineRefused::OverlapsRoot(path) => ("chevauche une racine nettoyée", path),
-                QuarantineRefused::UnderTemp(path) => ("sous le dossier temporaire", path),
-                QuarantineRefused::NotADirectory(path) => ("pas un dossier ordinaire", path),
-                QuarantineRefused::Moved(path) => ("déplacée pendant le contrôle", path),
-                QuarantineRefused::OwnedByOther(path) => {
-                    ("appartient à un autre utilisateur", path)
-                }
-                QuarantineRefused::OpenToOthers(path) => ("ouverte au groupe ou aux autres", path),
-                QuarantineRefused::Io(path, detail) => {
-                    return format!(
-                        "Quarantaine refusée ({}) : {}",
-                        display_path(path),
-                        visible(detail)
-                    );
-                }
-            };
-            format!("Quarantaine refusée, {why} : {}", display_path(path))
         }
     }
 }

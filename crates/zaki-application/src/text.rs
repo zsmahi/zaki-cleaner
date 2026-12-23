@@ -2,7 +2,11 @@
 
 use std::path::Path;
 
-use zaki_domain::{Failure, IgnoreReason};
+use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
+
+use crate::ports::QuarantineUnavailable;
+use crate::quarantine::QuarantineRefused;
+use crate::scan::IssueKind;
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
@@ -158,6 +162,62 @@ impl std::ops::AddAssign for Tally {
         self.space = self.space.saturating_add(other.space);
         self.at_least |= other.at_least;
         self.linked += other.linked;
+    }
+}
+
+/// Pourquoi une entrée n'a pas été analysée.
+pub fn issue_label(kind: &IssueKind) -> String {
+    match kind {
+        IssueKind::PermissionDenied => "accès refusé".into(),
+        IssueKind::Vanished => "fichier disparu pendant le scan".into(),
+        IssueKind::RootNotAllowed => "racine non autorisée".into(),
+        IssueKind::ProtectedRoot => "racine protégée".into(),
+        IssueKind::InvalidProtectedPath(entry) => {
+            format!("liste protégée invalide : {}", display_path(&entry.0))
+        }
+        IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
+        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
+        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
+        IssueKind::Skipped(_) => "règle écartée".into(),
+        IssueKind::Other(message) => format!("problème inattendu : {}", visible(message)),
+    }
+}
+
+/// Pourquoi la quarantaine ne peut pas servir.
+pub fn unavailable(error: &QuarantineUnavailable) -> String {
+    match error {
+        QuarantineUnavailable::Locked => {
+            "La quarantaine est utilisée par une autre commande zaki.".into()
+        }
+        QuarantineUnavailable::Io(detail) => {
+            format!("Quarantaine inaccessible : {}", visible(detail))
+        }
+        QuarantineUnavailable::Refused(refused) => {
+            let (why, path) = match refused {
+                QuarantineRefused::Unresolved => {
+                    return "Quarantaine refusée : dossier personnel ou temporaire introuvable."
+                        .into();
+                }
+                QuarantineRefused::NotComparable(path) => ("chemin non comparable", path),
+                QuarantineRefused::OutsideHome(path) => ("hors du dossier personnel", path),
+                QuarantineRefused::OverlapsRoot(path) => ("chevauche une racine nettoyée", path),
+                QuarantineRefused::UnderTemp(path) => ("sous le dossier temporaire", path),
+                QuarantineRefused::NotADirectory(path) => ("pas un dossier ordinaire", path),
+                QuarantineRefused::Moved(path) => ("déplacée pendant le contrôle", path),
+                QuarantineRefused::OwnedByOther(path) => {
+                    ("appartient à un autre utilisateur", path)
+                }
+                QuarantineRefused::OpenToOthers(path) => ("ouverte au groupe ou aux autres", path),
+                QuarantineRefused::Io(path, detail) => {
+                    return format!(
+                        "Quarantaine refusée ({}) : {}",
+                        display_path(path),
+                        visible(detail)
+                    );
+                }
+            };
+            format!("Quarantaine refusée, {why} : {}", display_path(path))
+        }
     }
 }
 

@@ -12,6 +12,8 @@
         "title": "Zaki Cleaner",
         "width": 1280,
         "height": 618,
+        "minWidth": 680,
+        "minHeight": 400,
         "center": true,
         "preventOverflow": true
       }

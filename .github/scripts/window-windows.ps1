@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 Ouvre la vraie fenêtre de l'interface sur un runner GitHub jetable, vérifie son titre
-et la page affichée, puis la ferme. Refuse de tourner ailleurs.
+et l'écran Examen, puis la ferme. Refuse de tourner ailleurs.
 #>
 param(
     [Parameter(Mandatory)]
@@ -12,12 +12,9 @@ $Zaki = $App # attendu par le fichier commun, qui refuse de tourner ailleurs
 . (Join-Path $PSScriptRoot 'e2e-common.ps1')
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$heading = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, 'Zaki Cleaner')
-$text = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-    [System.Windows.Automation.ControlType]::Text)
-$shown = [System.Windows.Automation.AndCondition]::new($heading, $text)
+# Titre de l'écran Examen, avec son espace insécable : l'analyse est allée au bout.
+$shown = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, "Que voulez-vous nettoyer$([char]0xA0)?")
 
 $process = Start-Process -FilePath $Zaki -PassThru
 try {
@@ -36,10 +33,10 @@ try {
         }
     }
     if ($process.HasExited) { throw "L'application s'est arrêtée, code $($process.ExitCode)." }
-    if (-not $page) { throw 'La page ne s''est pas affichée en 60 secondes.' }
+    if (-not $page) { throw 'L''écran Examen ne s''est pas affiché en 60 secondes.' }
     if ($process.MainWindowTitle -ne 'Zaki Cleaner') { throw "Titre : « $($process.MainWindowTitle) »." }
     $size = $window.Current.BoundingRectangle
-    Write-Host "Fenêtre « $($process.MainWindowTitle) », $($size.Width) x $($size.Height), page affichée."
+    Write-Host "Fenêtre « $($process.MainWindowTitle) », $($size.Width) x $($size.Height), écran Examen affiché."
     if (-not $process.CloseMainWindow()) { throw 'La fenêtre refuse de se fermer.' }
     if (-not $process.WaitForExit(20000)) { throw 'L''application tourne encore après la fermeture.' }
     if ($process.ExitCode -ne 0) { throw "Code de sortie : $($process.ExitCode)." }

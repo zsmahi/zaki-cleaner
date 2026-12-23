@@ -2,11 +2,16 @@
 
 #![forbid(unsafe_code)]
 
+mod session;
 pub mod words;
+
+pub use session::Desk;
+use session::{Engine, Session};
 
 use std::path::Path;
 
 use tauri::{App, Builder, Context, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use zaki_infra::{StdFileSystem, SystemEnvironment};
 
 /// Ce que la page affiche en permanence : « Démonstration : fichiers d'exemple ».
 struct Notice(Option<String>);
@@ -32,14 +37,25 @@ pub fn is_page(url: &tauri::Url) -> bool {
 }
 
 /// L'application sans sa fenêtre : commandes, état et refus de quitter la page.
-pub fn build<R: Runtime>(builder: Builder<R>, notice_text: Option<&str>) -> tauri::Result<App<R>> {
+pub fn build<R: Runtime>(
+    builder: Builder<R>,
+    engine: impl Engine + 'static,
+    notice_text: Option<&str>,
+) -> tauri::Result<App<R>> {
     let stay_on_page = tauri::plugin::Builder::<R>::new("stay-on-page")
         .on_navigation(|_, url| is_page(url))
         .build();
     builder
         .plugin(stay_on_page)
         .manage(Notice(notice_text.map(str::to_owned)))
-        .invoke_handler(tauri::generate_handler![notice])
+        .manage(Session::new(engine))
+        .invoke_handler(tauri::generate_handler![
+            notice,
+            session::analyse,
+            session::progress,
+            session::stop,
+            session::total
+        ])
         .build(context())
 }
 
@@ -58,16 +74,21 @@ pub fn open_window<R: Runtime, M: Manager<R>>(
 
 /// Ouvre la fenêtre et rend la main à sa fermeture.
 pub fn run() -> tauri::Result<()> {
-    show(None, None)
+    show(Desk(SystemEnvironment::new(), StdFileSystem), None, None)
 }
 
-/// Comme `run`, avec les données de la fenêtre dans `data` et un bandeau permanent.
-pub fn run_in(data: &Path, notice: &str) -> tauri::Result<()> {
-    show(Some(data), Some(notice))
+/// Comme `run`, sur `engine`, avec les données de la fenêtre dans `data` et un bandeau
+/// permanent.
+pub fn run_in(engine: impl Engine + 'static, data: &Path, notice: &str) -> tauri::Result<()> {
+    show(engine, Some(data), Some(notice))
 }
 
-fn show(data: Option<&Path>, notice: Option<&str>) -> tauri::Result<()> {
-    let app = build(Builder::default(), notice)?;
+fn show(
+    engine: impl Engine + 'static,
+    data: Option<&Path>,
+    notice: Option<&str>,
+) -> tauri::Result<()> {
+    let app = build(Builder::default(), engine, notice)?;
     open_window(&app, data)?;
     app.run_return(|_, _| {});
     Ok(())

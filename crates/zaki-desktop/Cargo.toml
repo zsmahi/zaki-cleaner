@@ -9,12 +9,12 @@ license.workspace = true
 [dependencies]
 zaki-application = { path = "../zaki-application" }
 zaki-domain = { path = "../zaki-domain" }
+zaki-infra = { path = "../zaki-infra" }
+serde_json = "=1.0.157"
 # Sans `dynamic-acl` : aucune permission ne s'ajoute pendant l'exécution.
 tauri = { version = "=2.13.1", default-features = false, features = ["custom-protocol", "wry", "x11"] }
 
 [dev-dependencies]
-zaki-infra = { path = "../zaki-infra" }
-serde_json = "=1.0.157"
 tauri = { version = "=2.13.1", default-features = false, features = ["test"] }
 tempfile = "=3.27.0"
 

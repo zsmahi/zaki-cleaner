@@ -8,16 +8,32 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
 use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use zaki_application::{Environment, FileSystem, Processes};
+use zaki_desktop::Desk;
+use zaki_infra::StdFileSystem;
+
+#[path = "../../examples/demo/world.rs"]
+pub mod world;
 
 pub struct Bench {
     data: tempfile::TempDir,
     app: App<MockRuntime>,
-    window: WebviewWindow<MockRuntime>,
+    pub window: WebviewWindow<MockRuntime>,
 }
 
+/// Sur des fichiers d'exemple, dans le dossier temporaire du banc.
 pub fn open(notice: Option<&str>) -> Bench {
     let data = tempfile::tempdir().unwrap();
-    let app = zaki_desktop::build(mock_builder(), notice).unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    open_with(data, Desk(env, StdFileSystem), notice)
+}
+
+pub fn open_with<E, F>(data: tempfile::TempDir, engine: Desk<E, F>, notice: Option<&str>) -> Bench
+where
+    E: Environment + Processes + Send + Sync + 'static,
+    F: FileSystem + Send + Sync + 'static,
+{
+    let app = zaki_desktop::build(mock_builder(), engine, notice).unwrap();
     let window = zaki_desktop::open_window(&app, Some(data.path())).unwrap();
     Bench { data, app, window }
 }

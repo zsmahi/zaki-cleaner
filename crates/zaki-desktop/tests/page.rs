@@ -40,8 +40,13 @@ fn our_commands_need_a_permission() {
     let bench = support::open(None);
     assert_eq!(bench.call("notice", json!({})), Ok(json!(null)));
     let other = bench.other_window();
-    let refused = support::call(&other, "notice", json!({})).unwrap_err();
-    assert!(refused.to_string().contains("not allowed"), "{refused}");
+    for cmd in ["notice", "analyse", "progress", "stop", "total"] {
+        let refused = support::call(&other, cmd, json!({})).unwrap_err();
+        assert!(
+            refused.to_string().contains("not allowed"),
+            "{cmd} : {refused}"
+        );
+    }
 }
 
 #[test]

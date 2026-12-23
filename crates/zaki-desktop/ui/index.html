@@ -8,6 +8,98 @@
   </head>
   <body>
     <p id="notice" hidden></p>
-    <main><h1>Zaki Cleaner</h1></main>
+
+    <main id="working" class="zone">
+      <h1 tabindex="-1">Analyse en cours…</h1>
+      <p id="rule" class="item"></p>
+      <p id="seen" class="muted"></p>
+      <p class="muted">Aucun fichier n’est déplacé pendant l’analyse.</p>
+      <button type="button" id="stop" class="second">Arrêter</button>
+    </main>
+
+    <main id="stopped" class="zone" hidden>
+      <h1 tabindex="-1">Analyse arrêtée</h1>
+      <p>Aucun fichier n’a été déplacé.</p>
+      <button type="button" class="second again">Recommencer</button>
+    </main>
+
+    <main id="refused" class="zone" hidden>
+      <h1 tabindex="-1">L’analyse n’a pas abouti</h1>
+      <p id="message"></p>
+      <ul id="reasons" class="files"></ul>
+      <button type="button" class="second again">Recommencer</button>
+    </main>
+
+    <div id="exam" hidden>
+      <main class="zone">
+        <div class="head">
+          <h1 tabindex="-1">Que voulez-vous nettoyer&nbsp;?</h1>
+          <button type="button" class="link again">Analyser à nouveau</button>
+        </div>
+        <h2 class="group">À mettre de côté</h2>
+        <div id="rows"></div>
+        <p id="nothing" hidden>Rien à nettoyer pour l’instant.</p>
+        <p id="attention" class="alert note" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+          <span>Un problème touche des fichiers déjà mis de côté.</span>
+        </p>
+        <p id="other-disk" class="note muted" hidden></p>
+        <details id="issues" class="note" hidden>
+          <summary></summary>
+          <ul class="files"></ul>
+          <p class="muted"></p>
+        </details>
+      </main>
+
+      <aside class="zone">
+        <h2>Mis de côté</h2>
+        <div aria-live="polite" aria-atomic="true">
+          <p id="total"></p>
+          <p id="what" class="item light"></p>
+        </div>
+        <p class="muted">La place sera libérée à la suppression.</p>
+        <button type="button" id="go" disabled>Continuer</button>
+        <button type="button" id="see" class="link" disabled></button>
+        <p class="muted">Vous pourrez les récupérer avant leur suppression.</p>
+
+        <section id="aside" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>
+          <div>
+            <h3>Déjà mis de côté</h3>
+            <p id="since" class="muted"></p>
+          </div>
+          <span id="held" class="size"></span>
+          <div class="actions">
+            <button type="button" class="link" disabled>Voir les fichiers</button>
+            <button type="button" class="link" disabled>Remettre en place</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <template id="row">
+      <section class="row">
+        <input type="checkbox">
+        <svg class="icon" aria-hidden="true"><use/></svg>
+        <div>
+          <label></label>
+          <div class="about">
+            <p class="muted phrase"></p>
+            <p class="alert">
+              <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+              <span></span>
+            </p>
+          </div>
+        </div>
+        <span class="size"></span>
+      </section>
+    </template>
+
+    <svg hidden>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M19 10V8l-5-5H6.5A1.5 1.5 0 0 0 5 4.500v15A1.5 1.5 0 0 0 6.5 21H10"/><path d="M14 3v5h5"/><circle cx="16.5" cy="17" r="4.5"/><path d="M16.5 14.800V17l1.5 1.2"/></symbol>
+      <symbol id="i-cache" viewBox="0 0 24 24"><path d="M12 3v11M8 10.500l4 4 4-4M4 16v3.500A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.500V16"/></symbol>
+      <symbol id="i-box" viewBox="0 0 24 24"><path d="M3 4h18v5H3zM4.5 9v10A1.5 1.5 0 0 0 6 20.500h12a1.5 1.5 0 0 0 1.5-1.500V9M9.5 13h5"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.5 20h19L12 4z"/><path d="M12 10v4.500M12 17.300v.01"/></symbol>
+    </svg>
   </body>
 </html>

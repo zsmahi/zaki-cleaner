@@ -2,5 +2,11 @@
   "identifier": "main",
   "description": "Ce que la page peut demander à Rust.",
   "windows": ["main"],
-  "permissions": ["allow-notice"]
+  "permissions": [
+    "allow-notice",
+    "allow-analyse",
+    "allow-progress",
+    "allow-stop",
+    "allow-total"
+  ]
 }

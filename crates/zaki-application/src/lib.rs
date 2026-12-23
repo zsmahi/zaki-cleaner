@@ -23,7 +23,7 @@ pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
     EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
     LockedQuarantine, Outcome, Processes, Progress, Quarantine, QuarantineStore,
-    QuarantineUnavailable, RootCheck,
+    QuarantineUnavailable, RootCheck, Visitor,
 };
 pub use purge::{
     ExcludedItem, NotPurgeable, PreparedPurge, PurgeReport, PurgeResult, PurgedItem, prepare_purge,
@@ -32,5 +32,5 @@ pub use purge::{
 pub use quarantine::{QuarantineRefused, validate_quarantine_dir};
 pub use restore::{RestoreReport, RestoreResult, RestoredItem, restore};
 pub use rules::{RuleError, builtin_rules, parse_rule, rules_for};
-pub use scan::{IssueKind, ScanIssue, ScanReport, SkipReason, SkippedRule, scan};
+pub use scan::{IssueKind, ScanIssue, ScanReport, SkipReason, SkippedRule, scan, scan_while};
 pub use tools::{ToolsInUse, tools_in_use};
