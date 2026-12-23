@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
@@ -19,7 +20,7 @@ use zaki_application::{
     tools_in_use,
 };
 use zaki_domain::{ElementStatus, Finding, PlanRefusal, Rule};
-use zaki_infra::FsQuarantine;
+use zaki_infra::{FsQuarantine, disk_space};
 
 use crate::words::{Words, words};
 
@@ -35,6 +36,8 @@ pub trait Engine: Send + Sync {
     fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>>;
     /// Ce qui est déjà de côté, sans rien analyser.
     fn set_aside(&self) -> Result<SetAside, Refusal>;
+    /// Le disque du dossier personnel. `null` : illisible, donc aucun chiffre.
+    fn disk(&self) -> Value;
 }
 
 /// « Déjà mis de côté », et si un problème le touche.
@@ -96,6 +99,33 @@ where
             view: aside(&listing),
             attention: listing.has_failure(),
         })
+    }
+
+    fn disk(&self) -> Value {
+        let Ok(home) = self.0.home_dir() else {
+            return Value::Null;
+        };
+        match disk_space(&home) {
+            Ok(space) if space.total > 0 => json!({
+                "name": disk_name(&home),
+                "free": screen_size(space.free),
+                "total": screen_size(space.total),
+                "used": 1.0 - space.free as f64 / space.total as f64,
+            }),
+            _ => Value::Null,
+        }
+    }
+}
+
+/// « Disque C: », ou « Disque » là où il n'a pas de lettre.
+fn disk_name(path: &Path) -> String {
+    use std::path::{Component, Prefix::*};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Disk(letter) | VerbatimDisk(letter) => format!("Disque {}:", char::from(letter)),
+            _ => "Disque".to_owned(),
+        },
+        _ => "Disque".to_owned(),
     }
 }
 
@@ -328,6 +358,8 @@ impl Session {
 
     /// L'accueil. Attend la fin d'une analyse arrêtée, qui tient peut-être la quarantaine.
     fn home(&self) -> Value {
+        // Hors du verrou : un disque réseau qui tarde ne retient pas l'analyse.
+        let disk = self.engine.disk();
         let _working = lock(&self.working);
         let (aside, message) = match self.engine.set_aside() {
             Ok(found) => {
@@ -340,6 +372,7 @@ impl Session {
             "aside": aside,
             "attention": self.attention.load(Ordering::Relaxed),
             "message": message,
+            "disk": disk,
         })
     }
 
@@ -396,17 +429,21 @@ impl Session {
     /// Ce que désignent les règles cochées. Une règle inconnue ou indisponible n'ajoute rien.
     fn total(&self, rules: &[String]) -> Value {
         let exam = lock(&self.exam);
+        let checked = exam.iter().flat_map(|exam| &exam.tallies);
+        let checked: Vec<_> = checked.filter(|(rule, _)| rules.contains(rule)).collect();
         let mut total = Tally::default();
-        for (rule, tally) in exam.iter().flat_map(|exam| &exam.tallies) {
-            if rules.contains(rule) {
-                total += *tally;
-            }
+        for (_, tally) in &checked {
+            total += **tally;
         }
+        // La part de chacune dans le total, pour la barre.
+        let part = |tally: &Tally| tally.space as f64 / total.space.max(1) as f64;
+        let parts: BTreeMap<_, _> = checked.iter().map(|(r, t)| (*r, part(t))).collect();
         json!({
             "size": screen_size(total.space),
             "atLeast": total.at_least,
             "count": total.count,
             "files": screen_files(total.count),
+            "parts": parts,
         })
     }
 }

@@ -12,9 +12,9 @@ $Zaki = $App # attendu par le fichier commun, qui refuse de tourner ailleurs
 . (Join-Path $PSScriptRoot 'e2e-common.ps1')
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-# Titre de l'accueil : aucune analyse n'est lancée à l'ouverture.
+# Bouton de l'accueil, jamais pressé : aucune analyse n'est lancée à l'ouverture.
 $shown = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::NameProperty, 'Chercher ce qui peut être nettoyé')
+    [System.Windows.Automation.AutomationElement]::NameProperty, 'Analyser')
 
 $process = Start-Process -FilePath $Zaki -PassThru
 try {

@@ -71,12 +71,12 @@ function Wait-Page([string] $Expression, [string] $What) {
 # Le pire cas : tailles minimales, réserves et problèmes affichés, autres écrans.
 $worst = @'
 (() => {
-  for (const size of document.querySelectorAll(".size")) if (size.textContent) size.textContent = "1023\u00a0Mo au moins";
+  for (const size of document.querySelectorAll(".size, #held, #kept-size")) if (size.textContent) size.textContent = "1023\u00a0Mo au moins";
   document.getElementById("total").textContent = "1023\u00a0Mo";
-  document.getElementById("what").textContent = "vont être mis de côté, au minimum";
+  document.getElementById("least").hidden = false;
   document.getElementById("see").textContent = "Voir les 1\u00a0234\u00a0567\u00a0fichiers";
-  for (const element of document.querySelectorAll(".attention, #other-disk, #issues, #home-message")) element.hidden = false;
-  document.getElementById("home-message").textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été déplacé.";
+  for (const element of document.querySelectorAll(".attention, #other-disk, #issues, .message")) element.hidden = false;
+  for (const element of document.querySelectorAll(".message")) element.textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été déplacé.";
   document.getElementById("other-disk").textContent = "12\u00a0fichiers sur un autre disque : pas proposés.";
   const issues = document.getElementById("issues");
   issues.open = true;
@@ -94,7 +94,7 @@ $defects = @'
   const inside = (box, zone) => box.left >= zone.left - 1 && box.right <= zone.right + 1;
   if (page.scrollWidth > innerWidth || page.scrollHeight > innerHeight) found.push("la page défile");
   let texts = 0, buttons = 0;
-  for (const zone of document.querySelectorAll(".zone, #notice")) {
+  for (const zone of document.querySelectorAll(".zone, #notice, nav")) {
     if (!zone.checkVisibility()) continue;
     zone.scrollTop = 0;
     if (zone.scrollWidth > zone.clientWidth) found.push("une zone défile de côté");
@@ -102,12 +102,13 @@ $defects = @'
     const walker = document.createTreeWalker(zone, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.data.trim() || !node.parentElement.checkVisibility()) continue;
+      if (!node.data.trim() || !node.parentElement.checkVisibility() || node.parentElement.matches(".unseen")) continue;
       texts++;
       const range = document.createRange();
       range.selectNodeContents(node);
       const box = range.getBoundingClientRect(), parent = node.parentElement.getBoundingClientRect();
       if (!inside(box, limits) || !inside(box, parent)) found.push("texte coupé : " + node.data.trim());
+      if (box.height > 2 * box.width && box.height > 60) found.push("texte en colonne : " + node.data.trim());
     }
     for (const button of zone.querySelectorAll("button, input")) {
       if (!button.checkVisibility()) continue;
@@ -118,6 +119,42 @@ $defects = @'
     }
   }
   return { found, texts, buttons };
+})()
+'@
+
+# Contrastes : 4,5 pour 1 pour un texte ; 3 pour 1 pour une icône, une case, l'anneau, la barre.
+$contrasts = @'
+(() => {
+  const rgb = (color) => (color.match(/[\d.]+/g) ?? [0, 0, 0, 0]).map(Number);
+  const light = (color) => {
+    const [r, g, b] = rgb(color).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const behind = (element) => {
+    for (; element; element = element.parentElement) {
+      const color = getComputedStyle(element).backgroundColor;
+      if (rgb(color)[3] !== 0) return color;
+    }
+    return "rgb(255, 255, 255)";
+  };
+  const found = [];
+  let checked = 0;
+  const check = (what, color, back, least) => {
+    const [a, b] = [light(color), light(back)].sort((x, y) => y - x);
+    const ratio = (a + 0.05) / (b + 0.05);
+    checked++;
+    if (ratio < least) found.push(`${what} : ${ratio.toFixed(2)}`);
+  };
+  const seen = (selector) => [...document.querySelectorAll(selector)].filter((e) => e.checkVisibility());
+  for (const element of seen("body *")) {
+    const words = [...element.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    if (words && !element.matches(".icon")) check("texte « " + element.textContent.trim().slice(0, 30) + " »", getComputedStyle(element).color, behind(element), 4.5);
+  }
+  for (const icon of seen(".icon")) check("icône", getComputedStyle(icon).color, behind(icon), 3);
+  for (const box of seen("input:enabled")) check("case", getComputedStyle(box).accentColor, behind(box), 3);
+  for (const arc of seen(".arc")) check("anneau", getComputedStyle(arc).stroke, behind(arc.ownerSVGElement.parentElement), 3);
+  for (const band of seen("#bar span")) check("bande", getComputedStyle(band).backgroundColor, behind(document.getElementById("exam")), 3);
+  return { found, checked };
 })()
 '@
 
@@ -155,11 +192,15 @@ try {
     Wait-Page "document.readyState === 'complete' && document.getElementById('notice')?.textContent.startsWith('Démonstration')" 'le bandeau de la démonstration'
 
     # L'accueil, et rien d'autre tant que rien n'est demandé.
-    Wait-Page "document.querySelector('#home .held').checkVisibility()" 'les fichiers déjà mis de côté'
+    Wait-Page "document.getElementById('held').checkVisibility()" 'les fichiers déjà mis de côté'
     Start-Sleep -Seconds 1
     if (-not (Read-Page "document.getElementById('home').checkVisibility() && document.getElementById('seen').textContent === ''")) { throw 'Une analyse a commencé toute seule.' }
     if (-not (Read-Page "document.activeElement.id === 'analyse'")) { throw '« Analyser » n''est pas sélectionné.' }
-    Write-Host 'Accueil : aucune analyse, « Analyser » sélectionné.'
+    $ring = Read-Page "({ free: document.getElementById('free').textContent, capacity: document.getElementById('capacity').textContent, disk: document.getElementById('disk').textContent, used: parseFloat(document.getElementById('used').getAttribute('stroke-dasharray')) })"
+    $drive = [System.IO.DriveInfo]::new([System.IO.Path]::GetTempPath())
+    $used = 100 * (1 - $drive.AvailableFreeSpace / $drive.TotalSize)
+    if ([Math]::Abs($ring.used - $used) -gt 5) { throw "L'anneau montre $($ring.used) % occupés, Windows $used %." }
+    Write-Host "Accueil : aucune analyse, « Analyser » sélectionné. $($ring.disk) $($ring.free) $($ring.capacity)."
     Send-Enter
     Wait-Page "/[1-9]/.test(document.getElementById('seen').textContent)" "l'avancement"
     Write-Host "Pendant l'analyse : $(Read-Page "document.getElementById('rule').textContent + ', ' + document.getElementById('seen').textContent")."
@@ -171,13 +212,22 @@ try {
     if (-not (Read-Page "document.getElementById('home').checkVisibility()")) { throw 'Entrée maintenue a relancé l''analyse.' }
     if (Read-Page "document.getElementById('exam').checkVisibility()") { throw 'Un examen est resté affiché après l''arrêt.' }
     Write-Host 'Arrêtée : retour à l''accueil, aucun examen affiché.'
-    [void] (Read-Page "document.getElementById('analyse').click()")
+    # L'analyse se termine pendant que « Mis de côté » est affiché : elle ne prend pas sa place.
+    # « Analyser » pressé avant la réponse de l'accueil : « Mis de côté » n'est pas dit vide.
+    [void] (Read-Page "held(null, false, null); void home(); document.getElementById('analyse').click(); document.getElementById('to-aside').click()")
+    Wait-Page "document.getElementById('kept').checkVisibility()" 'les fichiers mis de côté, pendant l''analyse'
+    if (Read-Page "cleaning !== 'working' || document.getElementById('empty').checkVisibility()") { throw '« Mis de côté » est dit vide à tort.' }
+    Wait-Page "document.getElementById('total').textContent !== '' && cleaning === 'exam'" 'la fin de l''analyse'
+    if (-not (Read-Page "document.getElementById('aside').checkVisibility() && !document.getElementById('exam').checkVisibility()")) { throw 'L''analyse a remplacé « Mis de côté ».' }
+    [void] (Read-Page "document.getElementById('to-cleaning').click()")
     Wait-Page "document.getElementById('exam').checkVisibility()" "l'écran Examen"
+    if (-not (Read-Page "document.querySelectorAll('#bar span').length === document.querySelectorAll('#rows input:checked').length")) { throw 'La barre ne suit pas les cartes cochées.' }
 
     $before = Read-Page "document.getElementById('total').textContent"
     [void] (Read-Page "document.querySelector('#rows input').click()")
     Wait-Page "document.getElementById('total').textContent !== '$before'" 'un total sans la première ligne'
     Write-Host "Total : $before, puis $(Read-Page "document.getElementById('total').textContent") sans la première ligne."
+    if (-not (Read-Page "document.querySelectorAll('#bar span').length === document.querySelectorAll('#rows input:checked').length")) { throw 'La barre garde une carte décochée.' }
     [void] (Read-Page "document.querySelector('#rows input').click()")
     Wait-Page "document.getElementById('total').textContent === '$before'" 'le premier total'
 
@@ -188,8 +238,8 @@ try {
         @{ name = '1044x657-a-150'; width = 1028; height = 618; scale = 1.5 }
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
     )
-    # Boutons par écran : cinq dans l'examen, deux à l'accueil avec « Voir les fichiers ».
-    foreach ($screen in 'exam', 'worst', 'home', 'working', 'refused') {
+    # Boutons par écran, avec les deux de la navigation.
+    foreach ($screen in 'exam', 'worst', 'home', 'aside', 'working', 'refused') {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
         elseif ($screen -ne 'exam') { [void] (Read-Page "show('$screen')") }
         foreach ($size in $sizes) {
@@ -197,6 +247,7 @@ try {
                 [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
                 [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme }) })
                 $seen = Read-Page $defects
+                $contrast = Read-Page $contrasts
                 if ($Images) {
                     [void] (New-Item -ItemType Directory -Force $Images)
                     $image = (Invoke-Page 'Page.captureScreenshot' @{ format = 'png' }).data
@@ -204,9 +255,10 @@ try {
                 }
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; home = 2; working = 1; refused = 1 }[$screen]
+                if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
+                $buttons = @{ exam = 5; worst = 5; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
-                Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles."
+                Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
         }
     }

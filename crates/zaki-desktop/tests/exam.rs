@@ -65,6 +65,15 @@ fn totals_are_those_of_the_engine_whatever_is_checked() {
         let total = bench.call("total", json!({ "rules": checked })).unwrap();
         assert_eq!(total["count"], count, "{checked:?}");
         assert_eq!(total["size"], text::screen_size(space), "{checked:?}");
+        // La barre : la part de chaque règle cochée, et d'elle seule.
+        let parts = total["parts"].as_object().unwrap();
+        assert_eq!(parts.len(), checked.len(), "{total}");
+        for rule in &checked {
+            let own = entries.iter().filter(|e| e.rule_id.0 == *rule);
+            let own: u64 = own.map(|e| e.allocated.unwrap()).sum();
+            let part = parts[*rule].as_f64().unwrap();
+            assert!((part - own as f64 / space as f64).abs() < 1e-9, "{total}");
+        }
     }
 }
 
@@ -134,6 +143,27 @@ fn home_shows_the_set_aside_without_scanning() {
     assert_eq!(home["aside"], exam["aside"]);
 }
 
+/// L'anneau : le disque du dossier personnel, tel que le système le donne.
+#[test]
+fn home_shows_the_real_disk() {
+    let bench = support::open(None);
+    let disk = bench.call("home", json!({})).unwrap()["disk"].take();
+    let real = zaki_infra::disk_space(&std::env::temp_dir()).unwrap();
+    assert_eq!(disk["total"], text::screen_size(real.total));
+    let used = 1.0 - real.free as f64 / real.total as f64;
+    // D'autres programmes écrivent entre les deux lectures.
+    assert!(
+        (disk["used"].as_f64().unwrap() - used).abs() < 0.05,
+        "{disk}"
+    );
+    assert!(disk["free"].as_str().unwrap().ends_with('o'), "{disk}");
+    let name = disk["name"].as_str().unwrap();
+    assert!(
+        name.starts_with("Disque") && name.ends_with(':') == cfg!(windows),
+        "{name}"
+    );
+}
+
 /// Première ouverture : rien de côté, et rien n'est créé avant le premier clic.
 #[test]
 fn first_opening_creates_nothing() {
@@ -142,8 +172,10 @@ fn first_opening_creates_nothing() {
     let dir = env.quarantine_dir().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     let bench = support::open_with(data, Desk(env, Untouched), None);
-    let nothing = json!({ "aside": null, "attention": false, "message": null });
-    assert_eq!(bench.call("home", json!({})).unwrap(), nothing);
+    let home = bench.call("home", json!({})).unwrap();
+    let nothing =
+        json!({ "aside": null, "attention": false, "message": null, "disk": home["disk"] });
+    assert_eq!(home, nothing);
     assert!(!dir.exists());
 }
 

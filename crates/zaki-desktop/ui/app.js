@@ -8,6 +8,21 @@ const $ = (id) => document.getElementById(id);
 const unchecked = new Set();
 /** Seule la dernière demande change l'écran ; « Arrêter » en est une. */
 let latest = 0;
+/** Examens affichés : plus récents que la réponse de l'accueil, ils la remplacent. */
+let exams = 0;
+/** L'écran où en est le nettoyage, gardé pendant que « Mis de côté » est affiché. */
+let cleaning = "home";
+
+/** Icônes de Windows (Segoe Fluent Icons), par catégorie. */
+const ICONS = {
+  "temp.user": "\u{e81c}",
+  "npm.cache": "\u{e7b8}",
+  "nuget.http": "\u{e753}",
+  "pip.http": "\u{e896}",
+  "vscode.vsix": "\u{ea86}",
+};
+// Cette police n'existe que sous Windows : ailleurs, le nom suffit.
+document.documentElement.classList.toggle("no-icons", !navigator.userAgent.includes("Windows"));
 
 function text(element, value) {
   element.textContent = value ?? "";
@@ -15,8 +30,18 @@ function text(element, value) {
 }
 
 function show(screen) {
-  for (const id of ["home", "working", "refused", "exam"]) $(id).hidden = id !== screen;
+  for (const id of ["home", "working", "refused", "exam", "aside"]) $(id).hidden = id !== screen;
+  for (const [id, here] of [["to-cleaning", screen !== "aside"], ["to-aside", screen === "aside"]]) {
+    if (here) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
   $(screen).querySelector(screen === "home" ? "#analyse" : "h1").focus();
+}
+
+/** Le nettoyage avance. Il ne quitte pas « Mis de côté » à la place de l'utilisateur. */
+function reach(screen) {
+  cleaning = screen;
+  if ($("aside").hidden) show(screen);
 }
 
 function list(element, lines) {
@@ -31,37 +56,47 @@ function list(element, lines) {
 
 /** L'accueil : rien n'est analysé avant « Analyser ». */
 async function home() {
-  const mine = ++latest;
-  show("home");
-  const { aside, attention, message } = await invoke("home").catch(() => ({
+  latest++;
+  const before = exams;
+  reach("home");
+  const { aside, attention, message, disk } = await invoke("home").catch(() => ({
     message: "Les fichiers déjà mis de côté n’ont pas pu être lus.",
   }));
-  if (mine !== latest) return;
-  held($("home"), aside, attention);
-  text($("home-message"), message);
+  ring(disk);
+  // Même si une analyse a commencé entre-temps : sinon rien ne dirait ce qui est de côté.
+  if (exams === before) held(aside, attention, message);
 }
 
-/** « Déjà mis de côté », dans l'accueil comme dans l'examen. */
-function held(screen, aside, attention) {
-  screen.querySelector(".attention").hidden = !attention;
-  const section = screen.querySelector(".held");
-  section.hidden = !aside;
+/** L'anneau : la part occupée du disque. Illisible, il reste vide et le dit. */
+function ring(disk) {
+  $("used").toggleAttribute("hidden", !disk);
+  if (disk) $("used").setAttribute("stroke-dasharray", `${disk.used * 100} 100`);
+  text($("free"), disk?.free);
+  text($("capacity"), disk ? `libres sur ${disk.total}` : "Espace libre inconnu");
+  text($("disk"), disk?.name);
+}
+
+/** « Mis de côté » : dans la navigation, dans sa page, et l'alerte sur chaque écran. */
+function held(aside, attention, message) {
+  for (const alert of document.querySelectorAll(".attention")) alert.hidden = !attention;
+  for (const element of document.querySelectorAll(".message")) text(element, message);
+  const size = aside && (aside.atLeast ? `${aside.size} au moins` : aside.size);
+  text($("held"), size);
+  text($("kept-size"), size);
+  $("kept").hidden = $("actions").hidden = !aside;
+  $("empty").hidden = Boolean(aside || attention || message);
   if (!aside) return;
   const date = new Date(aside.since);
   const format = { day: "numeric", month: "long" };
   if (date.getFullYear() !== new Date().getFullYear()) format.year = "numeric";
-  text(
-    section.querySelector(".since"),
-    aside.since && `Depuis le ${date.toLocaleDateString("fr-FR", format)}`,
-  );
-  section.querySelector(".size").textContent = aside.atLeast ? `${aside.size} au moins` : aside.size;
+  text($("since"), aside.since && `Depuis le ${date.toLocaleDateString("fr-FR", format)}`);
 }
 
 async function analyse() {
   const mine = ++latest;
   $("rule").textContent = $("seen").textContent = "";
   $("stop").disabled = false;
-  show("working");
+  reach("working");
   const timer = setInterval(async () => {
     const { rule, seen } = await invoke("progress");
     if (mine !== latest) return;
@@ -83,7 +118,7 @@ async function analyse() {
     $("message").textContent = result.message;
     list($("reasons"), result.details);
   }
-  show(result.state);
+  reach(result.state);
 }
 
 function row(data) {
@@ -101,19 +136,22 @@ function row(data) {
   });
   find(".about").id = `about-${data.rule}`;
   box.setAttribute("aria-describedby", `about-${data.rule}`);
-  find("use").setAttribute("href", data.rule === "temp.user" ? "#i-file" : "#i-cache");
+  find(".row").dataset.rule = data.available ? data.rule : "";
+  find(".icon").textContent = ICONS[data.rule] ?? "";
   find("label").textContent = data.name;
   find("label").htmlFor = box.id;
   text(find(".phrase"), data.phrase);
   find(".alert").hidden = !data.alert;
-  find(".alert span").textContent = data.alert ?? "";
+  find(".alert :last-child").textContent = data.alert ?? "";
   find(".size").textContent = data.size ? (data.atLeast ? `${data.size} au moins` : data.size) : "";
   return element;
 }
 
 async function fill(exam) {
   $("rows").replaceChildren(...exam.rows.map(row));
-  $("nothing").hidden = exam.rows.some((data) => data.available);
+  const some = exam.rows.some((data) => data.available);
+  $("title").textContent = some ? "Vous pouvez mettre de côté" : "Rien à nettoyer pour l’instant.";
+  for (const id of ["sum", "go", "bar"]) $(id).hidden = !some;
   text($("other-disk"), exam.otherDisk);
 
   const { issues } = exam;
@@ -125,7 +163,8 @@ async function fill(exam) {
     text($("issues").querySelector("p"), issues.more ? `Et ${issues.more} de plus.` : "");
   }
 
-  held($("exam"), exam.aside, exam.attention);
+  exams++;
+  held(exam.aside, exam.attention);
   await total();
 }
 
@@ -138,9 +177,23 @@ async function total() {
   // Deux clics rapides : la dernière réponse demandée gagne.
   if (mine !== asked) return;
   $("total").textContent = sum.size;
-  $("what").textContent = `${sum.count > 0 ? "vont être mis de côté" : "à mettre de côté"}${sum.atLeast ? ", au minimum" : ""}`;
+  $("least").hidden = !sum.atLeast;
+  bar(sum.parts);
   $("see").textContent = sum.count > 1 ? `Voir les ${sum.files}` : `Voir le fichier`;
   $("see").hidden = sum.count === 0;
+}
+
+/** Une bande par carte cochée, dans le même ordre, large comme sa part du total. */
+function bar(parts) {
+  const checked = [...document.querySelectorAll(".row")].filter((card) => parts[card.dataset.rule]);
+  $("bar").replaceChildren(
+    ...checked.map((card) => {
+      const band = document.createElement("span");
+      band.dataset.rule = card.dataset.rule;
+      band.style.flexGrow = parts[card.dataset.rule];
+      return band;
+    }),
+  );
 }
 
 // Une touche maintenue n'active rien : sur « Arrêter », elle relancerait « Analyser »,
@@ -158,6 +211,8 @@ $("stop").addEventListener("click", () => {
 for (const button of document.querySelectorAll(".again")) button.addEventListener("click", analyse);
 
 $("analyse").addEventListener("click", analyse);
+$("to-cleaning").addEventListener("click", () => show(cleaning));
+$("to-aside").addEventListener("click", () => show("aside"));
 
 invoke("notice").then((value) => text($("notice"), value));
 // Page rechargée pendant une analyse : elle s'arrête, au lieu de continuer sans être vue.

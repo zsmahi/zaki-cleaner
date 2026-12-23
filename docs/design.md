@@ -236,30 +236,39 @@ Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les
 ## Interface (v0.3)
 
 ```text
-+-----------------------------------------------+---------------------------+
-| Que voulez-vous nettoyer ?                    | Mis de côté               |
-|                                               | 1,7 Go                    |
-| À mettre de côté                              | vont être mis de côté     |
-| [x] Fichiers temporaires              1,4 Go  | La place sera libérée     |
-|     Vieux de plus de 7 jours.                 | à la suppression.         |
-| [x] Cache npm                         310 Mo  | [       Continuer       ] |
-|                                               | Voir les 1 394 fichiers   |
-|                                               | ------------------------- |
-|                                               | Déjà mis de côté   640 Mo |
-|                                               | Voir   Remettre en place  |
-+-----------------------------------------------+---------------------------+
++--------------+-------------------------------------------------+
+| Zaki         | Vous pouvez mettre de côté                      |
+|              | 1,7 Go                            [ Continuer ] |
+| > Nettoyage  | ===================== barre de répartition ==== |
+|   Mis de côté| +---------------------------------------------+ |
+|   640 Mo     | | Fichiers temporaires            1,4 Go  [x] | |
+|              | | Vieux de plus de 7 jours.                   | |
+|              | +---------------------------------------------+ |
+|              | | Paquets gardés par npm          310 Mo  [x] | |
+|              | +---------------------------------------------+ |
+|              | La place sera libérée à la suppression.         |
+|              | Voir les 1 394 fichiers   Analyser à nouveau    |
++--------------+-------------------------------------------------+
 ```
 
-L'interface s'adresse d'abord à une personne non technicienne. Disposition « Deux places » : ce qui est sur le PC à gauche, ce qui est mis de côté à droite. Le style est fixé par `docs/design-system.md`.
+L'interface s'adresse d'abord à une personne non technicienne. La navigation, à gauche, n'a que deux entrées : « Nettoyage » et « Mis de côté », avec sa place occupée. Aucun score de santé, aucune alarme, aucun chiffre que le moteur ou le système n'a pas donné. Le style est fixé par `docs/design-system.md`.
 
 Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, tout au clavier. La liste complète des fichiers est à un clic, jamais imposée. L'interface couvre les règles existantes ; elle ne contient rien qui empêche macOS ou Linux.
 
 ### Accueil
 
 - L'application n'analyse jamais d'elle-même : elle s'ouvre sur l'accueil, et seul « Analyser » lance l'analyse.
-- Une phrase dit que l'analyse ne déplace et ne supprime aucun fichier. « Analyser » est le seul bouton, sélectionné à l'ouverture.
+- Un anneau montre le disque du dossier personnel : la place libre et la taille, lues au système, et la part occupée en bleu. Illisible, l'anneau reste vide et l'écran dit « Espace libre inconnu ».
+- Une phrase dit que l'analyse ne déplace et ne supprime rien. « Analyser » est le seul bouton hors de la navigation, sélectionné à l'ouverture.
 - « Arrêter » pendant l'analyse ramène à l'accueil. Aucun plan ne sort d'une analyse arrêtée.
-- S'il existe des fichiers mis de côté, l'accueil dit leur place et leur date, et y donne accès par « Voir les fichiers ». Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
+- S'il existe des fichiers mis de côté, la navigation dit leur place sur tous les écrans et mène à leur page, « Mis de côté », qui dit leur date. Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
+
+### Résultats
+
+- En haut, le total coché et « Continuer » restent toujours en vue ; les cartes défilent dessous.
+- La barre donne la part de chaque catégorie cochée dans le total, dans l'ordre des cartes.
+- Une carte par catégorie : icône, nom, phrase, avertissement, taille, case. Toute la carte coche sa case.
+- Une analyse qui se termine pendant que « Mis de côté » est affiché ne prend pas sa place.
 
 ### Mettre de côté
 
@@ -280,7 +289,7 @@ La purge se confirme par la boîte décrite dans l'ADR 0007. Elle porte sur les 
 
 ### Déjà mis de côté
 
-« Voir les fichiers » et « Remettre en place » sont offerts dès l'écran d'examen ; « Voir les fichiers », dès l'accueil. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
+« Voir les fichiers » et « Remettre en place » sont offerts sur la page « Mis de côté », à un clic de tout écran. Une remise en place ne demande pas de confirmation : elle ne peut rien écraser.
 
 ### Tests de l'interface
 

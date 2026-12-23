@@ -24,6 +24,59 @@ fn one_component(name: &OsStr) -> io::Result<()> {
     Ok(())
 }
 
+/// Place d'un disque, en octets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskSpace {
+    /// Ce que l'utilisateur peut encore écrire.
+    pub free: u64,
+    pub total: u64,
+}
+
+/// Place du disque où se trouve le dossier `dir`. Rien n'y est écrit.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn disk_space(dir: &Path) -> io::Result<DiskSpace> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    if dir.as_os_str().encode_wide().any(|unit| unit == 0) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // Un partage réseau exige la barre finale.
+    let dir: Vec<u16> = dir.join("").as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: `dir` est une chaîne UTF-16 terminée par NUL ; `free` et `total` sont deux
+    // `u64` inscriptibles, vivants pendant l'appel ; le dernier pointeur peut être nul.
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(DiskSpace { free, total })
+}
+
+/// Place du disque où se trouve le dossier `dir`. Rien n'y est écrit.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+#[allow(clippy::unnecessary_cast)] // la largeur des champs dépend du système
+pub fn disk_space(dir: &Path) -> io::Result<DiskSpace> {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `dir` est une chaîne C terminée par NUL ; `stat` est un emplacement
+    // inscriptible de la taille d'un `libc::statvfs`.
+    if unsafe { libc::statvfs(dir.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: mis à zéro, une valeur valide pour cette structure C de nombres ;
+    // `statvfs` a rendu 0 et l'a rempli.
+    let stat = unsafe { stat.assume_init() };
+    let block = stat.f_frsize as u64;
+    Ok(DiskSpace {
+        free: (stat.f_bavail as u64).saturating_mul(block),
+        total: (stat.f_blocks as u64).saturating_mul(block),
+    })
+}
+
 /// UID effectif du processus.
 #[cfg(unix)]
 #[allow(unsafe_code)]

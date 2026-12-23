@@ -27,6 +27,7 @@ pub use cache_roots::CacheRoots;
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
 pub use quarantine::{FsQuarantine, LockedFsQuarantine};
+pub use sys::{DiskSpace, disk_space};
 
 // Pièces de `FsQuarantine`, publiques pour les tests d'intégration seulement : la
 // CLI passe par `FsQuarantine` et les cas d'usage, qui tiennent le verrou et la
