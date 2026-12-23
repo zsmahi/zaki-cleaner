@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use zaki_application::{Environment, IssueKind, QuarantineRefused, ScanIssue};
+use zaki_application::{Environment, IssueKind, Processes, QuarantineRefused, ScanIssue};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 use crate::cache_roots::CacheRoots;
@@ -19,6 +19,18 @@ pub struct SystemEnvironment;
 impl SystemEnvironment {
     pub fn new() -> Self {
         Self
+    }
+}
+
+impl Processes for SystemEnvironment {
+    #[cfg(windows)]
+    fn names(&self) -> io::Result<Vec<String>> {
+        crate::sys::process_names()
+    }
+    /// Seules les règles de Windows nomment des programmes.
+    #[cfg(not(windows))]
+    fn names(&self) -> io::Result<Vec<String>> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 }
 

@@ -32,6 +32,12 @@ pub trait Environment {
     fn home_dir(&self) -> Result<PathBuf, QuarantineRefused>;
 }
 
+/// Programmes lancés sur la machine : leurs noms, rien d'autre. Aucun n'est ouvert.
+pub trait Processes {
+    /// Un nom de fichier par processus. Une erreur : la liste n'a pas pu être lue.
+    fn names(&self) -> io::Result<Vec<String>>;
+}
+
 /// Issue d'un élément qui ne finit pas en quarantaine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {

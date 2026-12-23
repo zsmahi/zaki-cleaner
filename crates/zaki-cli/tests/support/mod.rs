@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use zaki_application::{Environment, QuarantineRefused, ScanIssue};
+use zaki_application::{Environment, Processes, QuarantineRefused, ScanIssue};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 pub struct TestEnvironment {
@@ -15,6 +15,8 @@ pub struct TestEnvironment {
     pub home: PathBuf,
     /// Caches de l'essai ; vide par défaut : absents. Jamais ceux du système.
     pub caches: zaki_infra::CacheRoots,
+    /// Processus de l'essai ; `None` : liste illisible. Jamais ceux du système.
+    pub processes: Option<Vec<String>>,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -25,6 +27,7 @@ impl TestEnvironment {
             root: base.join("root"),
             home: base.join("home"),
             caches: zaki_infra::CacheRoots::default(),
+            processes: Some(Vec::new()),
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -61,6 +64,13 @@ impl Environment for TestEnvironment {
     }
     fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
         Ok(self.home.clone())
+    }
+}
+
+impl Processes for TestEnvironment {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        let unreadable = || std::io::Error::other("refusé");
+        self.processes.clone().ok_or_else(unreadable)
     }
 }
 

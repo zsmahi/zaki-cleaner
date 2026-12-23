@@ -528,3 +528,44 @@ pub fn final_path(file: &File) -> io::Result<std::path::PathBuf> {
         buffer.resize(needed, 0);
     }
 }
+
+/// Nom du fichier de chaque processus, lu dans une photo de la liste du système :
+/// aucun processus n'est ouvert, ni sa mémoire, ni sa ligne de commande.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn process_names() -> io::Result<Vec<String>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    // SAFETY: aucun pointeur ; le second argument est ignoré pour cette photo.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: handle valide, tout juste créé, que personne d'autre ne possède.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).map_err(io::Error::other)?,
+        ..Default::default()
+    };
+    let mut names = Vec::new();
+    // SAFETY: `snapshot` est vivant ; `entry` est inscriptible, et sa taille est dite.
+    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &raw mut entry) };
+    while more != 0 {
+        let name = &entry.szExeFile;
+        let end = name.iter().position(|&unit| unit == 0);
+        names.push(String::from_utf16_lossy(&name[..end.unwrap_or(name.len())]));
+        // SAFETY: comme ci-dessus.
+        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &raw mut entry) };
+    }
+    let error = io::Error::last_os_error();
+    let end = i32::try_from(ERROR_NO_MORE_FILES).map_err(io::Error::other)?;
+    if error.raw_os_error() == Some(end) {
+        Ok(names)
+    } else {
+        Err(error)
+    }
+}

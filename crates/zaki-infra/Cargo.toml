@@ -14,7 +14,7 @@ dirs = "=7.0.0"
 
 [target.'cfg(windows)'.dependencies]
 # Handles, identité, renommage par handle (plan v0.2). Déjà dans Cargo.lock via dirs-sys.
-windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Wdk_Storage_FileSystem"] }
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Diagnostics_ToolHelp", "Wdk_Storage_FileSystem"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"

@@ -267,3 +267,14 @@ fn ntstatus_translation() {
         assert!(sys::ntstatus_result(status as i32).is_err(), "{status:#x}");
     }
 }
+
+/// La liste du système contient ce test lui-même, sous son nom de fichier seul.
+#[cfg(windows)]
+#[test]
+fn process_names_contain_this_process() {
+    let exe = std::env::current_exe().unwrap();
+    let own = exe.file_name().unwrap().to_str().unwrap();
+    let names = sys::process_names().unwrap();
+    assert!(names.iter().any(|name| name == own), "{own} : {names:?}");
+    assert!(names.iter().all(|name| !name.contains('\\')), "{names:?}");
+}

@@ -86,6 +86,10 @@ const FORBIDDEN_PREFIXES: &[&str] = &[
     "RenameInformationEx",
     "RenameInfoEx",
     "SetFileInformationByHandle",
+    // Zaki lit le nom des processus, il n'en ouvre et n'en arrête aucun.
+    "OpenProcess",
+    "TerminateProcess",
+    "libc::kill",
     "#[path",
     "include!",
 ];
@@ -735,6 +739,20 @@ fn every_use_of_destroy_is_counted() {
     assert_eq!(uses("fn f() { let g = destroy; items.map(destroy); }"), 2);
     assert_eq!(uses("fn f() { destroy::<>(e); }"), 1);
     assert_eq!(uses("fn f() -> impl Sized + use<> { destroy(e) }"), 1);
+}
+
+/// L'arbre lui-même est lu par `destruction_only_in_purge`.
+#[test]
+fn no_process_is_ever_opened() {
+    for call in [
+        "Threading::OpenProcess(PROCESS_TERMINATE, 0, id)",
+        "NtOpenProcess(&mut handle)",
+        "TerminateProcess(handle, 1)",
+        "libc::kill(pid, 9)",
+    ] {
+        let source = format!("fn f() {{ unsafe {{ {call} }}; }}");
+        assert_eq!(scan(&source).violations.len(), 1, "{call}");
+    }
 }
 
 #[test]

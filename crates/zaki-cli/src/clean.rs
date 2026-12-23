@@ -6,10 +6,10 @@ use std::io::BufRead;
 use std::time::SystemTime;
 
 use zaki_application::{
-    Environment, FileSystem, ItemResult, PrepareError, Prepared, Quarantine, clean, prepare,
-    quarantine_volume, rules_for, scan,
+    Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes, Quarantine, clean,
+    prepare, quarantine_volume, rules_for, scan,
 };
-use zaki_domain::{PlanRefusal, Rule};
+use zaki_domain::{CleaningPlan, PlanRefusal, Rule};
 
 use crate::render::{
     approved, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
@@ -20,7 +20,7 @@ use crate::render::{
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
 pub fn run(
     names: &[String],
-    env: &impl Environment,
+    env: &(impl Environment + Processes),
     fs: &impl FileSystem,
     quarantine: &impl Quarantine,
     input: &mut dyn BufRead,
@@ -75,7 +75,7 @@ pub fn run(
 pub fn confirm_and_clean(
     prepared: Prepared,
     rules: &[Rule],
-    env: &impl Environment,
+    env: &(impl Environment + Processes),
     quarantine: &impl Quarantine,
     scanned_at: SystemTime,
     input: &mut dyn BufRead,
@@ -108,6 +108,7 @@ pub fn confirm_and_clean(
             entry.rule_id.0
         );
     }
+    text.push_str(&tools_in_use(&plan, rules, env));
     let _ = write!(
         text,
         "{} fichier{}, taille {}. Rien n'est supprimé.\n\
@@ -167,6 +168,48 @@ pub fn confirm_and_clean(
             say(output, &text, if cleaned.has_failure() { 3 } else { 0 })
         }
     }
+}
+
+/// Par règle du plan, ses programmes en cours d'utilisation. Jamais un refus : rien ne
+/// dit qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié.
+fn tools_in_use(plan: &CleaningPlan, rules: &[Rule], processes: &impl Processes) -> String {
+    const HELD: &str = "un fichier tenu en écriture restera à sa place.";
+    let mut text = String::new();
+    let mut names = None;
+    for rule in rules {
+        let planned = plan.entries().iter().any(|entry| entry.rule_id == rule.id);
+        if rule.used_by.is_empty() || !planned {
+            continue;
+        }
+        let id = &rule.id.0;
+        let Ok(names) = names.get_or_insert_with(|| processes.names()) else {
+            let _ = writeln!(
+                text,
+                "{id}, programmes en cours d'utilisation : vérification impossible. \
+                 Dans tous les cas, {HELD}"
+            );
+            continue;
+        };
+        let running: Vec<String> = rule
+            .used_by
+            .iter()
+            .filter_map(|tool| {
+                let same = |name: &&String| name.to_lowercase() == tool.to_lowercase();
+                let count = names.iter().filter(same).count();
+                (count > 0).then(|| format!("{tool} ({count})"))
+            })
+            .collect();
+        if !running.is_empty() {
+            let _ = writeln!(
+                text,
+                "{id}, peut-être en cours d'utilisation : {}. \
+                 Fermez {} avant de continuer, ou laissez : {HELD}",
+                running.join(", "),
+                id.split('.').next().unwrap_or(id)
+            );
+        }
+    }
+    text
 }
 
 fn other_volume(prepared: &Prepared) -> String {
