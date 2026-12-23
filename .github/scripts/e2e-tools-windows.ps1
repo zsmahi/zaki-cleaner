@@ -55,9 +55,11 @@ New-Item -ItemType Directory -Path $npmProject | Out-Null
 function Install-Npm([bool] $Online) {
     $modules = Join-Path $npmProject 'node_modules'
     if (Test-Path -LiteralPath $modules) { Remove-Item -LiteralPath $modules -Recurse -Force }
-    $arguments = @('install', '--prefix', $npmProject, '--no-audit', '--no-fund')
+    $arguments = @('install', '--no-audit', '--no-fund')
     if (-not $Online) { $arguments += '--offline' }
-    $code = Invoke-Tool 'npm.cmd' $arguments $Online
+    # Depuis le dossier du projet : avec `--prefix`, npm a cherché dans le dossier courant.
+    Push-Location -LiteralPath $npmProject
+    try { $code = Invoke-Tool 'npm.cmd' $arguments $Online } finally { Pop-Location }
     $code -eq 0 -and (Test-Path -LiteralPath (Join-Path $modules 'is-odd\package.json'))
 }
 
