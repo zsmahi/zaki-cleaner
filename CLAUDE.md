@@ -5,7 +5,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
 - `docs/design-system.md` : couleurs, typographie, espacements et composants de l'interface.
-- Aucun plan en cours. Clos : `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
+- Plan en cours : `docs/plans/v0.3.md`. Clos : `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
