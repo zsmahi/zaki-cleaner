@@ -280,6 +280,14 @@ fn run<Q: Quarantine>(base: &Path, quarantine: &Q) -> PurgeReport {
     purge(prepared, approved, &mut |_, _| {})
 }
 
+fn run_only_halted(base: &Path, halting: &Halting) -> PurgeReport {
+    let env = TestEnvironment::new(base);
+    let only = [Selector::Item(HALTED)];
+    let mut prepared = prepare_purge("1", Some(&only), &env, halting).unwrap();
+    let approved = prepared.plan.take().unwrap().approve();
+    purge(prepared, approved, &mut |_, _| {})
+}
+
 impl Bench {
     /// Contenu de chaque élément en quarantaine, `None` s'il n'y est plus.
     fn elements(&self) -> [Option<String>; 3] {
@@ -402,6 +410,16 @@ fn journal_damage_stops_the_purge(damage: fn(&Path)) {
         assert!(report.stopped.is_some() && report.has_failure(), "{step}");
         assert_eq!(report.items[2].result, PurgeResult::NotStarted, "{step}");
     }
+    // Après la dernière destruction, plus aucun élément ne referait le contrôle.
+    let bench = bench();
+    let _no_spawn = support::no_spawn();
+    let halting = Halting {
+        step: "destroyed",
+        halt: Halt::Journal(damage),
+    };
+    let report = run_only_halted(&bench.base, &halting);
+    assert_eq!(bench.elements()[HALTED as usize], None);
+    assert!(report.stopped.is_some() && report.has_failure(), "dernier");
 }
 
 #[test]
@@ -491,25 +509,6 @@ fn journal_lost_between_two_destructions_stops_everything() {
     let report = run(&bench.base, &halting);
     let kept = |item: usize| Some(NAMES[item].to_owned());
     assert_eq!(bench.elements(), [None, kept(1), kept(2)]);
-    assert!(report.stopped.is_some() && report.has_failure());
-}
-
-/// Effacé une fois le dernier élément détruit : aucune trace ne reste, et le rapport ne
-/// dit pas que tout va bien.
-#[test]
-fn journal_lost_after_last_destruction_is_a_failure() {
-    let bench = bench();
-    let _no_spawn = support::no_spawn();
-    let halting = Halting {
-        step: "destroyed",
-        halt: Halt::Journal(erase),
-    };
-    let env = TestEnvironment::new(&bench.base);
-    let mut prepared =
-        prepare_purge("1", Some(&[HALTED].map(Selector::Item)), &env, &halting).unwrap();
-    let approved = prepared.plan.take().unwrap().approve();
-    let report = purge(prepared, approved, &mut |_, _| {});
-    assert_eq!(bench.elements()[HALTED as usize], None);
     assert!(report.stopped.is_some() && report.has_failure());
 }
 

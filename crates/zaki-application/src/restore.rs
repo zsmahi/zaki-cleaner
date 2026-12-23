@@ -7,11 +7,13 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ElementStatus, Failure, Planned, Record, RootVar, RuleId, Seen, TargetIdentity, is_within,
+    ElementStatus, Failure, Planned, Platform, Record, RootVar, RuleId, Seen, TargetIdentity,
+    is_within,
 };
 
 use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
 use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
+use crate::scan::{IssueKind, SkipReason};
 
 /// Issue de la restauration d'un élément.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,9 +26,12 @@ pub enum RestoreResult {
     /// Chemin d'origine sous aucune racine acceptée maintenant, ou protégé : rien
     /// n'est écrit, pas même au journal.
     Refused,
-    /// Son dossier de racine est absent, déplacé ou devenu un lien : rien n'est écrit, et
-    /// Zaki ne le recrée pas.
-    RootGone { expected: PathBuf },
+    /// Son dossier de racine n'est plus là ou n'est plus celui que l'outil utilise : rien
+    /// n'est écrit, et Zaki ne le recrée pas.
+    RootGone {
+        expected: PathBuf,
+        reason: SkipReason,
+    },
     /// Échec explicite ; l'élément reste en quarantaine.
     Failed(Failure),
     /// Absent de la quarantaine.
@@ -221,7 +226,7 @@ fn destination_check(
     if !protected.allows_target(origin) {
         return Err(RestoreResult::Refused);
     }
-    let mut expected = None;
+    let mut gone = None;
     for var in RootVar::ALL {
         let allowed = env.allowed_roots(var);
         let under = |root: &&PathBuf| origin != *root && is_within(origin, root) == Some(true);
@@ -234,14 +239,27 @@ fn destination_check(
                     return Ok(RootCheck { root, protected });
                 }
             }
-            _ => expected = Some(home.clone()),
+            // Seul le dossier temporaire se résout ailleurs sans erreur.
+            Ok(_) => {
+                let variable = match env.platform() {
+                    Platform::Windows => "TMP ou TEMP",
+                    Platform::MacOs | Platform::Linux => "TMPDIR",
+                };
+                gone = Some((home.clone(), SkipReason::Moved { variable }));
+            }
+            Err(issue) => {
+                let reason = match issue.kind {
+                    IssueKind::Skipped(reason) => reason,
+                    _ => SkipReason::Absent,
+                };
+                gone = Some((home.clone(), reason));
+            }
         }
     }
-    Err(
-        expected.map_or(RestoreResult::Refused, |expected| RestoreResult::RootGone {
-            expected,
-        }),
-    )
+    Err(match gone {
+        Some((expected, reason)) => RestoreResult::RootGone { expected, reason },
+        None => RestoreResult::Refused,
+    })
 }
 
 #[cfg(test)]

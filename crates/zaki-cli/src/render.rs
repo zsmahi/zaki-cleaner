@@ -580,7 +580,8 @@ pub fn unavailable(error: &QuarantineUnavailable) -> String {
         QuarantineUnavailable::Refused(refused) => {
             let (why, path) = match refused {
                 QuarantineRefused::Unresolved => {
-                    return "Quarantaine refusée : dossier personnel introuvable.".into();
+                    return "Quarantaine refusée : dossier personnel ou temporaire introuvable."
+                        .into();
                 }
                 QuarantineRefused::NotComparable(path) => ("chemin non comparable", path),
                 QuarantineRefused::OutsideHome(path) => ("hors du dossier personnel", path),

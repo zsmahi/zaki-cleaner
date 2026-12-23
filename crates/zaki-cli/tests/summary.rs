@@ -584,7 +584,7 @@ fn missing_root_is_named() {
     let code = restore::run("1", None, env, &FsQuarantine, &mut output);
     let output = String::from_utf8(output).unwrap();
     assert_eq!(code, 3);
-    let line = format!("Dossier attendu : {}.", display_path(&folder));
+    let line = format!("Dossier attendu : {} (absent). ", display_path(&folder));
     assert_eq!(output.matches(&line).count(), 1, "{output}");
     assert_eq!(
         output.matches("REFUSÉ, dossier attendu").count(),

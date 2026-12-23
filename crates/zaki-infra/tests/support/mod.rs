@@ -13,6 +13,8 @@ use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 pub struct TestEnvironment {
     pub root: PathBuf,
     pub home: PathBuf,
+    /// Où mène maintenant le dossier temporaire, s'il n'est plus `root`.
+    pub temp: Option<PathBuf>,
     /// La racine est-elle encore dans la liste blanche ?
     pub accepted: bool,
     /// Chemins protégés de l'essai (sous-arbres) ; `None` : ceux du système.
@@ -28,6 +30,7 @@ impl TestEnvironment {
         Self {
             root: base.join("root"),
             home: base.join("home"),
+            temp: None,
             accepted: true,
             protected: None,
             caches: zaki_infra::CacheRoots::default(),
@@ -46,6 +49,7 @@ impl Environment for TestEnvironment {
     }
     fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
         match var {
+            RootVar::UserTemp if self.temp.is_some() => Ok(self.temp.clone().unwrap()),
             RootVar::UserTemp => Ok(self.root.clone()),
             cache => self.caches.resolve(cache),
         }

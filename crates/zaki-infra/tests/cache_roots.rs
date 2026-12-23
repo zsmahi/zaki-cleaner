@@ -557,13 +557,14 @@ fn cleaned_pip(bench: &Bench) -> (PathBuf, PathBuf) {
 }
 
 /// Rien n'est restauré, le dossier attendu est nommé, l'élément reste entier.
-fn assert_root_gone(bench: &Bench, kept: &Path, expected: &Path) {
+fn assert_root_gone(bench: &Bench, kept: &Path, expected: &Path, reason: SkipReason) {
     let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
     assert!(restored.has_failure());
     assert_eq!(
         restored.items[0].result,
         RestoreResult::RootGone {
-            expected: expected.into()
+            expected: expected.into(),
+            reason,
         }
     );
     assert!(kept.is_file());
@@ -575,7 +576,12 @@ fn missing_root_is_named() {
     let bench = bench();
     let (file, kept) = cleaned_pip(&bench);
     fs::remove_dir_all(bench.base.join("Local/pip")).unwrap();
-    assert_root_gone(&bench, &kept, &bench.folder(RootVar::PipHttp));
+    assert_root_gone(
+        &bench,
+        &kept,
+        &bench.folder(RootVar::PipHttp),
+        SkipReason::Absent,
+    );
     assert!(!bench.base.join("Local/pip").exists(), "jamais recréé");
     // Recréé par l'outil : la même commande rend le fichier.
     fs::create_dir_all(bench.folder(RootVar::PipHttp)).unwrap();
@@ -601,7 +607,14 @@ fn moved_root_restores_nothing() {
         if case == "lien" {
             link_dir(&moved, &folder);
         }
-        assert_root_gone(&bench, &kept, &folder);
+        let reason = match case {
+            "déplacé" => SkipReason::Absent,
+            "lien" => SkipReason::NotAFolder,
+            _ => SkipReason::Moved {
+                variable: "PIP_CACHE_DIR",
+            },
+        };
+        assert_root_gone(&bench, &kept, &folder, reason);
         assert!(contents(&moved).is_empty(), "{case}");
     }
 }
@@ -626,4 +639,28 @@ fn restore_ignores_folder_case() {
     assert!(!restored.has_failure(), "{restored:?}");
     assert_eq!(contents(&bench.base.join("Local")).len(), 1);
     assert!(upper.join("entry").is_file() && file.is_file());
+}
+
+/// Le dossier temporaire aussi est nommé quand il est réglé ailleurs depuis. Absent, il
+/// fait refuser toute la commande plus tôt : la quarantaine ne peut pas être vérifiée.
+#[test]
+fn moved_temp_is_named() {
+    let _guard = no_spawn();
+    let mut bench = bench();
+    let temp = bench.env.root.join("a.tmp");
+    write(&temp);
+    let rules = [rule(RootVar::UserTemp)];
+    bench.clean(&bench.scan(&rules), &rules);
+    let (root, kept) = (
+        bench.env.root.clone(),
+        bench.env.quarantine().join("1/files/0"),
+    );
+    let variable = if cfg!(windows) {
+        "TMP ou TEMP"
+    } else {
+        "TMPDIR"
+    };
+    bench.env.temp = Some(bench.base.join("Local"));
+    assert_root_gone(&bench, &kept, &root, SkipReason::Moved { variable });
+    assert!(contents(&bench.base.join("Local")).is_empty());
 }

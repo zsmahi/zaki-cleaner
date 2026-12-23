@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use zaki_application::{
     EntryKind, Environment, ExecutionRefused, ExecutionSummary, ListedElement, Quarantine,
-    RestoreResult, Selector, list, restore,
+    RestoreResult, Selector, SkipReason, list, restore,
 };
 use zaki_domain::{ElementStatus, RuleId};
 
@@ -211,21 +211,35 @@ pub fn run(
         })
         .collect();
     text.push_str(&report(&lines));
-    let gone: BTreeSet<&PathBuf> = done
+    let gone: BTreeSet<(&PathBuf, &SkipReason)> = done
         .items
         .iter()
         .filter_map(|item| match &item.result {
-            RestoreResult::RootGone { expected } => Some(expected),
+            RestoreResult::RootGone { expected, reason } => Some((expected, reason)),
             _ => None,
         })
         .collect();
-    for expected in gone {
-        let _ = writeln!(
-            text,
-            "Dossier attendu : {}. Zaki ne le recrée pas et ne restaure pas ailleurs : quand \
-             l'outil l'aura recréé à cette place, relancez la commande.",
-            display_path(expected)
-        );
+    for (expected, reason) in gone {
+        let (why, then) = match reason {
+            SkipReason::Absent => (
+                "absent".into(),
+                "Zaki ne le recrée pas : quand il sera de nouveau là, relancez la commande.",
+            ),
+            SkipReason::Moved { variable } => (
+                format!("la variable {variable} mène ailleurs"),
+                "Rien n'est restauré ailleurs : retirez cette variable, puis relancez la commande.",
+            ),
+            SkipReason::NotAFolder => (
+                "un lien, une jonction ou un fichier a pris sa place".into(),
+                "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
+            ),
+            SkipReason::Unreadable(error) => (
+                format!("illisible, {}", visible(error)),
+                "Quand il sera lisible, relancez la commande.",
+            ),
+        };
+        let expected = display_path(expected);
+        let _ = writeln!(text, "Dossier attendu : {expected} ({why}). {then}");
     }
     if let Some(stopped) = &done.stopped {
         text.push_str(&stopped_line(stopped));
@@ -266,8 +280,8 @@ fn result(
         RestoreResult::Refused => {
             "REFUSÉ : hors de toute racine acceptée ou protégé, rien n'est écrit".into()
         }
-        RestoreResult::RootGone { expected } => format!(
-            "REFUSÉ, dossier attendu absent, déplacé, devenu un lien, ou cache réglé ailleurs : {}",
+        RestoreResult::RootGone { expected, .. } => format!(
+            "REFUSÉ, dossier attendu indisponible : {}",
             display_path(expected)
         ),
         RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
