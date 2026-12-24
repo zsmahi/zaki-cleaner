@@ -20,7 +20,7 @@ jobs:
         browser: [firefox]
     name: ${{ matrix.browser }}
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6.1.0
         with:

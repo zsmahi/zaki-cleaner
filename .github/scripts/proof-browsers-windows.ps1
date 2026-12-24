@@ -624,7 +624,8 @@ const done = arguments[arguments.length - 1];
         }
         [void] (& $send "/session/$session/moz/context" @{ context = 'chrome' })
         $answer = & $send "/session/$session/execute/async" @{ script = $code; args = @() }
-        [void] (Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:4444/session/$session")
+        try { [void] (Invoke-RestMethod -Method Delete -Uri "http://127.0.0.1:4444/session/$session") }
+        catch { Write-Host "Session du pilote non fermée : $_" }
     }
     finally {
         if ($driver -and -not $driver.HasExited) { $driver.Kill() }
@@ -646,6 +647,7 @@ function Test-FirefoxProfiles {
     Add-Result $old.Good 'profil de l''ancien gestionnaire créé et ouvert' $old.Forced
     Show-FirefoxState 'Après un profil de l''ancien gestionnaire'
 
+    $listed = @(Get-FirefoxProfileName)
     $answer = New-SelectorProfile
     Show-FirefoxState 'Après un profil du nouveau sélecteur, Firefox fermé'
     $path = if ($answer.PSObject.Properties['path']) { $answer.path } else { $null }
@@ -662,6 +664,9 @@ function Test-FirefoxProfiles {
     Add-Result $new.Good 'profil du nouveau sélecteur ouvert' $new.Forced
     Show-FirefoxState 'Après avoir utilisé ce profil, Firefox fermé'
     Add-Note "- **le nouveau profil est dans profiles.ini après usage : $((Get-Content -LiteralPath $ini -Raw).Contains($name))**$($new.Forced ? ' (À PART : Firefox arrêté de force)' : '')"
+    # Firefox peut remplacer un profil par l'autre dans cette liste, au lieu d'ajouter une ligne.
+    $gone = @($listed | Where-Object { $_ -cnotin @(Get-FirefoxProfileName) })
+    Add-Note "- **profils sortis de profiles.ini depuis : [$($gone -join ', ')]**"
     Add-Note "`n**Dossiers de cache des profils, affichés seulement**`n"
     $all = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Mozilla\Firefox\Profiles') -Directory -Force | ForEach-Object Name)
     Show-CacheFolders @(Get-CachePath $all)
