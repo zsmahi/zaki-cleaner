@@ -23,6 +23,9 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Aucun test ne touche autre chose qu'un répertoire temporaire créé par le test.
 - Aucun test ne lance `zaki clean`, `zaki restore` ni `zaki purge` sur le vrai système, sauf l'essai de
   bout en bout `.github/scripts/e2e-windows.ps1`, qui ne tourne que sur le runner Windows de la CI.
+- Seconde exception, limitée au seul fichier `.github/scripts/e2e-desktop-windows.ps1` : il ne s'exécute que sur le
+  runner GitHub jetable et refuse de tourner ailleurs. L'agent ne le lance jamais sur la machine de l'utilisateur
+  et ne contourne jamais son garde-fou, copie modifiée comprise.
 - `zaki-domain` ne dépend que de la bibliothèque standard.
 - Pas de Rayon sans besoin mesuré. Tokio : jamais utilisé directement, ni hors de `zaki-desktop`, où Tauri l'amène (ADR 0008).
 - Ne reprendre ni code ni définitions de BleachBit (GPL).
