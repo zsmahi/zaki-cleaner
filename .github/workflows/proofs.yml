@@ -1,0 +1,29 @@
+name: Preuves v0.4
+
+# Preuves P1 à P4 du plan v0.4, sur des runners jetables. Retiré à la tâche 17.
+# Seulement cette branche : ni `main`, ni demande de fusion, ni lancement à la main.
+on:
+  push:
+    branches: [proofs/v0.4]
+
+# Le jeton que GitHub crée pour chaque travail ne peut que lire. Aucun autre secret.
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    strategy:
+      # L'échec d'un navigateur n'arrête pas les autres.
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge, firefox, brave, opera, vivaldi]
+    name: ${{ matrix.browser }}
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Preuves
+        shell: pwsh
+        run: ./.github/scripts/proof-browsers-windows.ps1 -Browser ${{ matrix.browser }}
