@@ -35,6 +35,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 
 ## Façon de travailler
 - Une tâche du plan à la fois : `tdd`, puis `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, puis `code-review`, puis commit.
+- Avant chaque push, en plus : `cargo clippy --locked --workspace --exclude zaki-desktop --all-targets --target <cible> -- -D warnings` pour `x86_64-unknown-linux-gnu` et `aarch64-apple-darwin`. `zaki-desktop` ne se vérifie sur ces OS que dans la CI.
 - `domain-modeling` pour tenir le glossaire et les ADR ; `diagnosing-bugs` pour les bugs difficiles.
 - S'arrêter et demander avant : nouvelle dépendance, changement d'un invariant, fin d'une version.
 - Ne jamais annoncer qu'une tâche est finie sans montrer la sortie des commandes.
