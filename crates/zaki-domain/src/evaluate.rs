@@ -9,6 +9,15 @@ pub enum EvaluationIssue {
     ProtectedTarget,
 }
 
+impl Rule {
+    /// La date `latest` est-elle trop récente pour la règle ? Une date future est une erreur.
+    pub fn too_recent(&self, latest: SystemTime, now: SystemTime) -> Result<bool, EvaluationIssue> {
+        now.duration_since(latest)
+            .map(|age| age < self.min_age)
+            .map_err(|_| EvaluationIssue::FutureTimestamp)
+    }
+}
+
 /// `Ok(None)` : la règle écarte le candidat ; `Err` : un problème à signaler.
 pub fn evaluate(
     rule: &Rule,
@@ -22,10 +31,7 @@ pub fn evaluate(
     }
     // Un fichier extrait d'une archive garde une vieille date de modification.
     let reference = candidate.identity.modified.max(candidate.changed);
-    let age = now
-        .duration_since(reference)
-        .map_err(|_| EvaluationIssue::FutureTimestamp)?;
-    if !candidate.owned_by_user || age < rule.min_age {
+    if rule.too_recent(reference, now)? || !candidate.owned_by_user {
         return Ok(None);
     }
     Ok(Some(Finding {

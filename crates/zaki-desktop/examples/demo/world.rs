@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use zaki_application::{
-    Environment, FileSystem, Processes, QuarantineRefused, ScanIssue, Visitor, clean, list,
-    prepare, quarantine_volume, rules_for, scan,
+    Environment, FileSystem, Processes, QuarantineRefused, ScanIssue, TooRecent, Visitor, clean,
+    list, prepare, quarantine_volume, rules_for, scan,
 };
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 use zaki_infra::{CacheRoots, FsQuarantine, StdFileSystem, SystemEnvironment};
@@ -80,8 +80,8 @@ impl Environment for DemoEnvironment {
 pub struct SlowFileSystem(pub Duration);
 
 impl FileSystem for SlowFileSystem {
-    fn visit(&self, root: &Path, visitor: Visitor) {
-        StdFileSystem.visit(root, &mut |entry| {
+    fn visit(&self, root: &Path, too_recent: TooRecent, visitor: Visitor) {
+        StdFileSystem.visit(root, too_recent, &mut |entry| {
             std::thread::sleep(self.0);
             visitor(entry)
         });

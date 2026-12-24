@@ -22,7 +22,7 @@ _En code_ : `RootVar`
 _À éviter_ : dossier cible, chemin de la règle
 
 **Scan** :
-Parcours en lecture seule des racines, qui évalue chaque candidat sans rien modifier.
+Parcours en lecture seule des racines, qui évalue chaque candidat sans rien modifier. Sous Windows, un fichier que les dates de son dossier disent trop récent est compté, mais écarté sans être lu.
 _À éviter_ : analyse, nettoyage
 
 **Candidat** :

@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use serde_json::{Value, json};
 use zaki_application::{
-    Environment, FileSystem, Processes, Quarantine, QuarantineRefused, ScanIssue, Visitor, list,
-    rules_for, scan,
+    Environment, FileSystem, Processes, Quarantine, QuarantineRefused, ScanIssue, TooRecent,
+    Visited, Visitor, list, rules_for, scan,
 };
 use zaki_desktop::Desk;
 use zaki_domain::{
@@ -84,13 +84,13 @@ fn in_quarantine(env: &DemoEnvironment) -> BTreeSet<String> {
 struct Many(usize, Candidate);
 
 impl FileSystem for Many {
-    fn visit(&self, root: &Path, visitor: Visitor) {
+    fn visit(&self, root: &Path, _: TooRecent, visitor: Visitor) {
         for n in 0..if root.ends_with("Temp") { self.0 } else { 0 } {
             let candidate = Candidate {
                 path: root.join(format!("{n:05}<b>\u{202e}.tmp")),
                 ..self.1.clone()
             };
-            if visitor(Some(Ok(candidate))).is_break() {
+            if visitor(Visited::Read(Ok(candidate))).is_break() {
                 return;
             }
         }
@@ -99,13 +99,9 @@ impl FileSystem for Many {
 
 /// Un fichier assez vieux pour être proposé.
 fn candidate(env: &DemoEnvironment) -> Candidate {
-    let mut model = None;
-    StdFileSystem.visit(&env.temp, &mut |entry| {
-        let old = |c: &Candidate| c.path.ends_with("mise-a-jour.log");
-        model = model.take().or(entry.and_then(Result::ok).filter(old));
-        std::ops::ControlFlow::Continue(())
-    });
-    model.unwrap()
+    let old = |c: &Candidate| c.path.ends_with("mise-a-jour.log");
+    let mut files = StdFileSystem.walk(&env.temp).into_iter().flatten();
+    files.find(old).unwrap()
 }
 
 #[test]
@@ -758,10 +754,10 @@ fn a_problem_seen_by_a_refused_command_is_kept() {
 struct Endless(SyncSender<()>, Candidate);
 
 impl FileSystem for Endless {
-    fn visit(&self, root: &Path, visitor: Visitor) {
+    fn visit(&self, root: &Path, _: TooRecent, visitor: Visitor) {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while root.ends_with("Temp") && std::time::Instant::now() < end {
-            if visitor(Some(Ok(self.1.clone()))).is_break() {
+            if visitor(Visited::Read(Ok(self.1.clone()))).is_break() {
                 return;
             }
             let _ = self.0.try_send(());

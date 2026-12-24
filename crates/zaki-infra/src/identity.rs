@@ -107,7 +107,7 @@ fn timestamp((seconds, nanos): (i64, i64)) -> io::Result<std::time::SystemTime> 
         .ok_or_else(|| io::Error::other("date hors limites"))
 }
 
-/// Seule lecture Windows : un handle ouvert sur l'entrée elle-même
+/// Seule lecture Windows de l'identité : un handle ouvert sur l'entrée elle-même
 /// (`FILE_FLAG_OPEN_REPARSE_POINT`), par `sys::open_for_identity` au scan et par
 /// `sys::open_for_move` à l'exécution. Un point d'analyse ou un dossier est refusé.
 #[cfg(windows)]

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use walkdir::{DirEntry, WalkDir};
-use zaki_application::{FileSystem, IssueKind, ScanIssue, Visitor};
+use zaki_application::{FileSystem, IssueKind, ScanIssue, TooRecent, Visited, Visitor};
 use zaki_domain::Candidate;
 
 use crate::identity;
@@ -12,7 +12,7 @@ use crate::identity;
 pub struct StdFileSystem;
 
 impl FileSystem for StdFileSystem {
-    fn visit(&self, root: &Path, visitor: Visitor) {
+    fn visit(&self, root: &Path, too_recent: TooRecent, visitor: Visitor) {
         let entries = WalkDir::new(root)
             .follow_links(false)
             .follow_root_links(false)
@@ -21,15 +21,33 @@ impl FileSystem for StdFileSystem {
             .filter_entry(|entry| !is_reparse_point(entry));
         for entry in entries {
             let entry = match entry {
-                Ok(entry) if entry.file_type().is_file() => Some(candidate(&entry)),
-                Ok(_) => None,
-                Err(error) => Some(Err(walk_issue(error))),
+                Ok(entry) if entry.file_type().is_file() && listed_recent(&entry, too_recent) => {
+                    Visited::Recent
+                }
+                Ok(entry) if entry.file_type().is_file() => Visited::Read(candidate(&entry)),
+                Ok(_) => Visited::Other,
+                Err(error) => Visited::Read(Err(walk_issue(error))),
             };
             if visitor(entry).is_break() {
                 return;
             }
         }
     }
+}
+
+/// Trop récent d'après les dates que donne déjà le dossier, sans ouvrir le fichier ? Elles
+/// peuvent être en retard sur les vraies (lien physique) : elles écartent un fichier, mais
+/// seule sa lecture le propose. Un fichier écarté ici et illisible n'est pas signalé.
+#[cfg(windows)]
+fn listed_recent(entry: &DirEntry, too_recent: TooRecent) -> bool {
+    let dates = entry.metadata().ok().map(|m| (m.modified(), m.created()));
+    matches!(dates, Some((Ok(modified), Ok(created))) if too_recent(entry.path(), modified.max(created)))
+}
+
+/// Unix : le dossier ne donne pas les dates, et lire un fichier ne l'ouvre pas.
+#[cfg(unix)]
+fn listed_recent(_entry: &DirEntry, _too_recent: TooRecent) -> bool {
+    false
 }
 
 /// Candidat lu par la même conversion que l'exécution (`identity`) : jamais

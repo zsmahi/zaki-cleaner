@@ -13,19 +13,36 @@ use zaki_domain::{
 use crate::quarantine::QuarantineRefused;
 use crate::scan::ScanIssue;
 
+/// Une entrée d'un parcours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Visited {
+    /// Un fichier lu, ou un problème du parcours ou de la lecture.
+    Read(Result<Candidate, ScanIssue>),
+    /// Un fichier que son dossier dit trop récent, laissé sans l'ouvrir.
+    Recent,
+    /// Toute autre entrée.
+    Other,
+}
+
 /// Appelé à chaque entrée d'un parcours ; `Break` l'arrête.
-pub type Visitor<'a> = &'a mut dyn FnMut(Option<Result<Candidate, ScanIssue>>) -> ControlFlow<()>;
+pub type Visitor<'a> = &'a mut dyn FnMut(Visited) -> ControlFlow<()>;
+
+/// Ce fichier est-il trop récent, d'après son chemin et la plus récente des dates de
+/// modification et de création que donne son dossier ?
+pub type TooRecent<'a> = &'a dyn Fn(&Path, SystemTime) -> bool;
 
 /// Parcours en lecture seule d'une racine.
 pub trait FileSystem {
-    /// Donne à `visitor` chaque entrée, au fil du parcours : un fichier lu, un problème, ou
-    /// `None` pour toute autre entrée. S'arrête dès que `visitor` le demande.
-    fn visit(&self, root: &Path, visitor: Visitor);
-    /// Tout le parcours d'un coup.
+    /// Donne à `visitor` chaque entrée, au fil du parcours, et s'arrête dès qu'il le demande.
+    /// Un fichier que `too_recent` écarte peut être laissé sans l'ouvrir ; les autres sont lus.
+    fn visit(&self, root: &Path, too_recent: TooRecent, visitor: Visitor);
+    /// Tous les fichiers et problèmes du parcours d'un coup, sans rien écarter.
     fn walk(&self, root: &Path) -> Vec<Result<Candidate, ScanIssue>> {
         let mut entries = Vec::new();
-        self.visit(root, &mut |entry| {
-            entries.extend(entry);
+        self.visit(root, &|_, _| false, &mut |entry| {
+            if let Visited::Read(read) = entry {
+                entries.push(read);
+            }
             ControlFlow::Continue(())
         });
         entries

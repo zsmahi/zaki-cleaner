@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate};
 
-use crate::ports::{Environment, FileSystem};
+use crate::ports::{Environment, FileSystem, Visited};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IssueKind {
@@ -176,10 +176,15 @@ fn scan_into(
             continue;
         }
         let mut state = ControlFlow::Continue(());
-        fs.visit(&root, &mut |entry| {
+        // Écarté avant toute lecture, sauf un défaut à signaler : `evaluate` le dira.
+        let can_skip = |path: &Path, latest| {
+            protected.allows_target(path) && rule.too_recent(latest, now) == Ok(true)
+        };
+        fs.visit(&root, &can_skip, &mut |entry| {
             match entry {
-                None => {}
-                Some(Ok(candidate)) => {
+                Visited::Other => {}
+                Visited::Recent => seen += 1,
+                Visited::Read(Ok(candidate)) => {
                     seen += 1;
                     match evaluate(rule, &candidate, &protected, now) {
                         Ok(Some(finding)) => report.findings.push(finding),
@@ -190,7 +195,7 @@ fn scan_into(
                         }),
                     }
                 }
-                Some(Err(issue)) => report.issues.push(issue),
+                Visited::Read(Err(issue)) => report.issues.push(issue),
             }
             state = watch(rule, seen);
             state
@@ -221,6 +226,7 @@ fn sort_key(f: &Finding) -> impl Ord + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::{TooRecent, Visitor};
     use std::cell::Cell;
     use std::time::{Duration, SystemTime};
     use zaki_domain::{
@@ -304,21 +310,33 @@ mod tests {
         }
     }
 
-    /// Compte ses appels : un parcours interdit doit rester à zéro.
+    /// Écarte ce qu'on lui dit trop récent. Compte ses appels : un parcours interdit doit
+    /// rester à zéro.
     #[derive(Default)]
     struct FakeFs {
         entries: Vec<Result<Candidate, ScanIssue>>,
         calls: Cell<usize>,
         /// Entrées données avant l'arrêt.
         given: Cell<usize>,
+        /// Fichiers trop récents, laissés sans être lus.
+        left: Cell<usize>,
     }
 
     impl FileSystem for FakeFs {
-        fn visit(&self, _root: &Path, visitor: crate::ports::Visitor) {
+        fn visit(&self, _root: &Path, too_recent: TooRecent, visitor: Visitor) {
             self.calls.set(self.calls.get() + 1);
             for entry in &self.entries {
                 self.given.set(self.given.get() + 1);
-                if visitor(Some(entry.clone())).is_break() {
+                let recent = entry.as_ref().is_ok_and(|file| {
+                    too_recent(&file.path, file.identity.modified.max(file.changed))
+                });
+                let entry = if recent {
+                    self.left.set(self.left.get() + 1);
+                    Visited::Recent
+                } else {
+                    Visited::Read(entry.clone())
+                };
+                if visitor(entry).is_break() {
                     return;
                 }
             }
@@ -393,6 +411,8 @@ mod tests {
         assert_eq!(watched, Some(scan(&rules, &env, &fs)));
         let seen: Vec<usize> = steps.iter().map(|(_, seen)| *seen).collect();
         assert_eq!(seen, [0, 1, 2, 2]);
+        // « b », vu deux fois : à l'analyse suivie, puis à l'autre.
+        assert_eq!(fs.left.get(), 2);
         assert!(steps.iter().all(|(rule, _)| rule == "temp.user"));
     }
 
@@ -493,6 +513,27 @@ mod tests {
             }]
         );
         assert_eq!(report.findings.len(), 1);
+    }
+
+    /// Un défaut (cible protégée, date future) reste signalé, si récent que soit le fichier.
+    #[test]
+    fn recent_file_with_a_defect_is_read_and_reported() {
+        let mut future = file("/tmp/future", 1, 1, Some(1));
+        future.changed = now() + Duration::from_secs(1);
+        let guarded = file("/home/z/Documents/a", 1, 2, Some(1));
+        let fs = FakeFs {
+            entries: vec![Ok(future), Ok(guarded)],
+            ..FakeFs::default()
+        };
+        let report = scan(&[rule(Platform::Linux)], &env("/tmp", &["/tmp"]), &fs);
+        assert_eq!(
+            kinds(&report),
+            [
+                IssueKind::Evaluation(EvaluationIssue::ProtectedTarget),
+                IssueKind::Evaluation(EvaluationIssue::FutureTimestamp),
+            ]
+        );
+        assert_eq!(fs.left.get(), 0);
     }
 
     #[test]

@@ -7,8 +7,8 @@ use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
 use zaki_application::{
-    Environment, FileSystem, IssueKind, Quarantine, ScanIssue, Visitor, list, prepare,
-    quarantine_volume, rules_for, scan, text,
+    Environment, FileSystem, IssueKind, Quarantine, ScanIssue, TooRecent, Visited, Visitor, list,
+    prepare, quarantine_volume, rules_for, scan, text,
 };
 use zaki_desktop::Desk;
 use zaki_infra::{FsQuarantine, StdFileSystem};
@@ -115,7 +115,7 @@ fn absent_tool_is_not_shown_and_moved_cache_is_explained() {
 struct Untouched;
 
 impl FileSystem for Untouched {
-    fn visit(&self, root: &Path, _: Visitor) {
+    fn visit(&self, root: &Path, _: TooRecent, _: Visitor) {
         panic!("dossier parcouru avant « Analyser » : {}", root.display());
     }
 }
@@ -187,9 +187,9 @@ struct Gate {
 }
 
 impl FileSystem for Gate {
-    fn visit(&self, root: &Path, visitor: Visitor) {
+    fn visit(&self, root: &Path, too_recent: TooRecent, visitor: Visitor) {
         let mut seen = 0;
-        StdFileSystem.visit(root, &mut |entry| {
+        StdFileSystem.visit(root, too_recent, &mut |entry| {
             seen += 1;
             if seen == 10 && root.ends_with("Temp") {
                 self.reached.send(()).unwrap();
@@ -287,13 +287,13 @@ fn count(bench: &Bench, rules: &Value) -> u64 {
 struct Broken(usize);
 
 impl FileSystem for Broken {
-    fn visit(&self, root: &Path, visitor: Visitor) {
+    fn visit(&self, root: &Path, _: TooRecent, visitor: Visitor) {
         for n in 0..self.0 {
             let issue = ScanIssue {
                 path: Some(root.join(format!("<b>{n}\u{202e}"))),
                 kind: IssueKind::PermissionDenied,
             };
-            if visitor(Some(Err(issue))).is_break() {
+            if visitor(Visited::Read(Err(issue))).is_break() {
                 return;
             }
         }

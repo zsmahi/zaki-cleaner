@@ -6,9 +6,12 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use zaki_application::{FileSystem, ScanIssue};
+use zaki_application::{FileSystem, ScanIssue, Visited};
 use zaki_domain::Candidate;
 use zaki_infra::StdFileSystem;
+
+#[cfg(windows)]
+mod support;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -63,10 +66,10 @@ fn walk_stops_when_asked() {
         std::fs::write(root.join(format!("{n}.tmp")), "x").unwrap();
     }
     let (mut files, mut others) = (0, 0);
-    StdFileSystem.visit(&root, &mut |entry| {
+    StdFileSystem.visit(&root, &|_, _| false, &mut |entry| {
         match entry {
-            Some(file) => files += usize::from(file.is_ok()),
-            None => others += 1,
+            Visited::Read(file) => files += usize::from(file.is_ok()),
+            _ => others += 1,
         }
         if files == 10 {
             std::ops::ControlFlow::Break(())
@@ -246,6 +249,101 @@ fn extracted_file_looks_recent() {
         .duration_since(found[0].identity.modified.min(month_ago));
     assert!(gap.unwrap() < Duration::from_secs(2));
     assert!(found[0].changed > SystemTime::now() - DAY);
+}
+
+#[cfg(windows)]
+fn set_dates(path: &Path, modified: SystemTime, created: SystemTime) {
+    use std::os::windows::fs::FileTimesExt;
+    let times = fs::FileTimes::new()
+        .set_modified(modified)
+        .set_created(created);
+    let file = File::options().write(true).open(path).unwrap();
+    file.set_times(times).unwrap();
+}
+
+/// Windows : les dates du dossier suffisent à écarter un fichier trop récent ; la plus récente
+/// des deux compte.
+#[cfg(windows)]
+#[test]
+fn folder_dates_skip_a_recent_file() {
+    let (_dir, tmp) = tree();
+    let now = SystemTime::now();
+    let month_ago = now - 30 * DAY;
+    for (name, modified, created) in [
+        ("keep.tmp", month_ago, month_ago),
+        ("extracted.tmp", month_ago, now - DAY),
+        ("rewritten.tmp", now - DAY, month_ago),
+    ] {
+        fs::write(tmp.join(name), b"x").unwrap();
+        set_dates(&tmp.join(name), modified, created);
+    }
+    let (mut read, mut recent) = (Vec::new(), 0);
+    let too_recent = |_: &Path, date| date > now - 7 * DAY;
+    StdFileSystem.visit(&tmp, &too_recent, &mut |entry| {
+        match entry {
+            Visited::Read(file) => read.push(file.unwrap().path),
+            Visited::Recent => recent += 1,
+            Visited::Other => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    });
+    assert_eq!((read, recent), (vec![tmp.join("keep.tmp")], 2));
+}
+
+/// Le même parcours, qui ouvre tout.
+#[cfg(windows)]
+struct OpensAll;
+
+#[cfg(windows)]
+impl FileSystem for OpensAll {
+    fn visit(
+        &self,
+        root: &Path,
+        _: zaki_application::TooRecent,
+        visitor: zaki_application::Visitor,
+    ) {
+        StdFileSystem.visit(root, &|_, _| false, visitor);
+    }
+}
+
+/// Windows : écarter les fichiers récents d'après leur dossier ne change ni les constats, ni le
+/// nombre de fichiers vus, ni le signalement d'une date future.
+#[cfg(windows)]
+#[test]
+fn skipping_recent_files_keeps_findings_and_future_dates() {
+    use zaki_application::{Environment, builtin_rules, scan_while};
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let env = support::TestEnvironment::new(&base);
+    fs::create_dir_all(env.root.join("sub")).unwrap();
+    // L'instant de l'analyse, à quelques secondes près : aucune date n'est au bord.
+    let now = env.now();
+    let ages = [40, 8, 6, 1];
+    for (n, modified) in ages.into_iter().enumerate() {
+        for (m, created) in ages.into_iter().enumerate() {
+            let path = env.root.join("sub").join(format!("{n}{m}.tmp"));
+            fs::write(&path, b"x").unwrap();
+            set_dates(&path, now - modified * DAY, now - created * DAY);
+        }
+    }
+    let future = env.root.join("future.tmp");
+    fs::write(&future, b"x").unwrap();
+    set_dates(&future, now + DAY, now - 40 * DAY);
+    let rules = builtin_rules().unwrap();
+    let run = |fs: &dyn FileSystem| {
+        let mut seen = 0;
+        let report = scan_while(&rules, &env, fs, &mut |_, n| {
+            seen = n;
+            std::ops::ControlFlow::Continue(())
+        });
+        (report.unwrap(), seen)
+    };
+    let (report, seen) = run(&StdFileSystem);
+    assert_eq!(
+        (report.findings.len(), report.issues.len(), seen),
+        (4, 1, 17)
+    );
+    assert_eq!((report, seen), run(&OpensAll));
 }
 
 /// Lecture des chemins seulement : aucun parcours.
