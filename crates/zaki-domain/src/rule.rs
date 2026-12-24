@@ -32,28 +32,6 @@ impl RootVar {
     ];
 }
 
-#[cfg(test)]
-mod root_var_tests {
-    use super::RootVar;
-
-    /// Une nouvelle variante fait échouer la compilation ici : l'ajouter à `ALL`.
-    #[test]
-    fn all_lists_every_variant() {
-        let mut ranks: Vec<usize> = RootVar::ALL
-            .iter()
-            .map(|var| match var {
-                RootVar::UserTemp => 0,
-                RootVar::NpmCache => 1,
-                RootVar::NugetHttp => 2,
-                RootVar::VscodeVsix => 3,
-                RootVar::PipHttp => 4,
-            })
-            .collect();
-        ranks.dedup();
-        assert_eq!(ranks, [0, 1, 2, 3, 4]);
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RiskLevel {
     Low,
@@ -82,4 +60,26 @@ pub struct Rule {
     pub explanation: String,
     /// Noms des processus qui se servent peut-être de la racine ; vide : aucun connu.
     pub used_by: Vec<String>,
+}
+
+#[cfg(test)]
+mod root_var_tests {
+    use super::RootVar;
+
+    /// Une nouvelle variante fait échouer la compilation ici : l'ajouter à `ALL`.
+    #[test]
+    fn all_lists_every_variant() {
+        let mut ranks: Vec<usize> = RootVar::ALL
+            .iter()
+            .map(|var| match var {
+                RootVar::UserTemp => 0,
+                RootVar::NpmCache => 1,
+                RootVar::NugetHttp => 2,
+                RootVar::VscodeVsix => 3,
+                RootVar::PipHttp => 4,
+            })
+            .collect();
+        ranks.dedup();
+        assert_eq!(ranks, [0, 1, 2, 3, 4]);
+    }
 }
