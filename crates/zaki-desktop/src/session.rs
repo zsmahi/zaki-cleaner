@@ -1,5 +1,5 @@
 //! La session de la fenêtre : une analyse à la fois, suivie, arrêtable ; un plan figé, puis
-//! approuvé une seule fois ; un déplacement à la fois. Tout est gardé ici : la page n'en
+//! approuvé une seule fois ; une opération à la fois. Tout est gardé ici : la page n'en
 //! reçoit que des textes et des nombres.
 
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use zaki_application::{ExecutionRefused, Progress};
 use zaki_domain::{CleaningPlan, Finding};
 
 use crate::aside::{Aside, Kept};
+use crate::deletion::Deletion;
 use crate::desk::{Engine, Exam, Frozen, Refusal, add};
 use crate::files::{Shown, page, screen_files};
 use crate::report::{Noted, Report};
@@ -26,19 +27,19 @@ struct Run {
     seen: AtomicUsize,
 }
 
-/// Un déplacement en cours, et la fermeture demandée pendant ce temps.
+/// Une opération en cours, et la fermeture demandée pendant ce temps.
 #[derive(Default)]
 struct Moving {
     active: bool,
     done: usize,
     total: usize,
-    /// L'utilisateur a voulu fermer la fenêtre pendant le déplacement.
+    /// L'utilisateur a voulu fermer la fenêtre pendant l'opération.
     closing: bool,
     /// La fenêtre se ferme : plus rien ne commence.
     closed: bool,
 }
 
-/// Rend la main à la fin du déplacement, même interrompu par une panique.
+/// Rend la main à la fin de l'opération, même interrompue par une panique.
 struct Busy<'a>(&'a Mutex<Moving>);
 
 impl Drop for Busy<'_> {
@@ -54,6 +55,8 @@ pub struct Session {
     moving: Mutex<Moving>,
     /// Les fichiers à signaler du dernier rapport.
     others: Mutex<Vec<Noted>>,
+    /// La boîte de suppression ouverte, et son identifiant. Tient le verrou.
+    deletion: Mutex<Option<(u64, Deletion)>>,
     /// Tenu pendant toute une analyse : deux ne tournent jamais ensemble.
     working: Mutex<()>,
     /// La dernière analyse demandée.
@@ -79,6 +82,7 @@ impl Session {
             last_id: AtomicU64::default(),
             moving: Mutex::default(),
             others: Mutex::default(),
+            deletion: Mutex::default(),
             working: Mutex::default(),
             current: Mutex::default(),
             exam: Mutex::default(),
@@ -105,8 +109,12 @@ impl Session {
     fn show_aside(&self, aside: Aside, view: &mut Value) {
         self.warn(aside.alerts);
         *lock(&self.kept) = aside.kept;
-        let alerts = lock(&self.alerts);
         view["aside"] = aside.view;
+        self.show_alerts(view);
+    }
+
+    fn show_alerts(&self, view: &mut Value) {
+        let alerts = lock(&self.alerts);
         view["attention"] = (!alerts.is_empty()).into();
         view["alerts"] = json!(*alerts);
     }
@@ -128,6 +136,7 @@ impl Session {
             current.stopped.store(true, Ordering::Relaxed);
             *current = Arc::clone(&run);
             *lock(&self.exam) = None;
+            *lock(&self.deletion) = None;
         }
         let _working = lock(&self.working);
         let mut found = self.engine.analyse(&mut |rule, seen| {
@@ -165,6 +174,7 @@ impl Session {
         let current = lock(&self.current);
         current.stopped.store(true, Ordering::Relaxed);
         *lock(&self.exam) = None;
+        *lock(&self.deletion) = None;
     }
 
     /// Ce que désignent les règles cochées. Une règle inconnue ou indisponible n'ajoute rien.
@@ -198,6 +208,9 @@ impl Session {
                 page(checked.map(of_plan), from)
             }
             Which::Plan(id) => {
+                if let Some((_, open)) = lock(&self.deletion).as_ref().filter(|(d, _)| d == id) {
+                    return page(open.files.iter().map(Kept::shown), from);
+                }
                 let exam = lock(&self.exam);
                 let frozen = exam.iter().filter_map(|exam| exam.frozen.as_ref());
                 let shown = frozen.filter(|frozen| frozen.id == *id);
@@ -229,7 +242,7 @@ impl Session {
         for finding in plan.entries() {
             add(&mut total, finding);
         }
-        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = self.next_id();
         let view = json!({
             "state": "confirm",
             "id": id,
@@ -247,37 +260,89 @@ impl Session {
         view
     }
 
+    fn next_id(&self) -> u64 {
+        self.last_id.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Fige ce que contient la mise de côté `execution` et ouvre la boîte. La quarantaine
+    /// est tenue jusqu'à l'abandon ou la fin de la suppression.
+    fn prepare_deletion(&self, execution: &str) -> Value {
+        // La précédente tient encore le verrou.
+        *lock(&self.deletion) = None;
+        // Une analyse en cours aurait besoin de la quarantaine ; terminée, elle reste valable.
+        lock(&self.current).stopped.store(true, Ordering::Relaxed);
+        let _working = lock(&self.working);
+        let mut found = Vec::new();
+        let prepared = self
+            .known(execution)
+            .and_then(|id| self.engine.prepare_deletion(id, &mut found));
+        self.warn(found);
+        let mut deletion = match prepared {
+            Ok(deletion) => deletion,
+            Err(refusal) => {
+                let mut view = refusal.view();
+                self.show_alerts(&mut view);
+                return view;
+            }
+        };
+        // Sous ce verrou : une fenêtre qui se ferme ne laisse aucune boîte derrière elle.
+        let moving = lock(&self.moving);
+        if moving.closed {
+            return Refusal::because("La fenêtre se ferme.").view();
+        }
+        let id = self.next_id();
+        let mut view = deletion.view.take();
+        view["id"] = id.into();
+        self.show_alerts(&mut view);
+        *lock(&self.deletion) = Some((id, deletion));
+        view
+    }
+
+    /// Le bouton de la boîte `id`, et rien d'autre, approuve ce qu'elle montrait.
+    fn delete(&self, id: u64) -> Value {
+        self.operate(
+            || self.take_deletion(id).ok_or_else(outdated),
+            |deletion, progress| Ok((deletion.approve)(progress)),
+        )
+    }
+
+    fn take_deletion(&self, id: u64) -> Option<Deletion> {
+        let taken = lock(&self.deletion).take_if(|(open, _)| *open == id);
+        taken.map(|(_, deletion)| deletion)
+    }
+
     /// Le plan `id`, retiré : un second appel ne le trouve plus.
     fn take_frozen(&self, id: u64) -> Option<Frozen> {
         let mut exam = lock(&self.exam);
         exam.as_mut()?.frozen.take_if(|frozen| frozen.id == id)
     }
 
+    /// La page ne désigne qu'une mise de côté qui lui a été montrée.
+    fn known<'a>(&self, id: &'a str) -> Result<&'a str, Refusal> {
+        match lock(&self.kept).contains_key(id) {
+            true => Ok(id),
+            false => Err(Refusal::from(&ExecutionRefused::UnknownExecution(
+                id.into(),
+            ))),
+        }
+    }
+
     /// `id` : une mise de côté montrée.
     fn restore(&self, id: &str) -> Value {
         self.operate(
-            || match lock(&self.kept).contains_key(id) {
-                true => Ok(id),
-                false => Err(Refusal::from(&ExecutionRefused::UnknownExecution(
-                    id.into(),
-                ))),
-            },
+            || self.known(id),
             |id, progress| self.engine.restore(id, progress),
         )
     }
 
     fn set_aside(&self, id: u64) -> Value {
         self.operate(
-            || {
-                self.take_frozen(id).ok_or_else(|| {
-                    Refusal::because("Cette liste n'est plus celle qui vous a été montrée.")
-                })
-            },
+            || self.take_frozen(id).ok_or_else(outdated),
             |frozen, progress| self.engine.clean(frozen, progress),
         )
     }
 
-    /// Un déplacement à la fois, suivi, que la fermeture de la fenêtre n'interrompt pas.
+    /// Une opération à la fois, suivie, que la fermeture de la fenêtre n'interrompt pas.
     /// L'examen affiché ne vaut plus : il est oublié.
     fn operate<T>(
         &self,
@@ -290,7 +355,7 @@ impl Session {
                 return Refusal::because("La fenêtre se ferme.").view();
             }
             if moving.active {
-                return Refusal::because("Un déplacement est déjà en cours.").view();
+                return Refusal::because("Une opération est déjà en cours.").view();
             }
             *moving = Moving {
                 active: true,
@@ -318,20 +383,27 @@ impl Session {
         }
     }
 
-    /// L'utilisateur ferme la fenêtre : jamais au milieu d'un déplacement.
+    /// L'utilisateur ferme la fenêtre : jamais au milieu d'une opération.
     pub fn may_close(&self) -> bool {
         let mut moving = lock(&self.moving);
         moving.closing = moving.active;
         moving.closed = !moving.active;
+        if moving.closed {
+            *lock(&self.deletion) = None;
+        }
         moving.closed
     }
+}
+
+fn outdated() -> Refusal {
+    Refusal::because("Cette liste n'est plus celle qui vous a été montrée.")
 }
 
 /// Une liste que la page peut demander.
 enum Which {
     /// Les fichiers des règles cochées.
     Rules(Vec<String>),
-    /// Ceux du plan figé.
+    /// Ceux du plan figé, ou de la boîte de suppression.
     Plan(u64),
     /// Ceux d'une mise de côté.
     Kept(String),
@@ -404,6 +476,7 @@ pub fn freeze(session: State<'_, Session>, rules: Vec<String>) -> Value {
 #[tauri::command]
 pub fn abandon(session: State<'_, Session>, id: u64) {
     session.take_frozen(id);
+    session.take_deletion(id);
 }
 
 /// Hors du fil de la fenêtre.
@@ -418,7 +491,19 @@ pub fn restore(session: State<'_, Session>, id: String) -> Value {
     session.restore(&id)
 }
 
-/// Où en est le déplacement.
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn prepare_deletion(session: State<'_, Session>, id: String) -> Value {
+    session.prepare_deletion(&id)
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn delete(session: State<'_, Session>, id: u64) -> Value {
+    session.delete(id)
+}
+
+/// Où en est l'opération.
 #[tauri::command]
 pub fn moved(session: State<'_, Session>) -> Value {
     let moving = lock(&session.moving);

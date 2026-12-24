@@ -1,10 +1,12 @@
-//! Le compte rendu d'un déplacement : ce qui a réussi, ce qui ne l'a pas été et pourquoi.
+//! Le compte rendu d'une opération : ce qui a réussi, ce qui ne l'a pas été et pourquoi.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use zaki_application::text::{display_path, visible};
-use zaki_application::{ItemResult, RestoreResult, SkipReason};
+use zaki_application::{
+    EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
+};
 use zaki_domain::{ElementStatus, Failure, IgnoreReason};
 
 use crate::files::{DETAILS, Shown, screen_files};
@@ -49,6 +51,10 @@ pub struct Noted {
 }
 
 impl Noted {
+    pub fn text(&self) -> &str {
+        &self.note.one
+    }
+
     pub fn shown(&self) -> Shown<'_> {
         Shown {
             path: &self.path,
@@ -58,9 +64,10 @@ impl Noted {
     }
 }
 
-/// Les mots d'un déplacement : « mis de côté », « Mise de côté incomplète ».
+/// Les mots d'une opération : « supprimé », « supprimés », « Suppression incomplète ».
 pub struct Verb {
-    pub done: &'static str,
+    pub one: &'static str,
+    pub many: &'static str,
     pub incomplete: &'static str,
 }
 
@@ -86,8 +93,9 @@ impl Report {
         others.sort_by_key(|other| !other.problem);
         let problem = stopped.is_some() || others.iter().any(|other| other.problem);
         let count = match done {
-            0 => format!("Aucun fichier {}", verb.done),
-            _ => format!("{} {}", screen_files(done), verb.done),
+            0 => format!("Aucun fichier {}", verb.one),
+            1 => format!("{} {}", screen_files(done), verb.one),
+            _ => format!("{} {}", screen_files(done), verb.many),
         };
         let partial = problem && done > 0;
         let view = json!({
@@ -222,10 +230,7 @@ pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<N
             Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
         }
         RestoreResult::Failed(failure) => cause(failure).then(&stays),
-        RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => Note::new(
-            "Introuvable parmi les fichiers mis de côté.",
-            "Introuvables parmi les fichiers mis de côté.",
-        ),
+        RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => missing(),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
             Note::same(substitute(in_quarantine))
         }
@@ -238,6 +243,68 @@ pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<N
         RestoreResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
     };
     (false, Some(note))
+}
+
+/// Ce que devient un fichier à supprimer : l'est-il, et ce qu'il faut en dire. `kind` : ce
+/// qui se trouve maintenant à sa place dans la quarantaine.
+pub fn deleted(
+    result: &PurgeResult,
+    in_quarantine: &Path,
+    kind: EntryKind,
+) -> (bool, Option<Note>) {
+    let stays = Note::new("Il reste de côté.", "Ils restent de côté.");
+    let note = match result {
+        PurgeResult::Purged { links: 2.., .. } => {
+            let note = Note::new(
+                "Il existe aussi ailleurs : sa suppression n'a rien libéré.",
+                "Ils existent aussi ailleurs : leur suppression n'a rien libéré.",
+            );
+            return (true, Some(note));
+        }
+        PurgeResult::Purged { .. } => return (true, None),
+        PurgeResult::Ignored(_) => Note::new(
+            "Il a changé depuis l'ouverture de la boîte.",
+            "Ils ont changé depuis l'ouverture de la boîte.",
+        )
+        .then(&stays),
+        PurgeResult::Failed(failure) => match kind {
+            EntryKind::File | EntryKind::Unreadable => cause(failure).then(&stays),
+            EntryKind::Nothing => missing(),
+            _ => Note::same(substitute(in_quarantine)),
+        },
+        PurgeResult::Undecided => {
+            Note::same("Suppression non confirmée. Regardez dans « Mis de côté ».".into())
+        }
+        PurgeResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
+    };
+    (false, Some(note))
+}
+
+/// Pourquoi un fichier de côté n'entre pas dans la boîte. `None` : déjà réglé, ou resté à
+/// sa place.
+pub fn not_deletable(reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note> {
+    let place = display_path(in_quarantine);
+    let note = match reason {
+        NotPurgeable::OtherFile => Note::same(format!(
+            "Ce n'est pas le fichier mis de côté : laissé tel quel ({place})."
+        )),
+        NotPurgeable::Substitute => Note::same(substitute(in_quarantine)),
+        NotPurgeable::Unreadable(error) => {
+            Note::same(format!("Illisible ({}) : laissé tel quel.", visible(error)))
+        }
+        NotPurgeable::Missing => missing(),
+        NotPurgeable::SubstituteRemoved
+        | NotPurgeable::AlreadyPurged
+        | NotPurgeable::NotInQuarantine(_) => return None,
+    };
+    Some(note)
+}
+
+fn missing() -> Note {
+    Note::new(
+        "Introuvable parmi les fichiers mis de côté.",
+        "Introuvables parmi les fichiers mis de côté.",
+    )
 }
 
 fn unconfirmed() -> Note {

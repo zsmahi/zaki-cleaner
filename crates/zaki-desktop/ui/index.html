@@ -154,6 +154,7 @@
         </p>
         <div class="actions">
           <button type="button" class="second back">Remettre en place</button>
+          <button type="button" class="open-deletion">Supprimer définitivement…</button>
           <button type="button" class="link see">Voir les fichiers</button>
         </div>
       </section>
@@ -190,13 +191,36 @@
         <button type="button" id="back" class="second">Retour</button>
       </header>
       <div class="zone">
-        <ul id="list" class="files"></ul>
+        <ul id="list" class="files listing"></ul>
       </div>
       <footer class="zone">
         <span id="shown" class="muted" role="status"></span>
         <button type="button" id="next" class="link">Afficher la suite</button>
       </footer>
     </main>
+
+    <dialog id="deletion" aria-labelledby="deletion-title" aria-describedby="deletion-from deletion-warning deletion-linked deletion-excluded modified-title">
+      <h2 id="deletion-title"></h2>
+      <p id="deletion-from"></p>
+      <p id="deletion-warning">Impossible à récupérer ensuite.</p>
+      <div id="deletion-files" tabindex="0" role="group" aria-label="Fichiers">
+        <p id="deletion-linked" class="muted"></p>
+        <p id="deletion-excluded" class="muted"></p>
+        <h3 id="modified-title"></h3>
+        <ul id="modified" class="files listing"></ul>
+        <h3 id="deletion-all">Tous les fichiers</h3>
+        <ul id="deletion-list" class="files listing"></ul>
+      </div>
+      <button type="button" id="deletion-see" class="link"></button>
+      <p id="deletion-more">
+        <span id="deletion-shown" class="muted" role="status"></span>
+        <button type="button" id="deletion-next" class="link">Afficher la suite</button>
+      </p>
+      <div class="actions">
+        <button type="button" id="delete">Supprimer définitivement</button>
+        <button type="button" id="keep" class="second">Annuler</button>
+      </div>
+    </dialog>
 
     <template id="file">
       <li>

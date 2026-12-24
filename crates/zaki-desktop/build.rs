@@ -14,6 +14,8 @@ fn main() {
         "set_aside",
         "moved",
         "restore",
+        "prepare_deletion",
+        "delete",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("configuration de Tauri");

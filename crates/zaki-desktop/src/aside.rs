@@ -16,9 +16,9 @@ use crate::report::substitute;
 
 /// Un fichier de côté.
 pub struct Kept {
-    path: PathBuf,
-    size: u64,
-    note: Option<String>,
+    pub path: PathBuf,
+    pub size: u64,
+    pub note: Option<String>,
 }
 
 impl Kept {

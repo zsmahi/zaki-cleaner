@@ -15,6 +15,8 @@ const place = { cleaning: "home", aside: "aside" };
 let here = "cleaning";
 /** Le plan montré par l'écran de confirmation. Quitter l'écran l'abandonne. */
 let frozen = null;
+/** Ce que montre la boîte de suppression ouverte. La fermer l'abandonne. */
+let deleting = null;
 
 const SCREENS = [
   "home", "working", "refused", "exam", "confirm", "moving", "report", "aside", "files",
@@ -100,14 +102,18 @@ function ring(disk) {
 
 /** « Mis de côté » : dans la navigation, dans sa page, et l'alerte sur chaque écran. */
 function held({ aside, attention, alerts, message }) {
-  for (const alert of document.querySelectorAll(".attention")) alert.hidden = !attention;
+  warn({ attention, alerts });
   for (const element of document.querySelectorAll(".message")) text(element, message);
   text($("held"), aside?.size);
   text($("kept-size"), aside?.size);
   $("kept").hidden = !aside;
   $("empty").hidden = Boolean(aside || attention || message);
-  list($("alerts"), alerts ?? []);
   $("held-rows").replaceChildren(...(aside?.rows ?? []).map(heldRow));
+}
+
+function warn({ attention, alerts }) {
+  for (const alert of document.querySelectorAll(".attention")) alert.hidden = !attention;
+  list($("alerts"), alerts ?? []);
 }
 
 /** Une mise de côté : sa date, ses fichiers, et de quoi les remettre en place. */
@@ -126,6 +132,8 @@ function heldRow(data) {
   }
   find(".back").hidden = !data.restorable;
   find(".back").addEventListener("click", () => putBack(data.id));
+  find(".open-deletion").hidden = !data.restorable;
+  find(".open-deletion").addEventListener("click", () => askDeletion(data.id, title));
   find(".see").hidden = !data.listed;
   find(".see").addEventListener("click", () => openList(title, { kept: data.id }));
   return element;
@@ -144,9 +152,75 @@ function day(milliseconds) {
 async function putBack(id) {
   place.cleaning = "home";
   const report = await operate("Remise en place en cours…", "restore", { id });
-  if (report.state !== "refused") return tell(report, "aside");
+  if (report.state === "refused") refuseAside(report);
+  else tell(report, "aside");
+}
+
+function refuseAside({ message, details }) {
   reach("aside", "aside");
-  text($("aside").querySelector(".message"), [report.message, ...report.details].join(" "));
+  text($("aside").querySelector(".message"), [message, ...details].join(" "));
+}
+
+/** Fige ce que contient cette mise de côté et ouvre la boîte (ADR 0007). Rien n'est détruit. */
+async function askDeletion(id, title) {
+  // Rien d'autre ne se clique avant la réponse : la quarantaine sera tenue par la boîte.
+  document.body.inert = true;
+  exams++; // un accueil encore attendu ne redessine pas les lignes
+  if (place.cleaning === "working") {
+    latest++; // Rust arrête une analyse en cours
+    place.cleaning = "home";
+  }
+  const plan = await invoke("prepare_deletion", { id }).catch(() => ({
+    state: "refused",
+    message: "Ces fichiers n’ont pas pu être lus. Rien n’a été supprimé.",
+    details: [],
+  }));
+  document.body.inert = false;
+  if ("alerts" in plan) warn(plan);
+  if (plan.state === "refused") return refuseAside(plan);
+  text($("aside").querySelector(".message"), "");
+  // La sélection y revient à la fermeture.
+  $(`held-${id}`).parentElement.querySelector(".open-deletion").focus();
+  deleting = plan.id;
+  $("deletion-title").textContent = `Supprimer définitivement ${plan.files} (${plan.size})\u{a0}?`;
+  $("deletion-from").textContent = `${title}\u{a0}: ${plan.from.join(", ")}.`;
+  text($("deletion-linked"), plan.linked);
+  text($("deletion-excluded"), plan.excluded);
+  const { length } = plan.modified;
+  const plural = length > 1 ? "s" : "";
+  text($("modified-title"), length && `${number(length)}\u{a0}fichier${plural} modifié${plural} depuis l’analyse\u{a0}:`);
+  $("modified").replaceChildren(...plan.modified.map(file));
+  $("modified").hidden = !length;
+  $("deletion-files").hidden = !(length || plan.linked || plan.excluded);
+  $("deletion-all").hidden = $("deletion-list").hidden = $("deletion-more").hidden = true;
+  $("deletion-see").textContent = plan.count > 1 ? `Voir les ${plan.files}` : "Voir le fichier";
+  $("deletion-see").hidden = false;
+  $("deletion").showModal();
+  $("deletion-files").scrollTop = 0;
+  $("keep").focus();
+}
+
+/** La liste complète, dans la boîte : la quitter l'abandonnerait. */
+async function listDeletion() {
+  for (const id of ["deletion-files", "deletion-all", "deletion-list", "deletion-more"]) $(id).hidden = false;
+  $("deletion-files").focus();
+  $("deletion-see").hidden = true;
+  $("deletion-list").replaceChildren();
+  listed = { what: { plan: deleting }, rest: $("deletion-files"), list: $("deletion-list"), shown: $("deletion-shown"), next: $("deletion-next") };
+  await more();
+  $("deletion-all").scrollIntoView({ block: "start" });
+}
+
+/** Le bouton de la boîte : le seul chemin vers une suppression. */
+async function deleteForever() {
+  const id = deleting;
+  if (id === null) return;
+  deleting = null; // fermer la boîte n'abandonne plus
+  $("deletion").close();
+  place.cleaning = "home";
+  const report = await operate("Suppression en cours…", "delete", { id });
+  if (report.state === "refused") refuseAside(report);
+  else tell(report, "aside", "C’est la place libérée, environ.");
 }
 
 async function analyse() {
@@ -226,7 +300,7 @@ async function setAside() {
   else tell(report, "cleaning", LEFT);
 }
 
-/** Un déplacement, de son écran d'avancement à son compte rendu. */
+/** Une opération, de son écran d'avancement à son compte rendu. */
 async function operate(title, command, args) {
   latest++; // une analyse en cours est arrêtée par Rust
   $("moving-title").textContent = title;
@@ -249,8 +323,8 @@ async function operate(title, command, args) {
     // Jamais « rien n'a bougé » sans le savoir.
     return {
       state: "report",
-      title: "Le déplacement s’est interrompu",
-      stopped: "Regardez dans « Mis de côté » ce qui a été déplacé.",
+      title: "L’opération s’est interrompue",
+      stopped: "Regardez dans « Mis de côté » où en sont les fichiers.",
       reasons: [],
     };
   } finally {
@@ -356,7 +430,7 @@ async function total() {
 let listed;
 
 async function openList(title, what) {
-  listed = { what, opener: document.activeElement };
+  listed = { what, opener: document.activeElement, rest: $("list-title"), list: $("list"), shown: $("shown"), next: $("next") };
   $("list-title").textContent = title;
   $("list").replaceChildren();
   $("shown").textContent = "";
@@ -368,14 +442,18 @@ async function openList(title, what) {
 /** La page suivante, à la suite des autres. */
 async function more() {
   const mine = listed;
-  const already = $("list").children.length;
-  $("next").disabled = true;
+  const { list, shown, next } = mine;
+  const already = list.children.length;
+  const selected = document.activeElement === next;
+  next.disabled = true;
   const { files, total, left } = await invoke("files", { ...mine.what, from: already });
   if (mine !== listed) return;
-  $("next").disabled = false;
-  $("list").append(...files.map(file));
-  $("shown").textContent = left ? `${number(total - left)} sur ${number(total)}` : "";
-  $("next").hidden = !left;
+  next.disabled = false;
+  list.append(...files.map(file));
+  shown.textContent = left ? `${number(total - left)} sur ${number(total)}` : "";
+  next.hidden = !left;
+  // Inactif ou caché, le bouton perd la sélection.
+  if (selected) (left ? next : mine.rest).focus();
 }
 
 const number = (value) => value.toLocaleString("fr-FR");
@@ -405,12 +483,21 @@ function bar(parts) {
 }
 
 // Une touche maintenue n'active rien : sur « Arrêter », elle relancerait « Analyser »,
-// sélectionné juste après.
+// sélectionné juste après. Espace agit quand on la relâche : là où l'on a appuyé, ou nulle part.
+let spaceOn = null;
 document.addEventListener("keydown", (event) => {
-  if (event.repeat && event.key === "Enter") event.preventDefault();
+  if (event.key === " " && !event.repeat) spaceOn = event.target;
+  if (event.repeat && (event.key === "Enter" || (event.key === " " && event.target.closest("button")))) {
+    event.preventDefault();
+  }
+});
+document.addEventListener("keyup", (event) => {
+  if (event.key !== " ") return;
+  if (event.target !== spaceOn && event.target.closest("button")) event.preventDefault();
+  spaceOn = null;
 });
 
-// Recharger la page en plein déplacement ferait perdre son avancement et son rapport.
+// Recharger la page en pleine opération ferait perdre son avancement et son rapport.
 document.addEventListener("keydown", (event) => {
   const reload = event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r");
   if (reload) event.preventDefault();
@@ -438,6 +525,16 @@ $("see").addEventListener("click", () => openList("Fichiers à mettre de côté"
 $("confirm-see").addEventListener("click", () => openList("Fichiers à mettre de côté", { plan: frozen }));
 $("report-see").addEventListener("click", () => openList("À vérifier", {}));
 $("next").addEventListener("click", more);
+$("deletion-next").addEventListener("click", more);
+$("deletion-see").addEventListener("click", listDeletion);
+$("delete").addEventListener("click", deleteForever);
+$("keep").addEventListener("click", () => $("deletion").close());
+// Annuler, Échap ou toute autre fermeture : abandon, sauf après « Supprimer définitivement ».
+$("deletion").addEventListener("close", () => {
+  if (deleting === null) return;
+  invoke("abandon", { id: deleting });
+  deleting = null;
+});
 $("back").addEventListener("click", () => {
   show(place[here]);
   // La ligne a pu être redessinée entre-temps.

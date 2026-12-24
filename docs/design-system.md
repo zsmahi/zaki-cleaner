@@ -125,13 +125,13 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 
 « Vous pouvez mettre de côté », le chiffre, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Tout reste récupérable avant. » et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
 
-### Confirmation et rapport d'un déplacement
+### Confirmation d'un déplacement, avancement et rapport
 
-Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant le déplacement, la barre de progression du système, avec « 12 sur 61 ».
+Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant un déplacement ou une suppression, la barre de progression du système, avec « 12 sur 61 ».
 
 ### Ligne d'une mise de côté
 
-Une carte sans case ni couleur de catégorie : date en gras, taille à droite, nombre de fichiers, puis « Remettre en place » et le lien « Voir les fichiers ».
+Une carte sans case ni couleur de catégorie : date en gras, taille à droite, nombre de fichiers, puis « Remettre en place », « Supprimer définitivement… » et le lien « Voir les fichiers ».
 
 ### Boîte de confirmation
 
@@ -139,8 +139,8 @@ Réservée à la suppression définitive. 540 px de large.
 
 1. Titre : « Supprimer définitivement 47 fichiers (2,3 Go) ? »
 2. D'où viennent les fichiers, puis « Impossible à récupérer ensuite. » en rouge.
-3. Les fichiers modifiés : leur nombre, puis chacun avec son nom et son dossier. Au-delà de la place disponible, la liste défile, au clavier aussi. Un nom long passe à la ligne, il n'est jamais coupé. Sans fichier modifié, cette partie disparaît.
-4. Un lien vers la liste complète.
+3. Les fichiers modifiés : leur nombre, puis chacun avec son nom et son dossier. Au-delà de la place disponible, la liste défile, au clavier aussi. Un nom long passe à la ligne, il n'est jamais coupé. La même zone dit, au besoin, ce qui existe aussi ailleurs et ce qui ne sera pas supprimé. Sans rien à dire, elle disparaît.
+4. Un lien vers la liste complète, qui s'ajoute dans la boîte, sous les fichiers modifiés.
 5. « Supprimer définitivement », puis « Annuler », sélectionné à l'ouverture.
 
 La sélection reste dans la boîte, puis revient au bouton qui l'a ouverte. Clavier : ADR 0007.

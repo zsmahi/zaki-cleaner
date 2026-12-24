@@ -32,7 +32,7 @@ pub fn page<'a>(files: impl Iterator<Item = Shown<'a>>, from: usize) -> Value {
     json!({ "files": shown, "total": total, "left": left })
 }
 
-fn described(file: &Shown) -> Value {
+pub fn described(file: &Shown) -> Value {
     let name = file.path.file_name().unwrap_or(file.path.as_os_str());
     json!({
         "name": visible(&name.to_string_lossy()),

@@ -11,12 +11,13 @@ use zaki_application::text::{Tally, display_path, issue_label, screen_size, unav
 use zaki_application::{
     Environment, ExecutionRefused, FileSystem, IssueKind, Processes, Progress,
     QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
-    prepare, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
+    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
 };
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
 
 use crate::aside::{Aside, alerts};
+use crate::deletion::Deletion;
 use crate::files::{DETAILS, screen_files, size_text};
 use crate::report::{self, Noted, Report, Verb};
 use crate::words::{Words, words};
@@ -36,6 +37,13 @@ pub trait Engine: Send + Sync {
     fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
     /// Remet en place les fichiers d'une mise de côté.
     fn restore(&self, execution: &str, progress: Progress) -> Result<Report, Refusal>;
+    /// Fige ce qu'une mise de côté contient, sous le verrou. Rien n'est détruit. Ajoute à
+    /// `found` les problèmes vus, même en cas de refus.
+    fn prepare_deletion(
+        &self,
+        execution: &str,
+        found: &mut Vec<String>,
+    ) -> Result<Deletion, Refusal>;
     /// Le disque du dossier personnel. `null` : illisible, donc aucun chiffre.
     fn disk(&self) -> Value;
 }
@@ -147,7 +155,8 @@ where
             }));
         }
         let verb = Verb {
-            done: "mis de côté",
+            one: "mis de côté",
+            many: "mis de côté",
             incomplete: "Mise de côté incomplète",
         };
         Ok(Report::new(
@@ -176,7 +185,8 @@ where
             }));
         }
         let verb = Verb {
-            done: "remis en place",
+            one: "remis en place",
+            many: "remis en place",
             incomplete: "Remise en place incomplète",
         };
         Ok(Report::new(
@@ -187,6 +197,17 @@ where
             done.stopped.as_deref(),
             self.alerts(&done.reconciled),
         ))
+    }
+
+    fn prepare_deletion(
+        &self,
+        execution: &str,
+        found: &mut Vec<String>,
+    ) -> Result<Deletion, Refusal> {
+        let prepared = prepare_purge(execution, None, &self.0, &FsQuarantine)
+            .map_err(|refused| Refusal::from(&refused))?;
+        found.extend(self.alerts(&prepared.reconciled));
+        Deletion::new(prepared, FsQuarantine)
     }
 
     fn disk(&self) -> Value {
@@ -313,7 +334,7 @@ impl Refusal {
 
     pub fn because(message: &str) -> Self {
         Self {
-            message: format!("{message} Aucun fichier n'a été déplacé."),
+            message: format!("{message} Aucun fichier n'a été touché."),
             details: Vec::new(),
         }
     }
@@ -340,8 +361,10 @@ impl From<&ExecutionRefused> for Refusal {
             ExecutionRefused::Unreadable(_) => {
                 Self::because("La liste de cette mise de côté est illisible.")
             }
+            ExecutionRefused::NotReconciled => Self::because(
+                "Le journal de cette mise de côté n'a pas pu être remis en ordre : elle est laissée telle quelle.",
+            ),
             ExecutionRefused::UnknownExecution(_)
-            | ExecutionRefused::NotReconciled
             | ExecutionRefused::UnknownElements(_)
             | ExecutionRefused::UnknownRule(_)
             | ExecutionRefused::ReversedRange(..) => {

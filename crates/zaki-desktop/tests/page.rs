@@ -53,6 +53,8 @@ fn our_commands_need_a_permission() {
         "set_aside",
         "moved",
         "restore",
+        "prepare_deletion",
+        "delete",
     ] {
         let refused = support::call(&other, cmd, json!({})).unwrap_err();
         assert!(

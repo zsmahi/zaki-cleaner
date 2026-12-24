@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod aside;
+mod deletion;
 mod desk;
 mod files;
 mod report;
@@ -44,8 +45,8 @@ pub fn is_page(url: &tauri::Url) -> bool {
     url.as_str().starts_with(page)
 }
 
-/// La fermeture demandée : fausse au milieu d'un déplacement, que la page annonce alors.
-/// Vraie, plus aucun déplacement ne commence.
+/// La fermeture demandée : fausse au milieu d'une opération, que la page annonce alors.
+/// Vraie, plus aucune opération ne commence.
 pub fn may_close<R: Runtime>(app: &impl Manager<R>) -> bool {
     app.state::<Session>().may_close()
 }
@@ -85,7 +86,9 @@ pub fn build<R: Runtime>(
             session::abandon,
             session::set_aside,
             session::moved,
-            session::restore
+            session::restore,
+            session::prepare_deletion,
+            session::delete
         ])
         .build(context())
 }

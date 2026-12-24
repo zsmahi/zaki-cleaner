@@ -1,7 +1,9 @@
 #Requires -Version 7
 <#
 Essaie les écrans de la démonstration, qui n'utilise que ses propres fichiers :
-petite fenêtre, affichage à 150 %, clair et sombre, « Analyser », « Arrêter ».
+petite fenêtre, affichage à 150 %, clair et sombre, « Analyser », « Arrêter », et la boîte de
+suppression, toujours abandonnée. « Supprimer définitivement » n'est activé que sur le
+runner GitHub, jamais sur un poste de travail.
 La page est pilotée par le port de débogage de WebView2, ouvert de l'extérieur pour cet
 essai seulement : l'application ne le contient pas.
 Peut tourner sur un poste de travail. -Images : dossier où ranger les captures.
@@ -60,6 +62,32 @@ function Send-Enter([switch] $Held) {
     if (-not $Held) { [void] (Invoke-Page 'Input.dispatchKeyEvent' ($key + @{ type = 'keyUp' })) }
 }
 
+# Une vraie touche, avec ou sans Maj ; -Held : la répétition d'une touche maintenue.
+function Send-Key([string] $Name, [switch] $Shift, [switch] $Held) {
+    $key = @{
+        Tab = @{ key = 'Tab'; code = 'Tab'; windowsVirtualKeyCode = 9 }
+        Escape = @{ key = 'Escape'; code = 'Escape'; windowsVirtualKeyCode = 27 }
+        Space = @{ key = ' '; code = 'Space'; windowsVirtualKeyCode = 32 }
+    }[$Name]
+    $down = $key + @{ type = 'rawKeyDown'; modifiers = $Shift ? 8 : 0; autoRepeat = [bool] $Held }
+    if ($Name -eq 'Space') { $down.type = 'keyDown'; $down.text = ' ' }
+    [void] (Invoke-Page 'Input.dispatchKeyEvent' $down)
+    if (-not $Held) { [void] (Invoke-Page 'Input.dispatchKeyEvent' ($key + @{ type = 'keyUp' })) }
+}
+
+# Ouvre la boîte de la dernière ligne, au clavier. « Annuler » y est sélectionné.
+function Open-Box {
+    [void] (Read-Page "[...document.querySelectorAll('.open-deletion')].at(-1).focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('deletion').open" 'la boîte de suppression'
+    if (-not (Read-Page "document.activeElement.id === 'keep'")) { throw '« Annuler » n''est pas sélectionné.' }
+}
+
+function Assert-Box([bool] $Open, [string] $What) {
+    Start-Sleep -Milliseconds 200
+    if ((Read-Page "document.getElementById('deletion').open") -ne $Open) { throw "Boîte de suppression : $What." }
+}
+
 function Wait-Page([string] $Expression, [string] $What) {
     $deadline = (Get-Date).AddSeconds(30)
     while (-not (Read-Page $Expression)) {
@@ -76,7 +104,7 @@ $worst = @'
   document.getElementById("least").hidden = false;
   document.getElementById("see").textContent = "Voir les 1\u00a0234\u00a0567\u00a0fichiers";
   for (const element of document.querySelectorAll(".attention, #other-disk, #issues, .message")) element.hidden = false;
-  for (const element of document.querySelectorAll(".message")) element.textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été déplacé.";
+  for (const element of document.querySelectorAll(".message")) element.textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été touché.";
   document.getElementById("other-disk").textContent = "12\u00a0fichiers sur un autre disque : pas proposés.";
   const issues = document.getElementById("issues");
   issues.open = true;
@@ -117,6 +145,24 @@ held({
 })
 '@
 
+# La boîte de suppression la plus chargée, au-dessus de « Mis de côté ». Aucun plan derrière.
+$longBox = @'
+(() => {
+  document.getElementById("deletion-title").textContent = "Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins)\u00a0?";
+  document.getElementById("deletion-from").textContent = "Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.";
+  text(document.getElementById("deletion-linked"), "12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.");
+  text(document.getElementById("deletion-excluded"), "3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.");
+  document.getElementById("modified-title").textContent = "2\u00a0fichiers modifiés depuis l’analyse\u00a0:";
+  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: null };
+  document.getElementById("modified").replaceChildren(file(data), file(data));
+  document.getElementById("deletion-files").hidden = false;
+  document.getElementById("deletion-all").hidden = document.getElementById("deletion-more").hidden = true;
+  document.getElementById("deletion-see").textContent = "Voir les 11\u00a0394\u00a0fichiers";
+  if (!document.getElementById("deletion").open) document.getElementById("deletion").showModal();
+  document.getElementById("keep").focus();
+})()
+'@
+
 # Tout texte et tout bouton visibles tiennent dans leur zone, sans défilement de côté ;
 # chaque bouton est entier dans la fenêtre sans rien faire défiler.
 $defects = @'
@@ -126,7 +172,7 @@ $defects = @'
   const inside = (box, zone) => box.left >= zone.left - 1 && box.right <= zone.right + 1;
   if (page.scrollWidth > innerWidth || page.scrollHeight > innerHeight) found.push("la page défile");
   let texts = 0, buttons = 0;
-  for (const zone of document.querySelectorAll(".zone, #notice, nav")) {
+  for (const zone of document.querySelectorAll(".zone, #notice, nav, dialog")) {
     if (!zone.checkVisibility()) continue;
     zone.scrollTop = 0;
     if (zone.scrollWidth > zone.clientWidth) found.push("une zone défile de côté");
@@ -310,13 +356,14 @@ try {
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
     )
     # Boutons par écran, avec les deux de la navigation.
-    foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'working', 'refused') {
+    foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
         elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
         elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
         elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; show('moving')") }
         elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
-        elseif ($screen -ne 'exam') { [void] (Read-Page "go('cleaning'); show('$screen')") }
+        elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
+        elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
         foreach ($size in $sizes) {
             foreach ($theme in 'light', 'dark') {
                 [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
@@ -331,7 +378,7 @@ try {
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                 if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 4; working = 3; refused = 3 }[$screen]
+                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 5; box = 8; working = 3; refused = 3 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
@@ -367,6 +414,62 @@ try {
     $reasons = Read-Page "document.getElementById('report-title').textContent + ' / ' + document.getElementById('report-reasons').innerText"
     if ($reasons -notmatch '(?s)incomplète.*a pris sa place') { throw "Rapport inattendu : $reasons." }
     Write-Host "Remise en place : $title, puis une place prise, jamais écrasée."
+
+    # La boîte de suppression (ADR 0007) : chaque façon d'abandonner, au clavier.
+    [void] (Read-Page "document.getElementById('finish').click()")
+    Open-Box
+    foreach ($i in 1..5) { Send-Enter -Held }
+    foreach ($i in 1..3) { Send-Key Space -Held }
+    [void] (Invoke-Page 'Input.dispatchKeyEvent' @{ type = 'keyUp'; key = ' '; code = 'Space'; windowsVirtualKeyCode = 32 })
+    Assert-Box $true 'une touche maintenue l''a fermée'
+    Send-Enter
+    Assert-Box $false 'Entrée n''abandonne pas'
+    if (-not (Read-Page "document.activeElement.matches('.open-deletion')")) { throw 'La sélection ne revient pas au bouton qui a ouvert la boîte.' }
+    Open-Box
+    Send-Key Space
+    Assert-Box $false 'Espace sur « Annuler » n''abandonne pas'
+    Open-Box
+    Send-Key Tab -Shift
+    if (-not (Read-Page "document.activeElement.id === 'delete'")) { throw 'Maj+Tab n''atteint pas « Supprimer définitivement ».' }
+    Send-Key Escape
+    Assert-Box $false 'Échap n''abandonne pas'
+    if (-not (Read-Page "document.querySelectorAll('.open-deletion').length === 1 && deleting === null")) { throw 'Un abandon a changé ce qui est de côté.' }
+    Write-Host 'Boîte de suppression : Annuler sélectionné, touches maintenues ignorées, Entrée, Espace et Échap abandonnent.'
+
+    # Sur le runner jetable seulement : le bouton rouge, atteint au clavier.
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        foreach ($key in 'Enter', 'Space') {
+            Open-Box
+            Send-Key Tab -Shift
+            if ($key -eq 'Enter') {
+                foreach ($i in 1..5) { Send-Enter -Held }
+                foreach ($i in 1..3) { Send-Key Space -Held }
+                [void] (Invoke-Page 'Input.dispatchKeyEvent' @{ type = 'keyUp'; key = ' '; code = 'Space'; windowsVirtualKeyCode = 32 })
+                Assert-Box $true 'une touche maintenue a activé « Supprimer définitivement »'
+                Send-Enter
+                $expected = '^1.fichier supprimé$'
+            }
+            else {
+                Send-Key Space
+                $expected = "^$count.fichiers supprimés$"
+            }
+            Wait-Page "document.getElementById('report').checkVisibility()" 'le rapport de la suppression'
+            $title = Read-Page "document.getElementById('report-title').textContent"
+            if ($title -notmatch $expected) { throw "Rapport inattendu : $title." }
+            Write-Host "Suppression par $key : $title."
+            if ($key -eq 'Space') { break }
+            # De quoi recommencer avec Espace : une nouvelle mise de côté.
+            [void] (Read-Page "document.getElementById('finish').click(); go('cleaning'); analyse()")
+            Wait-Page "document.getElementById('exam').checkVisibility()" 'l''examen'
+            $count = Read-Page "document.getElementById('see').textContent.replace(/\D/g, '')"
+            [void] (Read-Page "document.getElementById('go').click()")
+            Wait-Page "document.getElementById('confirm').checkVisibility()" 'la confirmation'
+            [void] (Read-Page "document.getElementById('move').click()")
+            Wait-Page "document.getElementById('report').checkVisibility()" 'le rapport'
+            [void] (Read-Page "document.getElementById('finish').click(); go('aside')")
+        }
+    }
+    else { Open-Box } # la fermeture de la fenêtre abandonne aussi
 
     if (-not $process.CloseMainWindow()) { throw 'La fenêtre refuse de se fermer.' }
     if (-not $process.WaitForExit(20000)) { throw 'La démonstration tourne encore après la fermeture.' }

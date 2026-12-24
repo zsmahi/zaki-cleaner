@@ -12,6 +12,8 @@
   --color-on-fill: #ffffff;
   --color-off: #dcdcdc;
   --color-warn: #8a5a00;
+  --color-danger: #a3241b;
+  --veil: rgb(0 0 0 / 40%);
   --blue: #3b6ea5;
   --amber: #94701f;
   --violet: #6e5a9e;
@@ -37,6 +39,8 @@
     --color-on-fill: #1b1b1b;
     --color-off: #3a3a3a;
     --color-warn: #e0b45c;
+    --color-danger: #f2a097;
+    --veil: rgb(0 0 0 / 60%);
     --blue: #82a9d4;
     --amber: #cfae6b;
     --violet: #ab9bd0;
@@ -308,7 +312,8 @@ button {
 }
 
 /* « Sélectionné » se voit dès l'ouverture, et au retour d'un clic sur « Arrêter ». */
-#analyse:focus {
+#analyse:focus,
+dialog button:focus {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -526,7 +531,7 @@ footer .link {
   margin-top: 12px;
 }
 
-/* Déplacement */
+/* Opération en cours */
 progress {
   width: 320px;
   height: 8px;
@@ -554,22 +559,22 @@ progress {
 }
 
 /* Un fichier : nom et taille, dossier dessous. */
-#list li {
+.listing li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 16px;
 }
 
-#list .name {
+.listing .name {
   font-weight: 600;
 }
 
-#list small,
-#list .alert {
+.listing small,
+.listing .alert {
   grid-column: 1 / -1;
 }
 
-#list small {
+.listing small {
   font-size: 13px;
   line-height: 18px;
 }
@@ -634,6 +639,104 @@ footer p {
   margin-top: 12px;
 }
 
+/* Suppression définitive : le rouge, pour cela seulement */
+
+.open-deletion,
+#delete {
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 0 24px;
+  border: 1px solid var(--color-danger);
+  border-radius: 4px;
+}
+
+.open-deletion {
+  background: var(--color-card);
+  color: var(--color-danger);
+}
+
+#delete {
+  background: var(--color-danger);
+  color: var(--color-on-fill);
+}
+
+dialog {
+  width: min(540px, 100vw - 32px);
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  padding: 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-card);
+  color: var(--color-text);
+  box-shadow: 0 8px 24px var(--veil);
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 8px;
+}
+
+dialog::backdrop {
+  background: var(--veil);
+}
+
+dialog > * {
+  flex: none;
+}
+
+dialog h2,
+dialog h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+dialog h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+#deletion-warning {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+/* Seule la liste défile : le titre, l'avertissement et les boutons restent en vue. */
+#deletion-files {
+  flex: 0 1 auto;
+  align-self: stretch;
+  min-height: 72px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+}
+
+#deletion-files > :not([hidden]) ~ h3 {
+  margin-top: 12px;
+}
+
+#deletion-more .link {
+  margin-left: 24px;
+}
+
+dialog .actions {
+  align-self: stretch;
+}
+
+dialog .second {
+  min-height: 44px;
+  margin-top: 12px;
+  background: var(--color-bg);
+}
+
 /* Petite fenêtre, ou affichage très agrandi : tout se resserre, les boutons restent. */
 @media (max-width: 860px), (max-height: 520px) {
   :root {
@@ -679,11 +782,20 @@ footer p {
   footer.zone {
     padding-block: 4px 12px;
   }
+
+  dialog {
+    padding: 16px 20px;
+  }
+
+  dialog[open] {
+    gap: 4px;
+  }
 }
 
 /* Contrastes élevés : les couleurs du système remplacent les nôtres. */
 @media (forced-colors: active) {
-  .main {
+  .main,
+  #delete {
     border-color: ButtonBorder;
   }
 

@@ -289,10 +289,14 @@ La purge se confirme par la boîte décrite dans l'ADR 0007. Elle porte sur les 
 - « Annuler » est sélectionné à l'ouverture : Entrée abandonne. Échap et la fermeture abandonnent toujours.
 - Entrée ou Espace n'activent « Supprimer définitivement » que si l'utilisateur y a lui-même déplacé la sélection.
 - Une touche maintenue ou répétée depuis l'écran précédent est ignorée.
+- « Supprimer définitivement… », sur chaque ligne de « Mis de côté », ouvre la boîte. Une analyse en cours est alors arrêtée : elle aurait besoin de la quarantaine. Une analyse terminée reste valable si la boîte est abandonnée.
+- La boîte dit aussi ce qui ne sera pas supprimé (introuvable, illisible, remplacé) et ce qui ne libérera rien (autre lien physique).
+- La liste complète s'ouvre dans la boîte, qui reste ouverte.
+- Le rapport donne le nombre de fichiers supprimés et la place libérée, environ, puis chaque raison pour laquelle un fichier est resté. Un seul resté, et le titre dit « Suppression incomplète ».
 
 ### Déjà mis de côté
 
-La page « Mis de côté », à un clic de tout écran, a une ligne par mise de côté, la plus récente d'abord : date, nombre de fichiers, place, « Remettre en place » et « Voir les fichiers ».
+La page « Mis de côté », à un clic de tout écran, a une ligne par mise de côté, la plus récente d'abord : date, nombre de fichiers, place, « Remettre en place », « Supprimer définitivement… » et « Voir les fichiers ».
 
 - Une remise en place ne demande pas de confirmation : elle ne peut rien écraser. Un fichier dont la place est prise reste de côté, et le rapport le dit.
 - Un fichier modifié depuis sa mise de côté est remis en place tel quel, et signalé.

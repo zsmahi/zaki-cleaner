@@ -233,7 +233,7 @@ fn busy_quarantine_moves_nothing() {
         answer["message"]
             .as_str()
             .unwrap()
-            .contains("Aucun fichier n'a été déplacé")
+            .contains("Aucun fichier n'a été touché")
     );
     drop(held);
     assert!(env.temp.join("mise-a-jour.log").exists());
@@ -463,4 +463,192 @@ fn confirmation_repeats_the_warnings() {
         .iter()
         .filter(|r| r["alert"].is_string());
     assert_eq!(alerts.count(), usize::from(cfg!(windows)), "{plan}");
+}
+
+/// L'ancienne mise de côté des exemples, et ses fichiers en quarantaine.
+fn old_aside(bench: &Bench, env: &DemoEnvironment) -> (Value, Vec<PathBuf>) {
+    let listing = list(env, &FsQuarantine).unwrap();
+    let elements = listing.executions[0].elements.as_ref().unwrap();
+    let files = elements.iter().map(|e| e.in_quarantine.clone()).collect();
+    let home = bench.call("home", json!({})).unwrap();
+    (home["aside"]["rows"][0]["id"].clone(), files)
+}
+
+/// Ouvre la boîte de suppression.
+fn boxed(bench: &Bench, id: &Value) -> Value {
+    let shown = bench.call("prepare_deletion", json!({ "id": id })).unwrap();
+    assert_eq!(shown["state"], "deletion", "{shown}");
+    shown
+}
+
+fn free(env: &DemoEnvironment) -> bool {
+    FsQuarantine.lock(&env.quarantine_dir().unwrap()).is_ok()
+}
+
+/// Ce qui est détruit est exactement ce qui a été montré, et rien hors de la quarantaine.
+#[test]
+fn what_was_shown_is_what_is_deleted() {
+    let (bench, env) = bench();
+    let (id, files) = old_aside(&bench, &env);
+    let outside = std::fs::read_dir(&env.temp).unwrap().count();
+    let taken = env.temp.join("Installation").join("ancien-17.tmp");
+    let mine = std::fs::read(&taken).unwrap();
+
+    let shown = boxed(&bench, &id);
+    let listed = every(&bench, json!({ "plan": shown["id"] }));
+    assert_eq!((&shown["count"], listed.len()), (&json!(18), 18));
+    assert_eq!(
+        BTreeSet::from_iter(listed),
+        in_quarantine_before(&files, &env)
+    );
+    // Chaque fichier modifié est nommé, sans rien demander.
+    let modified = shown["modified"].as_array().unwrap();
+    let names: Vec<_> = modified.iter().map(|f| f["name"].as_str()).collect();
+    assert_eq!(names, [Some("ancien-00.tmp"), Some("ancien-01.tmp")]);
+    assert_eq!(shown["from"], json!(["Fichiers temporaires"]));
+    assert!(
+        files.iter().all(|file| file.exists()),
+        "détruit avant l'accord"
+    );
+
+    let report = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(report["title"], "18\u{a0}fichiers supprimés", "{report}");
+    assert_eq!(
+        (&report["problem"], &report["others"], &report["size"]),
+        (&json!(false), &json!(0), &shown["size"])
+    );
+    assert!(files.iter().all(|file| !file.exists()));
+    assert_eq!(std::fs::read_dir(&env.temp).unwrap().count(), outside);
+    assert_eq!(std::fs::read(&taken).unwrap(), mine);
+    assert_eq!(bench.call("home", json!({})).unwrap()["aside"], json!(null));
+}
+
+/// Les 18 origines des exemples, sans lire la quarantaine, tenue par la boîte.
+fn in_quarantine_before(files: &[PathBuf], env: &DemoEnvironment) -> BTreeSet<String> {
+    let folder = env.temp.join("Installation");
+    let origin = |n| shown(&folder.join(format!("ancien-{n:02}.tmp")));
+    (0..files.len()).map(origin).collect()
+}
+
+#[test]
+fn a_deletion_is_approved_once_and_only_if_it_is_the_one_shown() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    let refused = |id: &Value| {
+        let answer = bench.call("delete", json!({ "id": id })).unwrap();
+        assert_eq!(answer["state"], "refused", "{answer}");
+        assert!(files.iter().all(|file| file.exists()));
+    };
+    let unknown = json!({ "id": "../ailleurs" });
+    let unknown = bench.call("prepare_deletion", unknown).unwrap();
+    assert_eq!(unknown["state"], "refused");
+    refused(&json!(12345));
+    // Remplacée par une seconde boîte.
+    let first = boxed(&bench, &aside);
+    let second = boxed(&bench, &aside);
+    refused(&first["id"]);
+    // Abandonnée ; l'abandon d'une autre ne l'aurait pas touchée.
+    bench.call("abandon", json!({ "id": first["id"] })).unwrap();
+    assert_eq!(every(&bench, json!({ "plan": second["id"] })).len(), 18);
+    bench
+        .call("abandon", json!({ "id": second["id"] }))
+        .unwrap();
+    refused(&second["id"]);
+    // Oubliée par une page rechargée.
+    let third = boxed(&bench, &aside);
+    bench.call("stop", json!({})).unwrap();
+    refused(&third["id"]);
+    // Un identifiant de suppression ne met rien de côté, et l'inverse ne détruit rien.
+    let plan = frozen(&bench, &["temp.user"]);
+    refused(&plan["id"]);
+    let fourth = boxed(&bench, &aside);
+    let answer = bench.call("set_aside", json!({ "id": fourth["id"] }));
+    assert_eq!(answer.unwrap()["state"], "refused");
+    // Déjà utilisée.
+    let last = boxed(&bench, &aside);
+    let done = bench.call("delete", json!({ "id": last["id"] })).unwrap();
+    assert_eq!(done["state"], "report");
+    let again = bench.call("delete", json!({ "id": last["id"] })).unwrap();
+    assert_eq!(again["state"], "refused");
+}
+
+/// Personne d'autre ne touche à la quarantaine tant que la boîte est ouverte.
+#[test]
+fn the_box_holds_the_quarantine_until_it_is_abandoned() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    // Une analyse terminée reste valable après un abandon.
+    bench.call("analyse", json!({})).unwrap();
+    let shown = boxed(&bench, &aside);
+    assert!(!free(&env));
+    bench.call("abandon", json!({ "id": shown["id"] })).unwrap();
+    assert!(free(&env));
+    let plan = bench.call("freeze", json!({ "rules": ["temp.user"] }));
+    assert_eq!(plan.unwrap()["state"], "confirm");
+    // Fermer la fenêtre abandonne aussi, et plus aucune boîte ne s'ouvre.
+    let shown = boxed(&bench, &aside);
+    assert!(bench.may_close());
+    assert!(free(&env));
+    let late = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(late["state"], "refused");
+    let late = bench.call("prepare_deletion", json!({ "id": aside }));
+    assert_eq!(late.unwrap()["state"], "refused");
+    assert!(free(&env));
+    assert!(files.iter().all(|file| file.exists()));
+}
+
+/// Relu juste avant : un fichier changé pendant que la boîte est ouverte est gardé.
+#[test]
+fn a_file_changed_while_the_box_is_open_is_kept() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    let shown = boxed(&bench, &aside);
+    std::fs::write(&files[5], "changé pendant la question").unwrap();
+    let report = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(report["title"], "Suppression incomplète");
+    assert_eq!(report["done"], "17\u{a0}fichiers supprimés");
+    let others = bench.call("files", json!({ "from": 0 })).unwrap();
+    assert_eq!(others["total"], 1);
+    let note = others["files"][0]["note"].as_str().unwrap();
+    assert!(note.contains("a changé") && note.contains("reste de côté"));
+    let text = std::fs::read_to_string(&files[5]).unwrap();
+    assert_eq!(text, "changé pendant la question");
+    assert_eq!(files.iter().filter(|file| file.exists()).count(), 1);
+}
+
+/// Un fichier qui manque n'est pas compté, et la boîte puis le rapport le disent.
+#[test]
+fn what_cannot_be_deleted_is_announced() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    std::fs::remove_file(&files[5]).unwrap();
+    std::fs::hard_link(&files[6], env.temp.join("autre nom.tmp")).unwrap();
+    let shown = boxed(&bench, &aside);
+    assert_eq!(shown["count"], 17);
+    assert!(shown["excluded"].as_str().unwrap().contains("ne sera pas"));
+    assert!(shown["linked"].as_str().unwrap().contains("ailleurs"));
+    let report = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(report["title"], "Suppression incomplète");
+    assert_eq!(report["done"], "17\u{a0}fichiers supprimés");
+    assert_eq!(report["size"], shown["size"]);
+    assert_eq!(report["others"], 2);
+    assert!(env.temp.join("autre nom.tmp").exists());
+}
+
+/// Rien ne peut être supprimé : la raison est dite, fichier par fichier.
+#[test]
+fn nothing_to_delete_says_why() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    for file in &files {
+        std::fs::remove_file(file).unwrap();
+    }
+    std::fs::write(&files[3], "un autre fichier").unwrap();
+    let answer = bench.call("prepare_deletion", json!({ "id": aside }));
+    let answer = answer.unwrap();
+    assert_eq!(answer["state"], "refused", "{answer}");
+    let details = answer["details"].to_string();
+    assert!(details.contains("ancien-00.tmp") && details.contains("Introuvable"));
+    assert!(details.contains("pas le fichier mis de côté"), "{details}");
+    assert!(free(&env));
 }
