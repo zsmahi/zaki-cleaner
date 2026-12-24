@@ -10,7 +10,6 @@ use zaki_application::{FileSystem, ScanIssue, Visited};
 use zaki_domain::Candidate;
 use zaki_infra::StdFileSystem;
 
-#[cfg(windows)]
 mod support;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -55,7 +54,7 @@ fn candidates(root: &Path) -> Vec<Candidate> {
     found
 }
 
-/// Un dossier de 200 fichiers quitté au dixième : le disque n'est plus lu ensuite. Les
+/// Un dossier de 200 fichiers quitté au dixième : plus rien n'est donné ensuite. Les
 /// dossiers aussi sont donnés, sans fichier : un arbre de dossiers vides s'arrête donc.
 #[test]
 fn walk_stops_when_asked() {
@@ -92,6 +91,162 @@ fn never_crosses_links() {
         .map(|entry| entry.map(|c| c.path))
         .collect();
     assert_eq!(paths, vec![Ok(tmp.join("keep.tmp"))]);
+}
+
+/// Douze dossiers imbriqués deux par deux, cinq vieux fichiers chacun, et des liens vers un
+/// dossier extérieur, vers la racine et vers un voisin : les mêmes constats à chaque analyse,
+/// chaque fichier une fois, triés, quel que soit le fil qui a lu chaque dossier.
+#[test]
+fn many_folders_give_each_file_once_in_order() {
+    use zaki_application::{builtin_rules, scan};
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    // L'heure de l'essai est avancée de 30 jours : tout est assez vieux.
+    let env = support::TestEnvironment::new(&base);
+    let outside = base.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), b"secret").unwrap();
+    let mut expected = Vec::new();
+    for outer in ["a", "b", "c", "d", "e", "f"] {
+        let inner = env.root.join(outer).join("in");
+        fs::create_dir_all(&inner).unwrap();
+        for n in 0..5 {
+            for folder in [env.root.join(outer), inner.clone()] {
+                expected.push(folder.join(format!("{n}.tmp")));
+            }
+        }
+        link_dir(&outside, &inner.join("trap"));
+        link_dir(&env.root, &inner.join("loop"));
+        link_dir(&env.root.join("a"), &inner.join("twin"));
+    }
+    for path in &expected {
+        fs::write(path, b"x").unwrap();
+    }
+    expected.sort();
+    let rules = builtin_rules().unwrap();
+    for _ in 0..20 {
+        let report = scan(&rules, &env, &StdFileSystem);
+        let found: Vec<_> = report.findings.into_iter().map(|f| f.path).collect();
+        assert_eq!(found, expected);
+        assert_eq!(report.issues, []);
+    }
+}
+
+/// La racine elle-même remplacée par un lien : rien n'est donné de ce qui est derrière.
+#[test]
+fn a_root_that_is_a_link_is_not_crossed() {
+    let (_dir, tmp) = tree();
+    let mut entries = 0;
+    for recent in [false, true] {
+        StdFileSystem.visit(&tmp.join("trap"), &|_, _| recent, &mut |entry| {
+            entries += usize::from(entry != Visited::Other);
+            std::ops::ControlFlow::Continue(())
+        });
+    }
+    assert_eq!(entries, 0);
+}
+
+#[test]
+fn a_missing_root_is_reported() {
+    let (_dir, tmp) = tree();
+    let gone = tmp.join("gone");
+    let issue = ScanIssue {
+        path: Some(gone.clone()),
+        kind: zaki_application::IssueKind::Vanished,
+    };
+    assert_eq!(StdFileSystem.walk(&gone), [Err(issue)]);
+}
+
+/// Windows : quatre dossiers sont lus en même temps. Chaque fichier attend les trois autres ;
+/// un parcours à un seul fil n'en verrait jamais qu'un.
+#[cfg(windows)]
+#[test]
+fn four_folders_are_read_side_by_side() {
+    use std::sync::{Condvar, Mutex};
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for folder in ["a", "b", "c", "d"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("x.tmp"), b"x").unwrap();
+    }
+    let (arrived, all_here) = (Mutex::new(0), Condvar::new());
+    let together = |_: &Path, _| {
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        all_here.notify_all();
+        let wait = Duration::from_secs(5);
+        let (_count, late) = all_here
+            .wait_timeout_while(count, wait, |n| *n < 4)
+            .unwrap();
+        !late.timed_out()
+    };
+    let mut recent = 0;
+    StdFileSystem.visit(&root, &together, &mut |entry| {
+        recent += usize::from(entry == Visited::Recent);
+        std::ops::ControlFlow::Continue(())
+    });
+    assert_eq!(recent, 4);
+}
+
+/// Windows : arrêté à la dixième entrée, le parcours ne demande plus rien et les autres fils
+/// quittent le disque aussitôt, à quelques fichiers d'avance près.
+#[cfg(windows)]
+#[test]
+fn every_thread_leaves_the_disk_when_stopped() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    for folder in 0..8 {
+        fs::create_dir(root.join(folder.to_string())).unwrap();
+        for n in 0..150 {
+            fs::write(root.join(folder.to_string()).join(n.to_string()), b"").unwrap();
+        }
+    }
+    let (looked, mut given) = (AtomicUsize::new(0), 0);
+    let look = |_: &Path, _| {
+        looked.fetch_add(1, Ordering::Relaxed);
+        true
+    };
+    StdFileSystem.visit(&root, &look, &mut |_| {
+        given += 1;
+        if given < 10 {
+            std::ops::ControlFlow::Continue(())
+        } else {
+            std::ops::ControlFlow::Break(())
+        }
+    });
+    let looked = looked.into_inner();
+    assert_eq!(given, 10);
+    assert!(looked < 100, "{looked} fichiers regardés sur 1 200");
+}
+
+/// Windows : un dossier dont la liste est refusée est signalé, et le reste est lu.
+#[cfg(windows)]
+#[test]
+fn reports_a_folder_that_refuses_to_be_listed() {
+    let (_dir, tmp) = tree();
+    let locked = tmp.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("hidden.tmp"), b"x").unwrap();
+    // « Tout le monde », désigné par son identifiant : le nom dépend de la langue.
+    let icacls = |args: [&str; 2]| {
+        let run = std::process::Command::new("icacls")
+            .arg(&locked)
+            .args(args)
+            .output();
+        assert!(run.unwrap().status.success());
+    };
+    icacls(["/deny", "*S-1-1-0:(RD)"]);
+    let entries = StdFileSystem.walk(&tmp);
+    icacls(["/remove:d", "*S-1-1-0"]);
+    let denied = ScanIssue {
+        path: Some(locked),
+        kind: zaki_application::IssueKind::PermissionDenied,
+    };
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries.contains(&Err(denied)), "{entries:?}");
+    let kept = |c: &Candidate| c.path == tmp.join("keep.tmp");
+    assert!(entries.iter().flatten().any(kept), "{entries:?}");
 }
 
 #[cfg(unix)]

@@ -29,7 +29,7 @@ pub(crate) struct RawStat {
 
 #[cfg(unix)]
 impl RawStat {
-    /// Au scan : métadonnées de l'entrée walkdir, qui ne suivent pas les liens.
+    /// Au scan : `symlink_metadata`, qui ne suit pas les liens.
     pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
         Self {

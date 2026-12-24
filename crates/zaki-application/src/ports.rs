@@ -28,12 +28,13 @@ pub enum Visited {
 pub type Visitor<'a> = &'a mut dyn FnMut(Visited) -> ControlFlow<()>;
 
 /// Ce fichier est-il trop récent, d'après son chemin et la plus récente des dates de
-/// modification et de création que donne son dossier ?
-pub type TooRecent<'a> = &'a dyn Fn(&Path, SystemTime) -> bool;
+/// modification et de création que donne son dossier ? Appelé de plusieurs fils à la fois.
+pub type TooRecent<'a> = &'a (dyn Fn(&Path, SystemTime) -> bool + Sync);
 
 /// Parcours en lecture seule d'une racine.
 pub trait FileSystem {
-    /// Donne à `visitor` chaque entrée, au fil du parcours, et s'arrête dès qu'il le demande.
+    /// Donne à `visitor` chaque entrée, au fil du parcours et sans ordre promis, et s'arrête
+    /// dès qu'il le demande.
     /// Un fichier que `too_recent` écarte peut être laissé sans l'ouvrir ; les autres sont lus.
     fn visit(&self, root: &Path, too_recent: TooRecent, visitor: Visitor);
     /// Tous les fichiers et problèmes du parcours d'un coup, sans rien écarter.
