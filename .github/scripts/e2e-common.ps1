@@ -37,6 +37,25 @@ function Invoke-Zaki([string[]] $Arguments, [string[]] $Answer) {
     [pscustomobject]@{ Code = $code; Text = $text }
 }
 
+# Crée les fichiers témoins sous un nouveau dossier de %TEMP%, antidatés de
+# 30 jours (création et modification) : la règle demande 7 jours.
+function New-WitnessTree([string[]] $Names) {
+    $name = 'zaki-e2e-' + [guid]::NewGuid().ToString('N')
+    $dir = Join-Path $env:TEMP $name
+    $old = (Get-Date).AddDays(-30)
+    $index = 0
+    foreach ($relative in $Names) {
+        $path = Join-Path $dir $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+        $index += 1
+        [System.IO.File]::WriteAllText($path, ("témoin $index " * (10 * $index)), $utf8)
+        $item = Get-Item -LiteralPath $path
+        $item.CreationTime = $old
+        $item.LastWriteTime = $old
+    }
+    [pscustomobject]@{ Name = $name; Dir = $dir }
+}
+
 # Empreinte, taille et dates d'un fichier.
 function Get-Witness([string] $Path) {
     $item = Get-Item -LiteralPath $Path

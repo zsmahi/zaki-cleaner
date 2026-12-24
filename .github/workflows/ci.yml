@@ -50,7 +50,7 @@ jobs:
         run: |
           cargo build -p zaki-desktop --example demo
           ./.github/scripts/layout-windows.ps1 -Demo target/debug/examples/demo.exe
-      # Seule exception à « aucun test sur le vrai système » : le vrai binaire sur le
+      # Exception à « aucun test sur le vrai système », avec l'essai suivant : le vrai binaire sur le
       # vrai %TEMP% et les vrais caches d'un runner jetable. Le script refuse de tourner ailleurs.
       - name: Essai de bout en bout (clean, restore et purge sur le runner Windows)
         if: runner.os == 'Windows'
@@ -58,3 +58,11 @@ jobs:
         run: |
           cargo build -p zaki-cli
           ./.github/scripts/e2e-windows.ps1 -Zaki target/debug/zaki.exe
+      # La vraie application, au clavier, sur le même runner jetable. Le pilote n'est installé qu'ici.
+      - name: Essai de bout en bout de l'interface sur le runner Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo install tauri-driver --version 2.2.0 --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./.github/scripts/e2e-desktop-windows.ps1 -App target/debug/zaki-desktop.exe -Zaki target/debug/zaki.exe -Driver (Get-Command tauri-driver).Source -EdgeDriver (Join-Path $env:EDGEWEBDRIVER 'msedgedriver.exe')

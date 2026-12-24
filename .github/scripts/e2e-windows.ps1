@@ -21,25 +21,6 @@ param(
 
 . (Join-Path $PSScriptRoot 'e2e-common.ps1')
 
-# Crée les fichiers témoins sous un nouveau dossier de %TEMP%, antidatés de
-# 30 jours (création et modification) : la règle demande 7 jours.
-function New-WitnessTree([string[]] $Names) {
-    $name = 'zaki-e2e-' + [guid]::NewGuid().ToString('N')
-    $dir = Join-Path $env:TEMP $name
-    $old = (Get-Date).AddDays(-30)
-    $index = 0
-    foreach ($relative in $Names) {
-        $path = Join-Path $dir $relative
-        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-        $index += 1
-        [System.IO.File]::WriteAllText($path, ("témoin $index " * (10 * $index)), $utf8)
-        $item = Get-Item -LiteralPath $path
-        $item.CreationTime = $old
-        $item.LastWriteTime = $old
-    }
-    [pscustomobject]@{ Name = $name; Dir = $dir }
-}
-
 $accented = "$([char]0x00E9)t$([char]0x00E9).tmp"
 $names = @('a.tmp', $accented, 'sous-dossier\b.tmp')
 
