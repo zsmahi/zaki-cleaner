@@ -192,6 +192,24 @@ function Test-Kept([string] $What) {
     Test-Expectation ((Get-DeepTree $files) -ceq $kept) "$What : rien n'a changé de côté"
 }
 
+# Le pilote suit Edge, pas WebView2, qui peut avoir une version de retard. Le bon vient alors
+# de Microsoft, et n'est lancé que si sa signature est valable.
+$webview = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Directory |
+    Where-Object Name -Match '^\d+(\.\d+){3}$' | Sort-Object { [version] $_.Name } | Select-Object -Last 1).Name
+$found = "$(& $EdgeDriver --version)"
+Write-Host "WebView2 : $webview. Pilote : $found"
+if ($found -notmatch " $($webview.Split('.')[0])\.") {
+    $folder = Join-Path $env:RUNNER_TEMP "edgedriver-$webview"
+    Invoke-WebRequest "https://msedgedriver.microsoft.com/$webview/edgedriver_win64.zip" -OutFile "$folder.zip"
+    Expand-Archive -LiteralPath "$folder.zip" -DestinationPath $folder
+    $EdgeDriver = Join-Path $folder 'msedgedriver.exe'
+    $signature = Get-AuthenticodeSignature -LiteralPath $EdgeDriver
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') {
+        throw "Pilote refusé, signature : $($signature.Status), $($signature.SignerCertificate?.Subject)."
+    }
+    Write-Host "Pilote de la bonne version : $(& $EdgeDriver --version)"
+}
+
 $native = Start-Process -FilePath $Driver -ArgumentList '--native-driver', "`"$EdgeDriver`"" -PassThru -NoNewWindow
 try {
     $deadline = (Get-Date).AddSeconds(30)
@@ -199,9 +217,6 @@ try {
         try { if ((Invoke-Driver GET '/status').ready) { break } } catch { Write-Host "Pilote pas encore prêt : $_" }
         if ($native.HasExited -or (Get-Date) -gt $deadline) { throw 'tauri-driver ne répond pas.' }
         Start-Sleep -Milliseconds 500
-    }
-    foreach ($folder in "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application") {
-        Write-Host "WebView2 : $((Get-ChildItem $folder -Directory -ErrorAction Ignore).Name -join ', '). $(& $EdgeDriver --version)"
     }
     Open-App
 
