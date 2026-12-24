@@ -384,6 +384,27 @@ header.zone {
   line-height: 36px;
 }
 
+/* Ce que mesure le total, une fois par écran. Sans total, rien. */
+.unit {
+  color: var(--color-text-muted);
+  font-family: var(--font-text);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+header .big {
+  text-align: end;
+}
+
+.big:has(> [hidden]) {
+  display: none;
+}
+
+#list-sizes {
+  grid-column: 1;
+}
+
 #go {
   grid-area: 1 / 2 / 3 / 3;
 }
@@ -773,6 +794,11 @@ dialog .second {
     padding-bottom: 8px;
   }
 
+  /* Sous le chiffre : à côté, il écraserait le titre. */
+  .big .unit {
+    display: block;
+  }
+
   #bar {
     margin-top: 8px;
   }
@@ -879,6 +905,10 @@ dialog .second {
   .held,
   .listing li {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  header .big {
+    text-align: start;
   }
 
   #go {

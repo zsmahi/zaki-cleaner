@@ -201,7 +201,8 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ### Taille et place sur le disque
 
-- « Taille » désigne toujours la taille du fichier, « place sur le disque » ce que le système lui alloue. Aucun chiffre n'est affiché sans l'un de ces libellés, `zaki clean` compris.
+- « Taille » désigne toujours la taille du fichier, « place sur le disque » ce que le système lui alloue. En ligne de commande, aucun chiffre n'est affiché sans l'un de ces libellés, `zaki clean` compris.
+- Dans l'interface, une seule mention par écran, près du total : « de place sur le disque ». Les cartes et les lignes du même écran suivent la même mesure. Une liste de fichiers montre la taille de chacun, et le dit sous son titre ; leur somme peut différer du total.
 - **Espace libéré** : somme des places sur le disque, lues juste avant la destruction, des éléments dont la destruction est constatée pendant cette commande et qui n'avaient aucun autre lien physique. Tout le reste compte zéro, et le rapport dit pourquoi. Libellé : « Espace libéré : environ … de place sur le disque ».
 - **Taille occupée** : même mesure, pour les fichiers ordinaires présents dans `files`. Les fichiers à plusieurs liens physiques sont cités à part, non comptés. Une place illisible est dite inconnue, et le total devient « au moins ».
 - « Environ », parce que le système peut garder la place : instantané, clone, ou programme qui a encore le fichier ouvert.

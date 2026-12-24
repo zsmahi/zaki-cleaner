@@ -69,6 +69,7 @@
         <h1 id="title" class="muted" tabindex="-1"></h1>
         <p id="sum" aria-live="polite" aria-atomic="true">
           <span id="total"></span>
+          <span class="unit">de place sur le disque</span>
           <span class="unseen">à mettre de côté</span>
           <span id="least" class="muted" hidden>au minimum</span>
         </p>
@@ -98,7 +99,7 @@
     <main id="confirm" class="screen" hidden>
       <header class="zone">
         <h1 id="confirm-title" tabindex="-1"></h1>
-        <p id="confirm-size" class="big"></p>
+        <p class="big"><span id="confirm-size"></span> <span class="unit">de place sur le disque</span></p>
       </header>
       <div class="zone">
         <div id="confirm-rows"></div>
@@ -122,7 +123,7 @@
     <main id="report" class="screen" hidden>
       <header class="zone">
         <h1 id="report-title" tabindex="-1"></h1>
-        <p id="report-size" class="big"></p>
+        <p class="big"><span id="report-size"></span> <span class="unit">de place sur le disque</span></p>
       </header>
       <div class="zone">
         <p id="report-done"></p>
@@ -170,7 +171,7 @@
     <main id="aside" class="screen" hidden>
       <header class="zone">
         <h1 tabindex="-1">Mis de côté</h1>
-        <p id="kept-size" class="big"></p>
+        <p class="big"><span id="kept-size"></span> <span class="unit">de place sur le disque</span></p>
       </header>
       <div class="zone">
         <p id="empty" class="muted" hidden>Aucun fichier n’est mis de côté.</p>
@@ -189,6 +190,7 @@
     <main id="files" class="screen" hidden>
       <header class="zone">
         <h1 id="list-title" tabindex="-1"></h1>
+        <p id="list-sizes" class="muted" hidden>Avec la taille de chaque fichier.</p>
         <button type="button" id="back" class="second">Retour</button>
       </header>
       <div class="zone">

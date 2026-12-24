@@ -123,7 +123,7 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 
 ### Total
 
-« Vous pouvez mettre de côté », le chiffre, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Tout reste récupérable avant. » et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
+« Vous pouvez mettre de côté », le chiffre suivi de « de place sur le disque » en texte secondaire, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Tout reste récupérable avant. » et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
 
 ### Confirmation d'un déplacement, avancement et rapport
 

@@ -192,7 +192,7 @@ async function askDeletion(id, title) {
   // La sélection y revient à la fermeture.
   $(`held-${id}`).parentElement.querySelector(".open-deletion").focus();
   deleting = plan.id;
-  $("deletion-title").textContent = `Supprimer définitivement ${plan.files} (${plan.size})\u{a0}?`;
+  $("deletion-title").textContent = `Supprimer définitivement ${plan.files} (${plan.size} sur le disque)\u{a0}?`;
   $("deletion-from").textContent = `${title}\u{a0}: ${plan.from.join(", ")}.`;
   text($("deletion-linked"), plan.linked);
   text($("deletion-excluded"), plan.excluded);
@@ -455,6 +455,7 @@ async function openList(title, what) {
   $("list-title").textContent = title;
   $("list").replaceChildren();
   $("shown").textContent = "";
+  $("list-sizes").hidden = true;
   $("next").hidden = true;
   show("files");
   await more();
@@ -471,6 +472,8 @@ async function more() {
   if (mine !== listed) return;
   next.disabled = false;
   list.append(...files.map(file));
+  // Dans la boîte, le titre dit déjà ce que mesure le total.
+  if (files.some(({ size }) => size)) $("list-sizes").hidden = false;
   shown.textContent = left ? `${number(total - left)} sur ${number(total)}` : "";
   next.hidden = !left;
   // Inactif ou caché, le bouton perd la sélection.

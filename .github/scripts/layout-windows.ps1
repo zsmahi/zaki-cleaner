@@ -127,6 +127,7 @@ $worst = @'
 $longList = @'
 (() => {
   document.getElementById("list-title").textContent = "Fichiers à mettre de côté";
+  document.getElementById("list-sizes").hidden = false;
   const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place. Il reste de côté." };
   document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }));
   document.getElementById("shown").textContent = "200 sur 1 394";
@@ -140,7 +141,7 @@ $longList = @'
 $longReport = @'
 tell({
   title: "Mise de côté incomplète", size: "1023\u00a0Mo au moins", done: "1\u00a0393\u00a0fichiers mis de côté", others: 1234,
-  stopped: "Tout s'est arrêté : accès refusé (os error 5). La suite n'a pas été traitée.",
+  stopped: "Tout s'est arrêté : accès refusé (os error 5).",
   reasons: [{ text: "3\u00a0fichiers : un programme les utilise. Ils restent à leur place.", problem: true }, { text: "1\u00a0fichier : à vérifier à la main : C:\\" + "dossier-sans-espace".repeat(12), problem: false }],
 }, "cleaning", LEFT)
 '@
@@ -158,7 +159,7 @@ held({
 # La boîte de suppression la plus chargée, au-dessus de « Mis de côté ». Aucun plan derrière.
 $longBox = @'
 (() => {
-  document.getElementById("deletion-title").textContent = "Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins)\u00a0?";
+  document.getElementById("deletion-title").textContent = "Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins sur le disque)\u00a0?";
   document.getElementById("deletion-from").textContent = "Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.";
   text(document.getElementById("deletion-linked"), "12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.");
   text(document.getElementById("deletion-excluded"), "3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.");
@@ -427,7 +428,7 @@ try {
     # modifié par son nom, et la liste complète.
     Open-Box
     $said = Read-Page "document.getElementById('deletion').innerText"
-    if ($said -notmatch '^Supprimer définitivement 18.fichiers \(\d.*\).\?' -or $said -notmatch 'Impossible à récupérer ensuite') { throw "La boîte ne dit pas ce qu'elle supprime : $said" }
+    if ($said -notmatch '^Supprimer définitivement 18.fichiers \(\d.* sur le disque\).\?' -or $said -notmatch 'Impossible à récupérer ensuite') { throw "La boîte ne dit pas ce qu'elle supprime : $said" }
     $named = Read-Page "[...document.querySelectorAll('#modified .name')].filter((name) => name.checkVisibility()).map((name) => name.textContent).join(' ')"
     if ($named -ne 'ancien-00.tmp ancien-01.tmp') { throw "Fichiers modifiés mal nommés : $named." }
     [void] (Read-Page "document.getElementById('deletion-see').click()")
@@ -460,6 +461,11 @@ try {
         elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
         elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse('L’analyse n’a pas abouti', { message: 'Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', details: ['Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.'] })") }
         elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
+        # Ce que mesurent les chiffres est dit une fois, près du total.
+        if ($screen -in 'exam', 'files', 'confirm', 'report', 'aside', 'box') {
+            $told = Read-Page "[...document.querySelectorAll('.unit, #list-sizes, #deletion-title')].filter((e) => e.checkVisibility() && (!document.querySelector('dialog[open]') || e.closest('dialog')) && /sur le disque|taille de chaque/.test(e.textContent)).length"
+            if ($told -ne 1) { throw "$screen : la mesure des chiffres est dite $told fois." }
+        }
         foreach ($size in $sizes) {
             foreach ($theme in 'light', 'dark', 'contrast') {
                 [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
