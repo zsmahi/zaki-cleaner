@@ -3815,7 +3815,7 @@ dependencies = [
 
 [[package]]
 name = "zaki-application"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "toml",
@@ -3824,7 +3824,7 @@ dependencies = [
 
 [[package]]
 name = "zaki-cli"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3836,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "zaki-desktop"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tauri",
@@ -3849,11 +3849,11 @@ dependencies = [
 
 [[package]]
 name = "zaki-domain"
-version = "0.1.0"
+version = "0.3.0"
 
 [[package]]
 name = "zaki-infra"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "dirs",
  "libc",
