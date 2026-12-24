@@ -256,6 +256,9 @@ $Page = @'
     } catch { }
   }
   await fetch('/done?v=' + visit + '&good=' + good + '&js=' + window.zaki, { cache: 'no-store' });
+  if (!new URLSearchParams(location.search).has('long')) return;
+  let tick = 0;
+  setInterval(() => fetch('/eveil/' + visit + '-' + tick++).catch(() => {}), 10000);
 })();
 </script></html>
 '@.Replace('RESOURCES', "$Resources")
@@ -297,6 +300,7 @@ $Server = Start-ThreadJob -ArgumentList $Listener, $Requests, $Page, $App, $Cook
                     $answer.ContentType = 'image/svg+xml'
                 }
                 '^/res/(\d+)$' { $body = "ressource $($Matches[1])|" * 3000; $answer.ContentType = 'text/plain; charset=utf-8' }
+                '^/eveil/' { $body = 'eveil|' * 3000; $answer.ContentType = 'text/plain; charset=utf-8' }
                 '^/done$' { $body = 'ok'; $cache = 'no-store' }
                 default { $answer.StatusCode = 404; $cache = 'no-store' }
             }
@@ -313,14 +317,19 @@ $Server = Start-ThreadJob -ArgumentList $Listener, $Requests, $Page, $App, $Cook
 $script:visit = 0
 
 # Ouvre la page dans un navigateur neuf, attend qu'elle ait tout chargé, puis le ferme.
-# `Long` : Firefox n'écrit son fichier `index` qu'après 50 à 60 secondes (lu dans son code).
+# `Long` : Firefox construit son index 50 secondes après l'ouverture, puis l'écrit au moins 60
+# secondes plus tard, et seulement si le cache sert à ce moment (lu dans le code de Firefox 162).
+# La page demande donc une petite ressource neuve toutes les 10 secondes, jusqu'à voir l'index.
 function Invoke-Visit([string[]] $Extra = @(), [switch] $Long) {
     if (@(Get-BrowserProcess).Count) { throw 'Le navigateur est déjà ouvert avant la visite.' }
     $script:visit += 1
     $forcedBefore = $script:lastForced # l'état du cache à l'ouverture en dépend
     $number = $script:visit
     $before = $Requests.Count
-    Start-Process -FilePath $Exe -ArgumentList (@($Flags) + @($Extra) + "$Site/page?v=$number")
+    $waitsIndex = $Long -and $IsFirefox
+    $query = "?v=$number$($waitsIndex ? '&long=1' : '')"
+    $opened = Get-Date
+    Start-Process -FilePath $Exe -ArgumentList (@($Flags) + @($Extra) + "$Site/page$query")
     $deadline = (Get-Date).AddSeconds(90)
     $done = $null
     while (-not $done -and (Get-Date) -lt $deadline) {
@@ -329,7 +338,14 @@ function Invoke-Visit([string[]] $Extra = @(), [switch] $Long) {
             Select-Object -First 1
     }
     # Le temps d'écrire le cache, et de voir s'il tombe juste après l'affichage.
-    Start-Sleep -Seconds ($Long -and $IsFirefox ? 80 : 8)
+    Start-Sleep -Seconds 8
+    if ($waitsIndex) {
+        $deadline = $opened.AddSeconds(240)
+        while (-not (Test-FirefoxIndex) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+        $seconds = [int] ((Get-Date) - $opened).TotalSeconds
+        Add-Note "  - visite $number : index de Firefox $((Test-FirefoxIndex) ? 'présent' : 'toujours absent') $seconds s après l'ouverture"
+        Start-Sleep -Seconds 3
+    }
     $open = @(Get-BrowserProcess)
     $alive = @($open | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0
     if (-not $done) {
@@ -339,7 +355,7 @@ function Invoke-Visit([string[]] $Extra = @(), [switch] $Long) {
     $names = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith((Split-Path $Exe) + '\') } |
         ForEach-Object { Split-Path $_.Path -Leaf } | Sort-Object -Unique)
     $seen = @($Requests.ToArray() | Select-Object -Skip $before)
-    $pages = @($seen | Where-Object { $_.Path -eq '/page' -and $_.Query -eq "?v=$number" })
+    $pages = @($seen | Where-Object { $_.Path -eq '/page' -and $_.Query -eq $query })
     $left = Close-Browser
     $asked = @($seen | Where-Object { $_.Path -match '^/(res/\d+|app\.js|image\.svg)$' } | Select-Object -ExpandProperty Path -Unique).Count
     $result = [pscustomobject]@{
@@ -398,6 +414,11 @@ function Get-FirefoxProfileName {
     Get-Content -LiteralPath $ini | ForEach-Object { if ($_ -match '^Path=Profiles/([^/\\]+)$') { $Matches[1] } }
 }
 
+# Vrai si un `cache2` de la liste a son fichier `index`.
+function Test-FirefoxIndex {
+    @(Get-CachePath @(Get-FirefoxProfileName) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'index') }).Count -gt 0
+}
+
 # Le nom des dossiers de profil seulement ; le reste de `Local State` n'est ni noté ni affiché.
 function Show-ProfileList {
     $files = @($Roots | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
@@ -432,19 +453,27 @@ function Show-CacheFolders([string[]] $Folders) {
 # --- P3 : déplacer, remettre -----------------------------------------------------------------
 
 # Déplace des fichiers de cache, l'index en premier, sans toucher aux dossiers. Rend la liste
-# des déplacements, dans l'ordre.
-function Move-Cache([string[]] $Folders, [ValidateSet('index', 'moitié', 'tout')] [string] $Part) {
+# des déplacements, dans l'ordre. `Index` : l'état que le cache doit avoir avant ; sinon rien n'est
+# déplacé, car la preuve porterait sur autre chose.
+function Move-Cache(
+    [string[]] $Folders,
+    [ValidateSet('index', 'moitié', 'tout')] [string] $Part,
+    [ValidateSet('présent', 'absent', 'indifférent')] [string] $Index = 'présent'
+) {
+    $found = @($Folders | ForEach-Object { Get-Files $_ } | Where-Object Name -EQ 'index').Count -gt 0
+    if ($Index -eq 'présent' -and -not $found) { throw 'Aucun index trouvé : la preuve ne montrerait rien.' }
+    if ($Index -eq 'absent' -and $found) { throw 'Un index est présent : ce n''est pas le cas à prouver.' }
     $moves = [System.Collections.Generic.List[object]]::new()
     $batch = Join-Path $Aside ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $batch | Out-Null
     foreach ($folder in $Folders) {
         $files = @(Get-Files $folder)
-        $index = @($files | Where-Object Name -EQ 'index')
+        $indexes = @($files | Where-Object Name -EQ 'index')
         $rest = @($files | Where-Object Name -NE 'index' | Sort-Object FullName)
         $chosen = switch ($Part) {
-            'index' { $index }
-            'moitié' { $index; for ($i = 0; $i -lt $rest.Count; $i += 2) { $rest[$i] } }
-            'tout' { $index; $rest }
+            'index' { $indexes }
+            'moitié' { $indexes; for ($i = 0; $i -lt $rest.Count; $i += 2) { $rest[$i] } }
+            'tout' { $indexes; $rest }
         }
         foreach ($file in $chosen) {
             $to = Join-Path $batch $moves.Count
@@ -452,7 +481,6 @@ function Move-Cache([string[]] $Folders, [ValidateSet('index', 'moitié', 'tout'
             $moves.Add([pscustomobject]@{ From = $file.FullName; To = $to; IsIndex = $file.Name -eq 'index' })
         }
     }
-    if (-not @($moves | Where-Object IsIndex).Count) { throw 'Aucun index trouvé : la preuve ne montrerait rien.' }
     , $moves
 }
 
@@ -463,13 +491,15 @@ function Restore-Cache($Moves) {
     }
 }
 
-function Test-Restart([string[]] $Folders, [string] $Part, [int] $Pass) {
-    $label = "passage $Pass, $Part"
+function Test-Restart([string[]] $Folders, [string] $Part, [int] $Pass, [string] $Index = 'présent') {
+    $label = "passage $Pass, $Part$($Index -eq 'absent' ? ' d''un cache sans index' : '')"
     $crashes = Get-CrashCount
-    $moves = Move-Cache $Folders $Part
+    $moves = Move-Cache $Folders $Part $Index
+    if (-not $moves.Count) { throw "$label : aucun fichier à déplacer." }
     $first = Invoke-Visit
     $missing = @($moves | Where-Object { $_.IsIndex -and -not (Test-Path -LiteralPath $_.From) } | ForEach-Object From)
-    $second = Invoke-Visit -Long
+    # Sans index au départ, les visites restent courtes : il n'en apparaît pas pour le cas suivant.
+    $second = Invoke-Visit -Long:($Index -eq 'présent')
     $new = (Get-CrashCount) - $crashes
     Add-Result ($first.Good -and $first.Alive -and $first.Cookie -and $new -eq 0) (
         "$label ($($moves.Count) fichiers) : page juste $($first.Good), resté ouvert $($first.Alive), " +
@@ -480,15 +510,28 @@ function Test-Restart([string[]] $Folders, [string] $Part, [int] $Pass) {
         "$label, visite suivante : $($second.Asked) sur $Cacheable redemandées") ($first.Forced -or $second.Forced)
 }
 
-function Test-PutBack([string[]] $Folders, [int] $Pass) {
+function Test-PutBack([string[]] $Folders, [int] $Pass, [string] $Index = 'présent') {
     $crashes = Get-CrashCount
-    $moves = Move-Cache $Folders 'tout'
+    $moves = Move-Cache $Folders 'tout' $Index
+    if (-not $moves.Count) { throw 'Aucun fichier à déplacer.' }
     Restore-Cache $moves
     $visit = Invoke-Visit
     $new = (Get-CrashCount) - $crashes
     Add-Result ($visit.Good -and $visit.Alive -and $visit.Cookie -and $visit.FromCache -and $new -eq 0) (
-        "passage $Pass, tout puis remis ($($moves.Count) fichiers) : page juste $($visit.Good), resté ouvert $($visit.Alive), " +
+        "passage $Pass, tout puis remis$($Index -eq 'absent' ? ', cache sans index' : '') ($($moves.Count) fichiers) : page juste $($visit.Good), resté ouvert $($visit.Alive), " +
         "cookie revenu $($visit.Cookie), plantages $new, $($visit.Asked) sur $Cacheable redemandées") $visit.Forced
+}
+
+# Firefox seulement : un cache sans index est normal chez lui, après une courte session.
+function Test-WithoutIndex([string[]] $Folders, [int] $Pass) {
+    [void] (Move-Cache $Folders 'tout' 'indifférent')
+    $fill = Invoke-Visit
+    if (-not $fill.Good) { throw 'Remplissage sans index : la page ne s''est pas affichée en entier.' }
+    $witness = Invoke-Visit
+    Add-Result ($witness.Good -and $witness.FromCache -and $witness.Cookie) (
+        "passage $Pass, témoin d'un cache sans index : $($witness.Asked) sur $Cacheable redemandées, cookie revenu $($witness.Cookie)") $witness.Forced
+    Test-PutBack $Folders $Pass 'absent'
+    foreach ($part in 'moitié', 'tout') { Test-Restart $Folders $part $Pass 'absent' }
 }
 
 # --- P4 : profils de Firefox -----------------------------------------------------------------
@@ -560,7 +603,11 @@ const done = arguments[arguments.length - 1];
     $driver = $null
     $answer = $null
     try {
-        Start-Process -FilePath $Exe -ArgumentList '--marionette', '--remote-allow-system-access', 'about:blank'
+        # Un essai seulement, sur ce runner : Firefox exige cette variable pour exécuter le code
+        # ci-dessus. Elle est retirée aussitôt ; aucune autre session de Firefox ne la reçoit.
+        $env:MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = '1'
+        try { Start-Process -FilePath $Exe -ArgumentList '--marionette', 'about:blank' }
+        finally { Remove-Item -LiteralPath Env:\MOZ_REMOTE_ALLOW_SYSTEM_ACCESS }
         $driver = Start-Process -FilePath (Join-Path $env:GECKOWEBDRIVER 'geckodriver.exe') -PassThru -ArgumentList @(
             '--connect-existing', '--marionette-port', '2828', '--port', '4444')
         $send = {
@@ -710,7 +757,21 @@ try {
     }
 
     if ($IsFirefox) {
-        Test-FirefoxProfiles
+        try {
+            if (-not $folders.Count) { throw 'Aucun des dossiers de la liste n''existe.' }
+            foreach ($pass in 1..3) { Test-WithoutIndex $folders $pass }
+        }
+        catch {
+            Add-Result $false "arrêt de P3, cache sans index : $_"
+            Write-Host $_.ScriptStackTrace
+            [void] (Close-Browser)
+        }
+        try { Test-FirefoxProfiles }
+        catch {
+            Add-Result $false "arrêt de P4 : $_"
+            Write-Host $_.ScriptStackTrace
+            [void] (Close-Browser)
+        }
     } else {
         Add-Note "`n## P1 : second profil`n"
         $second = Invoke-Visit @('"--profile-directory=Profile 1"')

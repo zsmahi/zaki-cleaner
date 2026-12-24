@@ -16,8 +16,8 @@ jobs:
       # L'échec d'un navigateur n'arrête pas les autres.
       fail-fast: false
       matrix:
-        # Chrome, Edge et Opera sont prouvés. Dernière tentative pour Brave et Vivaldi.
-        browser: [firefox, brave, vivaldi]
+        # Les cinq autres sont prouvés. Dernière tentative pour Firefox.
+        browser: [firefox]
     name: ${{ matrix.browser }}
     runs-on: windows-latest
     timeout-minutes: 75
