@@ -4,11 +4,13 @@ Les autres règles prennent des fichiers indépendants, âgés d'au moins 7 jour
 
 - **Sans âge** : tous les fichiers du dossier de cache sont pris, même récents.
 - **Navigateur ouvert : écarté, sans option pour forcer.** Vérifié à l'analyse, puis après la confirmation, juste avant son premier fichier. Une liste de processus illisible vaut « ouvert ». Les autres règles continuent.
-- **L'index part en premier.** S'il ne peut pas être déplacé, rien d'autre n'est pris dans ce dossier. Sans index, Chrome repart d'un cache vide (lu dans le code de Chromium, à confirmer par un essai).
+- **L'index part en premier.** S'il ne peut pas être déplacé, rien d'autre n'est pris dans ce dossier. Sans index, Chrome, Edge, Brave, Opera et Vivaldi redémarrent proprement (essais du 24 décembre 2026, trois passages chacun).
 - **Ouvert pendant le déplacement** : plus rien n'est pris chez lui, et ce qui est déjà en quarantaine y reste.
 - **Remise en place du dossier entier ou de rien** : navigateur fermé, index pas recréé, aucun élément déjà purgé. L'index est remis en dernier. Sinon, rien n'est déplacé et la raison est donnée.
 
 Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et noté au journal : « en entier » décrit ce qui est choisi, pas une opération sur un dossier. L'ADR 0004 ne change pas.
+
+**Firefox (v0.4.1) :** il n'écrit son index qu'après environ deux minutes d'usage. Un cache sans index y est normal : les règles sur l'index seront à revoir pour lui.
 
 ## Considered Options
 
@@ -24,5 +26,5 @@ Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et n
 - Entre deux vérifications, un navigateur peut démarrer sans être vu. L'index parti en premier limite l'effet.
 - Un fichier bloqué alors que le navigateur est fermé est un échec ordinaire : les autres continuent.
 - Un programme sans rapport qui porte le même nom, ou une version Beta, fait écarter le navigateur : erreur du côté sûr.
-- Les caches peuvent compter beaucoup de fichiers. Critère : 50 000 fichiers en 5 minutes au plus par commande, mesuré avant d'écrire les règles.
-- Des essais avec les six vrais navigateurs, sur le runner jetable de la CI, confirment tout cela. Un navigateur non prouvé n'est pas livré.
+- Les caches peuvent compter beaucoup de fichiers. Critère : 50 000 fichiers en 5 minutes au plus par commande, mesuré avant d'écrire les règles ; encore ouvert après l'arrêt 1.
+- Des essais avec les vrais navigateurs, sur le runner jetable de la CI, confirment tout cela. Un navigateur non prouvé n'est pas livré.

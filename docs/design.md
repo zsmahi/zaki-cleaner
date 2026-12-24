@@ -221,7 +221,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ## Navigateurs (v0.4)
 
-La v0.4 nettoie le cache de six navigateurs sous Windows, en version stable : Chrome, Edge, Firefox, Brave, Opera et Vivaldi. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox suit en v0.4.1. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
 
 ### Ce qui est pris
 
@@ -231,13 +231,14 @@ La v0.4 nettoie le cache de six navigateurs sous Windows, en version stable : Ch
 | Edge | `<Local>\Microsoft\Edge\User Data` | `Cache`, `Code Cache` |
 | Brave | `<Local>\BraveSoftware\Brave-Browser\User Data` | `Cache`, `Code Cache` |
 | Vivaldi | `<Local>\Vivaldi\User Data` | `Cache`, `Code Cache` |
-| Opera | `<Local>\Opera Software\Opera Stable` (à confirmer) | `Cache`, `Code Cache` |
-| Firefox | `<Local>\Mozilla\Firefox\Profiles` | `cache2` |
+| Opera | `<Local>\Opera Software\Opera Stable` | `Cache` |
+| Opera | `<Roaming>\Opera Software\Opera Stable` | `Code Cache` |
 
 - La liste est fermée. Le Cache Storage des sites n'est pas un cache : il garde ce dont une application web se sert hors ligne. Les caches de la carte graphique, communs à tous les profils, sont laissés.
 - Tout le cache est pris, sans condition d'âge (ADR 0010). Le texte de la règle dit que les sites seront plus lents à la première visite.
 - Risque faible, carte cochée d'avance. `zaki clean` sans nom de règle prend aussi les navigateurs.
-- Les emplacements déduits de Chromium (Edge, Brave, Vivaldi) et celui d'Opera sont confirmés avant d'écrire leur règle.
+- Emplacements constatés avec les vrais navigateurs, le 24 décembre 2026 (plan v0.4, tâche 3).
+- La liste des profils, `Local State`, est dans l'emplacement fixe ; pour Opera, dans celui de `<Roaming>`.
 
 ### Trouver les profils
 
@@ -248,7 +249,7 @@ La v0.4 nettoie le cache de six navigateurs sous Windows, en version stable : Ch
 ### Navigateur ouvert
 
 - Reconnu au nom de son processus. Zaki n'ouvre et ne ferme aucun processus.
-- À l'analyse : sa règle est écartée, avec sa raison ; le code de sortie ne change pas, comme pour un cache absent. L'interface montre la carte « Indisponible », sans taille ni part du total : « Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, puis cliquez sur « Analyser à nouveau ». »
+- À l'analyse : sa règle est écartée, avec sa raison ; le code de sortie ne change pas, comme pour un cache absent. L'interface montre la carte « Indisponible », sans taille ni part du total : « Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau ». » Brave et Vivaldi peuvent demander cette confirmation ; Zaki ne la donne jamais à la place de l'utilisateur.
 - Après la confirmation, juste avant son premier fichier : rouvert, son cache reste en place et le rapport le dit.
 - Pendant le déplacement : les processus sont relus régulièrement, et dès qu'un fichier est bloqué. Navigateur vu ouvert : plus rien n'est pris chez lui, les autres règles continuent, code 3. La fréquence est fixée par une mesure.
 - L'index du cache part en premier ; s'il est bloqué, rien d'autre n'est pris dans ce dossier.
@@ -270,15 +271,16 @@ La v0.4 nettoie le cache de six navigateurs sous Windows, en version stable : Ch
 
 ### Hors périmètre
 
+- **Firefox** : v0.4.1. Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. L'ajout de `rusqlite` se décide aussi là.
 - **Safari** : livré avec macOS, en v1.3. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
 - **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
 
 ### Preuve
 
-- Essai de bout en bout avec les six vrais navigateurs, sur le runner Windows jetable de la CI et des profils créés pour lui : emplacements, listes de profils, navigateur ouvert, arrêt au milieu, remise en place acceptée puis refusée. Un cookie, un favori et l'historique créés avant sont toujours là après, et rien n'a changé hors des dossiers de cache.
+- Essai de bout en bout avec les cinq vrais navigateurs, sur le runner Windows jetable de la CI et des profils créés pour lui : emplacements, listes de profils, navigateur ouvert, arrêt au milieu, remise en place acceptée puis refusée. Un cookie, un favori et l'historique créés avant sont toujours là après, et rien n'a changé hors des dossiers de cache.
 - Un navigateur dont l'essai échoue ou n'est pas possible n'est pas livré en v0.4.
-- 50 000 fichiers fabriqués : 5 minutes au plus par commande, mesurées avant d'écrire les règles.
+- 50 000 fichiers fabriqués : 5 minutes au plus par commande, mesurées avant d'écrire les règles. **Critère encore ouvert** : manqué par la mise de côté et la remise en place à la première mesure, sur batterie (plan v0.4, tâche 6).
 
 ## Architecture
 
@@ -389,7 +391,8 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.2.1** | Purge de la quarantaine | Rien n’est détruit hors de la quarantaine, ni sans avoir été affiché et confirmé |
 | **v0.2.2** | Caches de développement sous Windows : npm, NuGet, VS Code, pip | Aucun fichier hors des quatre dossiers fixes n’est touché ; 11 000 fichiers restent lisibles et traitables |
 | **v0.3** | Interface Tauri, avec les règles actuelles | L’écran reflète exactement le plan du moteur |
-| **v0.4** | Cache de six navigateurs, sous Windows | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
+| **v0.4** | Cache de cinq navigateurs, sous Windows : Chrome, Edge, Brave, Opera, Vivaldi | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
+| **v0.4.1** | Cache de Firefox, sous Windows | Même critère ; redémarrage et profils prouvés d'abord |
 | **v0.5** | Corbeille | Conception et ADR propres, acceptés avant le code |
 | **v1.0** | Publication, sous Windows seulement : installateur, signature, anglais | Distribution reproductible et signée |
 | **v1.1** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |

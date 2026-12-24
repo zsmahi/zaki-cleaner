@@ -2,7 +2,9 @@
 
 Un navigateur a un cache par profil : une règle de navigateur a donc plusieurs racines. Zaki lit la liste officielle du navigateur pour savoir quels profils existent, mais n'y prend que des noms de dossiers. Le début et la fin du chemin restent écrits dans le code.
 
-- Famille Chrome : les clés de `profile.info_cache`, dans `Local State`. Firefox : `profiles.ini`, puis la base SQLite de son nouveau sélecteur de profils, dans `Profile Groups`.
+**Portée (arrêt 1, 24 décembre 2026) :** la v0.4 ne lit que `Local State`. Tout ce qui concerne Firefox, `profiles.ini`, sa base SQLite et `rusqlite` compris, attend la v0.4.1 et une nouvelle décision ; c'est gardé ici comme point de départ.
+
+- Famille Chrome : les clés de `profile.info_cache`, dans `Local State`. Opera garde ce fichier et `Code Cache` sous `<Roaming>`, mais `Cache` sous `<Local>` : le nom lu dans l'un vaut pour les deux emplacements fixes. Firefox : `profiles.ini`, puis la base SQLite de son nouveau sélecteur de profils, dans `Profile Groups`.
 - Un profil n'est accepté que s'il est un dossier direct de l'emplacement fixe du navigateur : ni chemin absolu, ni `..`, ni séparateur dans le nom, ni lien, ni jonction.
 - Un profil rangé ailleurs, ou un dossier Firefox qui a un cache sans être dans les listes, est signalé et jamais touché.
 - Ces listes sont des entrées non fiables : n'importe quel programme de l'utilisateur peut les modifier. Elles peuvent seulement faire choisir un dossier parmi ceux que le code accepte déjà.
@@ -55,7 +57,7 @@ Relevé le 24 décembre 2026 dans un projet jetable, hors du dépôt : `rusqlite
 
 - Reconnaître les profils au nom de leurs dossiers (`Default`, `Profile 1`…), sans lire aucun fichier du profil : écarté au profit de la liste officielle, plus fidèle, malgré la lecture de fichiers personnels.
 - Suivre aussi les chemins absolus de `profiles.ini` : écarté, un fichier modifiable déciderait où Zaki déplace des fichiers. Le cache d'un tel profil est en plus dans le profil lui-même.
-- `profiles.ini` seul, sans SQLite : écarté, il ne désigne que le profil principal d'un groupe du nouveau sélecteur (lu dans le code de Firefox, à confirmer par un essai).
+- `profiles.ini` seul, sans SQLite : écarté, il ne désigne que le profil principal d'un groupe du nouveau sélecteur (lu dans le code de Firefox, pas encore confirmé par un essai).
 - Le SQLite de Windows (`winsqlite3.dll`) : écarté, il demanderait du code `unsafe` de plus, et sa version change avec Windows.
 
 ## Conséquences
