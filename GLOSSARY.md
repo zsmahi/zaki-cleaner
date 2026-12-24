@@ -135,7 +135,7 @@ Plan de nettoyage confirmé par l'utilisateur, avec le mot « oui » en ligne de
 _À éviter_ : plan validé, ordre de nettoyage
 
 **Abandon** :
-Toute réponse autre que le mot exact attendu, ou que la demande de la liste, à la confirmation d'un plan de nettoyage ou d'un plan de purge ; dans l'interface, « Annuler », Échap ou la fermeture. Rien n'est touché.
+Toute réponse autre que le mot exact attendu, ou que la demande de la liste, à la confirmation d'un plan de nettoyage ou d'un plan de purge ; dans l'interface, quitter l'écran de confirmation d'un nettoyage, ou « Annuler », Échap et la fermeture pour une suppression. Rien n'est touché.
 _À éviter_ : annulation, refus (réservé à un plan ou une racine refusés)
 
 **Exécution** :

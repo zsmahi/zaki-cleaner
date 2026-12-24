@@ -1,6 +1,6 @@
 # L'interface est une page locale sans pouvoir
 
-L'interface est une application Tauri dont la page, embarquée dans le programme, ne peut rien faire elle-même. Elle reçoit des textes et des nombres à afficher, et n'envoie que des choix : règles cochées et identifiants à usage unique. Tout le reste est fait en Rust, par les mêmes cas d'usage que la ligne de commande.
+L'interface est une application Tauri dont la page, embarquée dans le programme, ne peut rien faire elle-même. Elle reçoit des textes et des nombres à afficher, et n'envoie que des choix : règles cochées, plans désignés par un identifiant à usage unique, et mises de côté désignées par leur numéro, accepté seulement si Rust l'a déjà montré à la page. Tout le reste est fait en Rust, par les mêmes cas d'usage que la ligne de commande.
 
 - La page n'a accès ni aux fichiers, ni au réseau, ni à un programme. Aucune commande de Tauri ne lui est ouverte, seulement les nôtres. Seule exception, codée dans Tauri : la lecture des réponses que Rust lui a déjà adressées.
 - Sa politique de contenu n'autorise que ses propres fichiers et le canal vers Rust. La fenêtre refuse toute navigation hors de la page.

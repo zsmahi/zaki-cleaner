@@ -34,7 +34,7 @@ const ICONS = {
 document.documentElement.classList.toggle("no-icons", !navigator.userAgent.includes("Windows"));
 
 function text(element, value) {
-  element.textContent = value ?? "";
+  element.textContent = value || ""; // ni « 0 » ni « false » : une description lirait le texte caché
   element.hidden = !value;
 }
 
@@ -109,10 +109,17 @@ function held({ aside, attention, alerts, message }) {
   text($("kept-size"), aside?.size);
   $("kept").hidden = !aside;
   $("empty").hidden = Boolean(aside || attention || message);
+  // Les boutons sont redessinés : la sélection revient au même, sinon au titre.
+  const old = $("held-rows").contains(document.activeElement) && document.activeElement;
   $("held-rows").replaceChildren(...(aside?.rows ?? []).map(heldRow));
+  if (!old) return;
+  const row = old.getAttribute("aria-describedby");
+  const same = (button) => !button.hidden && button.className === old.className && button.getAttribute("aria-describedby") === row;
+  ([...$("held-rows").querySelectorAll("button")].find(same) ?? $("aside").querySelector("h1")).focus();
 }
 
 function warn({ attention, alerts }) {
+  if (attention === undefined) return; // aucune réponse : les problèmes connus restent
   for (const alert of document.querySelectorAll(".attention")) alert.hidden = !attention;
   list($("alerts"), alerts ?? []);
 }
@@ -214,6 +221,12 @@ async function listDeletion() {
   $("deletion-all").scrollIntoView({ block: "start" });
 }
 
+function abandonDeletion() {
+  if (deleting === null) return;
+  invoke("abandon", { id: deleting });
+  deleting = null;
+}
+
 /** Le bouton de la boîte : le seul chemin vers une suppression. */
 async function deleteForever() {
   const id = deleting;
@@ -262,7 +275,11 @@ function refuse(title, { message, details }) {
 /** Fige les cartes cochées et montre ce qui sera déplacé. Rien ne bouge encore. */
 async function confirm() {
   $("go").disabled = true;
-  const plan = await invoke("freeze", { rules: checked() });
+  const plan = await invoke("freeze", { rules: checked() }).catch(() => ({
+    state: "refused",
+    message: "La liste n’a pas pu être préparée. Aucun fichier n’a été touché.",
+    details: [],
+  }));
   $("go").disabled = false;
   // Une autre entrée a été choisie entre-temps : rien n'est confirmé.
   if (here !== "cleaning" || $("exam").hidden) {
@@ -532,12 +549,16 @@ $("next").addEventListener("click", more);
 $("deletion-next").addEventListener("click", more);
 $("deletion-see").addEventListener("click", listDeletion);
 $("delete").addEventListener("click", deleteForever);
-$("keep").addEventListener("click", () => $("deletion").close());
 // Annuler, Échap ou toute autre fermeture : abandon, sauf après « Supprimer définitivement ».
+// Dès le geste : `close` peut arriver une demi-seconde plus tard, et la quarantaine resterait
+// tenue ; la boîte suivante est alors peut-être déjà ouverte, et ce n'est pas elle qu'il ferme.
+$("keep").addEventListener("click", () => {
+  abandonDeletion();
+  $("deletion").close();
+});
+$("deletion").addEventListener("cancel", abandonDeletion);
 $("deletion").addEventListener("close", () => {
-  if (deleting === null) return;
-  invoke("abandon", { id: deleting });
-  deleting = null;
+  if (!$("deletion").open) abandonDeletion();
 });
 $("back").addEventListener("click", () => {
   show(place[here]);
@@ -555,7 +576,8 @@ $("cancel").addEventListener("click", () => {
 $("move").addEventListener("click", setAside);
 $("reload").addEventListener("click", async () => {
   await refresh();
-  if (here === "aside" && $("reload").hidden) show("aside"); // le bouton caché perd la sélection
+  // Le bouton caché perd la sélection. Une opération a pu commencer entre-temps.
+  if (!$("aside").hidden && $("reload").hidden) show("aside");
 });
 $("finish").addEventListener("click", () => {
   place[here] = here === "aside" ? "aside" : "home";

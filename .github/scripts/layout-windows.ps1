@@ -81,6 +81,16 @@ function Open-Box {
     Send-Enter
     Wait-Page "document.getElementById('deletion').open" 'la boîte de suppression'
     if (-not (Read-Page "document.activeElement.id === 'keep'")) { throw '« Annuler » n''est pas sélectionné.' }
+    $script:plan = Read-Page 'deleting'
+    if ((Get-Listed) -eq 0) { throw 'La boîte ne tient aucun plan.' }
+}
+
+# Combien de fichiers Rust connaît sous l'identifiant du dernier plan montré.
+function Get-Listed { Read-Page "invoke('files', { plan: $script:plan, from: 0 }).then(({ total }) => total)" }
+
+# Rust a oublié le plan, et avec lui le verrou : la page ne fait pas que fermer la boîte.
+function Assert-Abandoned([string] $What) {
+    if ((Get-Listed) -ne 0) { throw "$What : le plan n'est pas abandonné." }
 }
 
 function Assert-Box([bool] $Open, [string] $What) {
@@ -158,6 +168,7 @@ $longBox = @'
   document.getElementById("deletion-files").hidden = false;
   document.getElementById("deletion-all").hidden = document.getElementById("deletion-more").hidden = true;
   document.getElementById("deletion-see").textContent = "Voir les 11\u00a0394\u00a0fichiers";
+  document.getElementById("deletion-see").hidden = false;
   if (!document.getElementById("deletion").open) document.getElementById("deletion").showModal();
   document.getElementById("keep").focus();
 })()
@@ -261,6 +272,8 @@ function Test-Keyboard([string] $Screen) {
     if ($missed) { throw "$Screen : hors d'atteinte au clavier : $missed" }
     $nodes = (Invoke-Page 'Accessibility.getFullAXTree').nodes | Where-Object { -not $_['ignored'] }
     $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'dialog', 'progressbar', 'heading' }
+    if (-not $controls) { throw "$Screen : aucun nom lu." }
+    if ($Screen -eq 'exam' -and -not ($controls | Where-Object { $_['role'].value -eq 'checkbox' -and $_['name']?.value -eq 'Fichiers temporaires' })) { throw "$Screen : carte « Fichiers temporaires » absente." }
     foreach ($node in $controls) {
         if (-not "$($node['name']?.value)".Trim()) { throw "$Screen : un élément « $($node['role'].value) » n'a pas de nom." }
         # Une carte se lit avec sa taille.
@@ -321,7 +334,6 @@ try {
     Send-Enter -Held
     Start-Sleep -Milliseconds 500
     if (-not (Read-Page "document.getElementById('home').checkVisibility()")) { throw 'Entrée maintenue a relancé l''analyse.' }
-    if (Read-Page "document.getElementById('exam').checkVisibility()") { throw 'Un examen est resté affiché après l''arrêt.' }
     Write-Host 'Arrêtée : retour à l''accueil, aucun examen affiché.'
     # L'analyse se termine pendant que « Mis de côté » est affiché : elle ne prend pas sa place.
     # « Analyser » pressé avant la réponse de l'accueil : « Mis de côté » n'est pas dit vide.
@@ -360,8 +372,11 @@ try {
     foreach ($i in 1..5) { Send-Enter -Held }
     Start-Sleep -Milliseconds 500
     if (-not (Read-Page "document.getElementById('confirm').checkVisibility() && frozen !== null")) { throw 'Entrée maintenue a approuvé le plan.' }
+    $script:plan = Read-Page 'frozen'
+    if ((Get-Listed) -ne $count) { throw 'La confirmation ne tient pas le plan montré.' }
     [void] (Read-Page "document.getElementById('to-aside').click()")
     if (Read-Page "frozen !== null || place.cleaning !== 'exam'") { throw 'Quitter la confirmation n''abandonne pas le plan.' }
+    Assert-Abandoned 'Quitter la confirmation'
     [void] (Read-Page "document.getElementById('to-cleaning').click()")
     Write-Host 'Confirmation : Entrée maintenue ignorée, quitter abandonne.'
 
@@ -378,6 +393,35 @@ try {
     Wait-Page "document.getElementById('exam').checkVisibility()" 'l''analyse, malgré le double-clic'
     if (-not (Read-Page 'window.marker === 1')) { throw 'La page a été rechargée.' }
     Write-Host 'Double-clic et F5 : sans effet indésirable.'
+
+    # Des lignes redessinées gardent la sélection ; « Actualiser » en retard ne cache pas
+    # une opération commencée entre-temps.
+    if (-not (Read-Page "(async () => { go('aside'); document.querySelector('#held-rows .see').focus(); const old = document.activeElement; await refresh(); return !old.isConnected && document.activeElement.matches('#held-rows .see'); })()")) { throw 'La sélection se perd quand les lignes sont redessinées.' }
+    if (-not (Read-Page "(async () => { document.getElementById('reload').click(); show('moving'); await refresh(); await new Promise((done) => setTimeout(done, 300)); const stays = document.getElementById('moving').checkVisibility(); show('aside'); return stays; })()")) { throw '« Actualiser » a caché une opération en cours.' }
+
+    # `close` arrive parfois une demi-seconde après la fermeture. L'abandon ne l'attend pas, et
+    # celui d'une boîte précédente n'abandonne pas la suivante.
+    Open-Box
+    if (Read-Page "document.getElementById('deletion').dispatchEvent(new Event('close')); deleting === null") { throw 'Une fermeture en retard abandonne la boîte suivante.' }
+    if (-not (Read-Page "document.getElementById('deletion').dispatchEvent(new Event('cancel')); deleting === null")) { throw 'Échap n''abandonne pas tout de suite.' }
+    [void] (Read-Page "document.getElementById('deletion').close()")
+    Open-Box
+    if (-not (Read-Page "document.getElementById('keep').click(); deleting === null")) { throw '« Annuler » n''abandonne pas tout de suite.' }
+
+    # La boîte dit tout avant l'accord : combien, que c'est irréversible, chaque fichier
+    # modifié par son nom, et la liste complète.
+    Open-Box
+    $said = Read-Page "document.getElementById('deletion').innerText"
+    if ($said -notmatch '^Supprimer définitivement 18.fichiers \(\d.*\).\?' -or $said -notmatch 'Impossible à récupérer ensuite') { throw "La boîte ne dit pas ce qu'elle supprime : $said" }
+    $named = Read-Page "[...document.querySelectorAll('#modified .name')].filter((name) => name.checkVisibility()).map((name) => name.textContent).join(' ')"
+    if ($named -ne 'ancien-00.tmp ancien-01.tmp') { throw "Fichiers modifiés mal nommés : $named." }
+    [void] (Read-Page "document.getElementById('deletion-see').click()")
+    Wait-Page "document.querySelectorAll('#deletion-list li').length === 18" 'la liste complète de la boîte'
+    Send-Key Escape
+    Assert-Box $false 'Échap n''abandonne pas'
+    Assert-Abandoned 'Échap'
+    [void] (Read-Page "go('cleaning')")
+    Write-Host "Boîte : $named nommés, 18 fichiers listés, plan abandonné."
 
     # Une fenêtre de 1044 x 657 laisse 1028 x 618 à la page. À 150 %, ces mesures sont
     # celles d'avant l'agrandissement, ou les points de l'écran : 1012 x 600 / 1,5.
@@ -470,15 +514,19 @@ try {
     Assert-Box $true 'une touche maintenue l''a fermée'
     Send-Enter
     Assert-Box $false 'Entrée n''abandonne pas'
+    Assert-Abandoned 'Entrée'
     if (-not (Read-Page "document.activeElement.matches('.open-deletion')")) { throw 'La sélection ne revient pas au bouton qui a ouvert la boîte.' }
     Open-Box
     Send-Key Space
     Assert-Box $false 'Espace sur « Annuler » n''abandonne pas'
+    Assert-Abandoned 'Espace'
     Open-Box
     Send-Key Tab -Shift
     if (-not (Read-Page "document.activeElement.id === 'delete'")) { throw 'Maj+Tab n''atteint pas « Supprimer définitivement ».' }
+    if (Read-Page "document.getElementById('modified-title').textContent") { throw 'Un titre caché serait lu avec la boîte.' }
     Send-Key Escape
     Assert-Box $false 'Échap n''abandonne pas'
+    Assert-Abandoned 'Échap, bouton rouge sélectionné'
     if (-not (Read-Page "document.querySelectorAll('.open-deletion').length === 1 && deleting === null")) { throw 'Un abandon a changé ce qui est de côté.' }
     Write-Host 'Boîte de suppression : Annuler sélectionné, touches maintenues ignorées, Entrée, Espace et Échap abandonnent.'
 

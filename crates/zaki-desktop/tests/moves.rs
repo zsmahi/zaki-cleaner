@@ -97,18 +97,23 @@ impl FileSystem for Many {
     }
 }
 
-#[test]
-fn eleven_thousand_files_are_all_listed_once() {
-    let data = tempfile::tempdir().unwrap();
-    let env = world::create(data.path(), 1024).unwrap();
+/// Un fichier assez vieux pour être proposé.
+fn candidate(env: &DemoEnvironment) -> Candidate {
     let mut model = None;
     StdFileSystem.visit(&env.temp, &mut |entry| {
-        // Un fichier assez vieux pour être proposé.
         let old = |c: &Candidate| c.path.ends_with("mise-a-jour.log");
         model = model.take().or(entry.and_then(Result::ok).filter(old));
         std::ops::ControlFlow::Continue(())
     });
-    let bench = support::open_with(data, Desk(env, Many(11_000, model.unwrap())), None);
+    model.unwrap()
+}
+
+#[test]
+fn eleven_thousand_files_are_all_listed_once() {
+    let data = tempfile::tempdir().unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    let model = candidate(&env);
+    let bench = support::open_with(data, Desk(env, Many(11_000, model)), None);
     bench.call("analyse", json!({})).unwrap();
     let all = every(&bench, json!({ "rules": ["temp.user"] }));
     assert_eq!(all.len(), 11_000);
@@ -138,6 +143,9 @@ fn what_was_shown_is_what_is_moved() {
         format!("{}\u{a0}fichiers mis de côté", listed.len())
     );
     assert_eq!(report["others"], 0);
+    // L'examen ne vaut plus : ses fichiers ne sont plus là.
+    let again = bench.call("freeze", json!({ "rules": ["temp.user"] }));
+    assert_eq!(again.unwrap()["state"], "refused");
     let after = in_quarantine(&env);
     let moved: BTreeSet<String> = after.difference(&before).cloned().collect();
     assert_eq!(moved, listed.iter().cloned().collect());
@@ -427,8 +435,17 @@ fn the_window_stays_open_during_an_operation() {
         (&moved["closing"], &moved["done"]),
         (&json!(true), &json!(0))
     );
+    // Une seconde opération est refusée avant même de regarder ce qu'elle demande.
+    let second = bench.call("restore", json!({ "id": "autre" })).unwrap();
+    let message = second["message"].as_str().unwrap();
+    assert!(message.contains("déjà en cours"), "{second}");
     go.send(()).unwrap();
     assert_eq!(moving.join().unwrap()["problem"], false);
+    let moved = bench.call("moved", json!({})).unwrap();
+    assert_eq!(
+        (&moved["done"], &moved["total"]),
+        (&plan["count"], &plan["count"])
+    );
     assert!(bench.may_close());
     // Fermée : plus rien ne commence.
     let late = bench
@@ -549,6 +566,7 @@ fn a_deletion_is_approved_once_and_only_if_it_is_the_one_shown() {
     // Remplacée par une seconde boîte.
     let first = boxed(&bench, &aside);
     let second = boxed(&bench, &aside);
+    assert!(every(&bench, json!({ "plan": first["id"] })).is_empty());
     refused(&first["id"]);
     // Abandonnée ; l'abandon d'une autre ne l'aurait pas touchée.
     bench.call("abandon", json!({ "id": first["id"] })).unwrap();
@@ -654,4 +672,147 @@ fn nothing_to_delete_says_why() {
     assert!(details.contains("ancien-00.tmp") && details.contains("Introuvable"));
     assert!(details.contains("pas le fichier mis de côté"), "{details}");
     assert!(free(&env));
+}
+
+/// Une mise de côté réelle, mais que la page n'a pas encore reçue : ni rendue ni supprimée.
+#[test]
+fn an_execution_never_shown_is_refused() {
+    let (bench, env) = bench();
+    let listing = list(&env, &FsQuarantine).unwrap();
+    let id = json!({ "id": listing.executions[0].name });
+    let before = in_quarantine(&env);
+    for command in ["restore", "prepare_deletion"] {
+        let answer = bench.call(command, id.clone()).unwrap();
+        assert_eq!(answer["state"], "refused", "{command} : {answer}");
+        assert!(free(&env));
+        assert_eq!(in_quarantine(&env), before);
+    }
+}
+
+/// Une analyse demandée pendant que la boîte est ouverte l'abandonne.
+#[test]
+fn an_analysis_abandons_the_box() {
+    let (bench, env) = bench();
+    let (aside, files) = old_aside(&bench, &env);
+    let shown = boxed(&bench, &aside);
+    let exam = bench.call("analyse", json!({})).unwrap();
+    assert_eq!(exam["state"], "exam", "{exam}");
+    let late = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(late["state"], "refused", "{late}");
+    assert!(files.iter().all(|file| file.exists()));
+}
+
+/// Une lecture arrivée pendant que la boîte est ouverte ne fait rien oublier.
+#[test]
+fn a_late_reading_forgets_nothing() {
+    let (bench, env) = bench();
+    let (aside, _) = old_aside(&bench, &env);
+    let shown = boxed(&bench, &aside);
+    let late = bench.call("home", json!({})).unwrap();
+    assert!(late["message"].is_string(), "{late}");
+    bench.call("abandon", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(every(&bench, json!({ "kept": aside })).len(), 18);
+    boxed(&bench, &aside);
+}
+
+/// Un fichier perdu n'est signalé qu'une fois : même quand la commande qui l'a vu est refusée.
+#[test]
+fn a_problem_seen_by_a_refused_command_is_kept() {
+    for command in ["restore", "prepare_deletion"] {
+        let (bench, env) = bench();
+        let plan = frozen(&bench, &["temp.user"]);
+        bench
+            .call("set_aside", json!({ "id": plan["id"] }))
+            .unwrap();
+        let old = bench.call("home", json!({})).unwrap()["aside"]["rows"][1]["id"].take();
+        let mut executions = list(&env, &FsQuarantine).unwrap().executions;
+        executions.sort_by_key(|execution| old == execution.name);
+        let journal = |folder: &Path| {
+            let entries = std::fs::read_dir(folder).unwrap();
+            let mut paths = entries.map(|entry| entry.unwrap().path());
+            paths.find(|path| path.is_file()).unwrap()
+        };
+        // Un arrêt brutal pendant le dernier déplacement, et son fichier perdu.
+        let cut = journal(&executions[0].folder);
+        let text = std::fs::read_to_string(&cut).unwrap();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        std::fs::write(&cut, lines[..lines.len() - 2].concat()).unwrap();
+        let last = executions[0].elements.as_ref().unwrap().last().unwrap();
+        std::fs::remove_file(&last.in_quarantine).unwrap();
+        // L'autre mise de côté, illisible : la commande est refusée.
+        std::fs::write(journal(&executions[1].folder), "illisible\n".repeat(20)).unwrap();
+        let answer = bench.call(command, json!({ "id": old })).unwrap();
+        assert_eq!(answer["state"], "refused", "{answer}");
+        let home = bench.call("home", json!({})).unwrap();
+        let lost = shown(&last.state.planned.origin);
+        assert!(home["alerts"].to_string().contains("introuvable"), "{home}");
+        let alerts = home["alerts"].as_array().unwrap();
+        assert!(
+            alerts.iter().any(|a| a.as_str().unwrap().contains(&lost)),
+            "{command} : {home}"
+        );
+    }
+}
+
+/// Un parcours sans fin, tant que personne ne l'arrête.
+struct Endless(SyncSender<()>, Candidate);
+
+impl FileSystem for Endless {
+    fn visit(&self, root: &Path, visitor: Visitor) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while root.ends_with("Temp") && std::time::Instant::now() < end {
+            if visitor(Some(Ok(self.1.clone()))).is_break() {
+                return;
+            }
+            let _ = self.0.try_send(());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+/// Ouvrir la boîte arrête l'analyse en cours, qui aurait besoin de la quarantaine.
+#[test]
+fn opening_the_box_stops_a_running_analysis() {
+    let data = tempfile::tempdir().unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    let (started, running) = sync_channel(1);
+    let engine = Desk(env.clone(), Endless(started, candidate(&env)));
+    let bench = support::open_with(data, engine, None);
+    let (aside, _) = old_aside(&bench, &env);
+    let window = bench.window.clone();
+    let analysis =
+        std::thread::spawn(move || support::call(&window, "analyse", json!({})).unwrap());
+    running.recv().unwrap();
+    boxed(&bench, &aside);
+    assert_eq!(analysis.join().unwrap()["state"], "stopped");
+}
+
+/// Une panique au milieu d'une opération est dite à la page, et ne bloque pas la suite.
+#[test]
+fn a_panic_is_answered() {
+    let data = tempfile::tempdir().unwrap();
+    let env = world::create(data.path(), 1024).unwrap();
+    let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (reached, _at_first) = sync_channel(1);
+    let (go, wait) = sync_channel(1);
+    drop(go); // l'attente panique
+    let broken = Paused {
+        env: env.clone(),
+        armed: armed.clone(),
+        reached,
+        go: Mutex::new(wait),
+    };
+    let bench = support::open_with(data, Desk(broken, StdFileSystem), None);
+    let plan = frozen(&bench, &["temp.user"]);
+    armed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let window = bench.window.clone();
+    let (answer, answered) = sync_channel(1);
+    std::thread::spawn(move || {
+        let args = json!({ "id": plan["id"] });
+        answer.send(support::call(&window, "set_aside", args))
+    });
+    let answer = answered.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(matches!(answer, Ok(Err(_))), "{answer:?}");
+    assert!(free(&env));
+    frozen(&bench, &["temp.user"]);
 }

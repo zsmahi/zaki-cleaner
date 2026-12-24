@@ -105,7 +105,7 @@ Chiffres à largeur fixe (`tabular-nums`). Espace insécable dans « 1,7 Go », 
 
 Icône, nom, une phrase, taille puis case du système à droite. Toute la carte coche la case ; la phrase lui est rattachée pour les lecteurs d'écran.
 
-- **Indisponible** : case inactive, triangle, raison, action pour réessayer, taille en texte secondaire.
+- **Indisponible** : case inactive, triangle, raison. Sans taille : son dossier n'a pas été analysé. « Analyser à nouveau » réessaie.
 - **Irréversible** : groupe à part, « À supprimer définitivement », phrase en rouge et en gras.
 
 ### Boutons et liens
@@ -167,7 +167,7 @@ Ne jamais promettre ce que le moteur ne garantit pas. Exemple : un dossier tempo
 - Tout s'atteint avec Tab, et le contour de sélection se voit toujours.
 - Le texte à 200 % de Windows agrandit toute la page. Sous 360 px de haut, l'écran défile en entier, et à la plus petite taille toute la page ; les deux boutons de la boîte de suppression restent en vue.
 - Le Narrateur lit une carte avec sa taille, sa phrase et son avertissement, et la boîte avec tout ce qu'elle annonce.
-- `layout-windows.ps1` vérifie tout cela sur chaque écran.
+- `layout-windows.ps1` vérifie sur chaque écran que tout s'atteint avec Tab, que rien n'est coupé, et que chaque élément a un nom. Le contour de sélection et la lecture du Narrateur se vérifient à la main.
 
 ## Mouvement
 

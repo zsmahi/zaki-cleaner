@@ -35,8 +35,14 @@ pub trait Engine: Send + Sync {
     fn rows(&self, plan: &CleaningPlan) -> Vec<Value>;
     /// Met de côté un plan que l'utilisateur vient d'approuver.
     fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
-    /// Remet en place les fichiers d'une mise de côté.
-    fn restore(&self, execution: &str, progress: Progress) -> Result<Report, Refusal>;
+    /// Remet en place les fichiers d'une mise de côté. Ajoute à `found` les problèmes vus,
+    /// même en cas de refus.
+    fn restore(
+        &self,
+        execution: &str,
+        found: &mut Vec<String>,
+        progress: Progress,
+    ) -> Result<Report, Refusal>;
     /// Fige ce qu'une mise de côté contient, sous le verrou. Rien n'est détruit. Ajoute à
     /// `found` les problèmes vus, même en cas de refus.
     fn prepare_deletion(
@@ -169,7 +175,15 @@ where
         ))
     }
 
-    fn restore(&self, execution: &str, progress: Progress) -> Result<Report, Refusal> {
+    fn restore(
+        &self,
+        execution: &str,
+        found: &mut Vec<String>,
+        progress: Progress,
+    ) -> Result<Report, Refusal> {
+        // Lue d'abord : un refus ne dirait rien des problèmes que la réconciliation vient
+        // de voir, et elle ne les signale qu'une fois.
+        found.extend(self.aside()?.alerts);
         let done = restore(execution, None, &self.0, &FsQuarantine, progress)
             .map_err(|refused| Refusal::from(&refused))?;
         let mut count = 0;
@@ -204,6 +218,7 @@ where
         execution: &str,
         found: &mut Vec<String>,
     ) -> Result<Deletion, Refusal> {
+        found.extend(self.aside()?.alerts); // comme `restore`
         let prepared = prepare_purge(execution, None, &self.0, &FsQuarantine)
             .map_err(|refused| Refusal::from(&refused))?;
         found.extend(self.alerts(&prepared.reconciled));
@@ -256,7 +271,6 @@ impl<E: Environment + Processes + Send + Sync, F: FileSystem + Send + Sync> Desk
             refusal.details = details(&report.issues);
             return Err(refusal);
         }
-        let aside = self.aside()?;
         let volume =
             quarantine_volume(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
         let prepared = prepare(report, volume)
@@ -299,7 +313,8 @@ impl<E: Environment + Processes + Send + Sync, F: FileSystem + Send + Sync> Desk
             view,
             planned,
             tallies,
-            aside,
+            // En dernier : un refus après elle perdrait les problèmes qu'elle a vus.
+            aside: self.aside()?,
             frozen: None,
         })
     }

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -96,12 +97,16 @@ impl Session {
         // Hors du verrou : un disque réseau qui tarde ne retient pas l'analyse.
         let disk = self.engine.disk();
         let _working = lock(&self.working);
-        let (aside, message) = match self.engine.aside() {
-            Ok(aside) => (aside, None),
-            Err(refusal) => (Aside::default(), Some(refusal.text())),
-        };
-        let mut view = json!({ "message": message, "disk": disk });
-        self.show_aside(aside, &mut view);
+        let mut view = json!({ "message": null, "disk": disk });
+        match self.engine.aside() {
+            Ok(aside) => self.show_aside(aside, &mut view),
+            // Ce que la page montre déjà reste connu : la quarantaine est peut-être tenue
+            // par notre propre boîte.
+            Err(refusal) => {
+                view["message"] = refusal.text().into();
+                self.show_alerts(&mut view);
+            }
+        }
         view
     }
 
@@ -329,10 +334,13 @@ impl Session {
 
     /// `id` : une mise de côté montrée.
     fn restore(&self, id: &str) -> Value {
-        self.operate(
+        let mut found = Vec::new();
+        let view = self.operate(
             || self.known(id),
-            |id, progress| self.engine.restore(id, progress),
-        )
+            |id, progress| self.engine.restore(id, &mut found, progress),
+        );
+        self.warn(found);
+        view
     }
 
     fn set_aside(&self, id: u64) -> Value {
@@ -419,16 +427,22 @@ fn of_plan(finding: &Finding) -> Shown<'_> {
     }
 }
 
-/// Hors du fil de la fenêtre.
-#[tauri::command(async)]
-pub fn home(session: State<'_, Session>) -> Value {
-    session.home()
+/// Une panique ne répondrait rien, et la page attendrait sans fin : elle est dite.
+fn answered(work: impl FnOnce() -> Value) -> Result<Value, &'static str> {
+    // Les verrous survivent à une panique (`lock`), et l'opération rend la main (`Busy`).
+    catch_unwind(AssertUnwindSafe(work)).map_err(|_| "interrompu")
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn analyse(session: State<'_, Session>) -> Value {
-    session.analyse()
+pub fn home(session: State<'_, Session>) -> Result<Value, &'static str> {
+    answered(|| session.home())
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn analyse(session: State<'_, Session>) -> Result<Value, &'static str> {
+    answered(|| session.analyse())
 }
 
 #[tauri::command]
@@ -469,8 +483,8 @@ pub fn files(
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn freeze(session: State<'_, Session>, rules: Vec<String>) -> Value {
-    session.freeze(&rules)
+pub fn freeze(session: State<'_, Session>, rules: Vec<String>) -> Result<Value, &'static str> {
+    answered(|| session.freeze(&rules))
 }
 
 #[tauri::command]
@@ -481,26 +495,26 @@ pub fn abandon(session: State<'_, Session>, id: u64) {
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn set_aside(session: State<'_, Session>, id: u64) -> Value {
-    session.set_aside(id)
+pub fn set_aside(session: State<'_, Session>, id: u64) -> Result<Value, &'static str> {
+    answered(|| session.set_aside(id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn restore(session: State<'_, Session>, id: String) -> Value {
-    session.restore(&id)
+pub fn restore(session: State<'_, Session>, id: String) -> Result<Value, &'static str> {
+    answered(|| session.restore(&id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn prepare_deletion(session: State<'_, Session>, id: String) -> Value {
-    session.prepare_deletion(&id)
+pub fn prepare_deletion(session: State<'_, Session>, id: String) -> Result<Value, &'static str> {
+    answered(|| session.prepare_deletion(&id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
-pub fn delete(session: State<'_, Session>, id: u64) -> Value {
-    session.delete(id)
+pub fn delete(session: State<'_, Session>, id: u64) -> Result<Value, &'static str> {
+    answered(|| session.delete(id))
 }
 
 /// Où en est l'opération.

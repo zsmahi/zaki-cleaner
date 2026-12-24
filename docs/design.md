@@ -340,7 +340,7 @@ La CI reste obligatoire sur les trois OS dans toutes les versions.
 
 **Open source (proposition)** : licence Apache-2.0 et règles rédigées indépendamment, avec leur source notée, sans copier le code ni les définitions de BleachBit, sous GPL. Chaque nouvelle règle passe par une revue et un test.
 
-**Laissé à l’implémentation** : framework front, format exact du journal (ses exigences sont fixées plus haut), durée de quarantaine.
+**Laissé à l’implémentation** : format exact du journal (ses exigences sont fixées plus haut), durée de quarantaine.
 
 ## Annexe : dépendances de compilation
 

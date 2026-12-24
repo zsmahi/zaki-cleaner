@@ -57,6 +57,7 @@ jobs:
         shell: pwsh
         run: |
           cargo build -p zaki-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./.github/scripts/e2e-windows.ps1 -Zaki target/debug/zaki.exe
       # La vraie application, au clavier, sur le même runner jetable. Le pilote n'est installé qu'ici.
       - name: Essai de bout en bout de l'interface sur le runner Windows

@@ -105,7 +105,8 @@ impl Report {
             "size": size.filter(|_| done > 0),
             "problem": problem,
             "stopped": stopped.map(|reason| {
-                format!("Tout s'est arrêté : {}. La suite n'a pas été traitée.", visible(reason))
+                // Les fichiers pas traités, s'il y en a, sont dits dans les raisons.
+                format!("Tout s'est arrêté : {}.", visible(reason))
             }),
             "reasons": reasons(&others),
             "others": others.len(),
@@ -335,5 +336,26 @@ fn cause(failure: &Failure) -> Note {
             "Ce disque ne permet pas de les déplacer sans risque.",
         ),
         Failure::Io(detail) => Note::same(format!("Erreur du disque ({}).", visible(detail))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tout est traité, mais la fin n'a pas pu être notée : ce n'est pas une réussite, et
+    /// rien ne prétend qu'il reste des fichiers.
+    #[test]
+    fn a_stop_is_never_a_success() {
+        let verb = Verb {
+            one: "mis de côté",
+            many: "mis de côté",
+            incomplete: "Mise de côté incomplète",
+        };
+        let report = Report::new(&verb, 3, None, Vec::new(), Some("disque plein"), Vec::new());
+        assert_eq!(report.view["title"], "Mise de côté incomplète");
+        assert_eq!(report.view["problem"], true);
+        assert_eq!(report.view["done"], "3\u{a0}fichiers mis de côté");
+        assert_eq!(report.view["stopped"], "Tout s'est arrêté : disque plein.");
     }
 }
