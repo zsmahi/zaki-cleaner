@@ -4,6 +4,7 @@
 //! `cargo test --release -p zaki-infra --test scale -- --ignored --nocapture`
 //!
 //! Trois passages par taille, ou `ZAKI_SCALE_PASSES`. Compter plusieurs minutes par passage.
+//! `ZAKI_SCALE_FILES=50000` ne mesure que cette taille ; il faut alors environ 300 Mo libres.
 //!
 //! Elle affiche des temps et ne les juge pas : ils dépendent du disque. Elle vérifie que
 //! tout a été fait, et le nombre d'ajouts au journal, chacun synchronisé.
@@ -31,7 +32,20 @@ use zaki_infra::{
 mod support;
 use support::TestEnvironment;
 
-const SIZES: [usize; 2] = [1_100, 11_000];
+/// Où sont les fichiers fabriqués.
+#[derive(Clone, Copy)]
+enum Layout {
+    /// Deux niveaux de 256 dossiers, comme le cache de npm.
+    Tree,
+    /// Un seul dossier, comme le cache d'un navigateur.
+    Flat,
+}
+
+const SIZES: [(usize, Layout); 3] = [
+    (1_100, Layout::Tree),
+    (11_000, Layout::Tree),
+    (50_000, Layout::Flat),
+];
 const CONTENT: [u8; 1024] = [b'z'; 1024];
 
 /// Nombre d'appels et temps passé.
@@ -193,9 +207,9 @@ struct Bench {
 
 impl Bench {
     /// Dans le dernier des caches, celui dont la racine est la plus longue à retrouver :
-    /// `files` fichiers dans deux niveaux de 256 dossiers, comme le cache de npm. Leur
-    /// âge vient de l'horloge de l'essai, avancée de 30 jours.
-    fn new(files: usize) -> Self {
+    /// `files` fichiers, rangés selon `layout`. Leur âge vient de l'horloge de l'essai,
+    /// avancée de 30 jours.
+    fn new(files: usize, layout: Layout) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let base = fs::canonicalize(dir.path()).unwrap();
         let mut env = TestEnvironment::new(&base);
@@ -205,9 +219,12 @@ impl Bench {
             // Multiplicateur impair : répartit sans hasard, donc toujours pareil.
             let spread = u32::try_from(index).unwrap().wrapping_mul(2_654_435_761);
             let [first, second, ..] = spread.to_be_bytes();
-            let folder = root
-                .join(format!("{first:02x}"))
-                .join(format!("{second:02x}"));
+            let folder = match layout {
+                Layout::Tree => root
+                    .join(format!("{first:02x}"))
+                    .join(format!("{second:02x}")),
+                Layout::Flat => root.clone(),
+            };
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join(format!("{index:0>40}")), CONTENT).unwrap();
         }
@@ -343,13 +360,13 @@ impl Bench {
 
 /// Un passage complet : chaque suite de commandes dans son dossier neuf, pour qu'aucune
 /// ne relise l'historique d'une autre.
-fn pass(files: usize) -> (Vec<Sample>, u64) {
+fn pass(files: usize, layout: Layout) -> (Vec<Sample>, u64) {
     let (mut samples, journal_bytes) = {
-        let mut bench = Bench::new(files);
+        let mut bench = Bench::new(files, layout);
         let journal_bytes = bench.clean_then_restore();
         (bench.samples, journal_bytes)
     };
-    let mut bench = Bench::new(files);
+    let mut bench = Bench::new(files, layout);
     bench.reconcile_then_purge();
     samples.append(&mut bench.samples);
     (samples, journal_bytes)
@@ -364,9 +381,11 @@ fn median(mut values: Vec<f64>) -> f64 {
 #[test]
 fn every_command_handles_every_file() {
     let _guard = support::no_spawn();
-    let (samples, journal_bytes) = pass(40);
-    assert_eq!(samples.len(), 6);
-    assert!(journal_bytes > 0);
+    for layout in [Layout::Tree, Layout::Flat] {
+        let (samples, journal_bytes) = pass(40, layout);
+        assert_eq!(samples.len(), 6);
+        assert!(journal_bytes > 0);
+    }
 }
 
 #[test]
@@ -378,15 +397,21 @@ fn measure() {
     };
     // Impair : la médiane est un vrai passage.
     assert!(passes_asked % 2 == 1);
+    let mut sizes = SIZES.to_vec();
+    if let Ok(files) = std::env::var("ZAKI_SCALE_FILES") {
+        let files: usize = files.parse().unwrap();
+        sizes.retain(|size| size.0 == files);
+        assert!(!sizes.is_empty(), "taille inconnue : {files}");
+    }
     let _guard = support::no_spawn();
     println!(
         "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels) | racines s (appels)"
     );
-    for files in SIZES {
+    for (files, layout) in sizes {
         let mut passes = Vec::new();
         let mut journal_bytes = 0;
         for _ in 0..passes_asked {
-            let (samples, bytes) = pass(files);
+            let (samples, bytes) = pass(files, layout);
             journal_bytes = bytes;
             passes.push(samples);
         }
