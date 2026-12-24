@@ -1,0 +1,28 @@
+# Un cache de navigateur est un tout
+
+Les autres règles prennent des fichiers indépendants, âgés d'au moins 7 jours. Un cache de navigateur est un ensemble lié : sous Windows, le cache des pages de Chrome a un index, des fichiers de blocs et des fichiers séparés. En prendre une partie laisserait un index qui cite des fichiers absents. Il est donc pris en entier, navigateur fermé, et remis en entier ou pas du tout.
+
+- **Sans âge** : tous les fichiers du dossier de cache sont pris, même récents.
+- **Navigateur ouvert : écarté, sans option pour forcer.** Vérifié à l'analyse, puis après la confirmation, juste avant son premier fichier. Une liste de processus illisible vaut « ouvert ». Les autres règles continuent.
+- **L'index part en premier.** S'il ne peut pas être déplacé, rien d'autre n'est pris dans ce dossier. Sans index, Chrome repart d'un cache vide (lu dans le code de Chromium, à confirmer par un essai).
+- **Ouvert pendant le déplacement** : plus rien n'est pris chez lui, et ce qui est déjà en quarantaine y reste.
+- **Remise en place du dossier entier ou de rien** : navigateur fermé, index pas recréé, aucun élément déjà purgé. L'index est remis en dernier. Sinon, rien n'est déplacé et la raison est donnée.
+
+Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et noté au journal : « en entier » décrit ce qui est choisi, pas une opération sur un dossier. L'ADR 0004 ne change pas.
+
+## Considered Options
+
+- 7 jours par fichier, comme les autres règles : écarté, l'index et les blocs sont presque toujours récents et resteraient seuls.
+- Avertir sans refuser, comme pour npm : écarté, le nom d'un processus de navigateur est un bon signe que son cache sert, ce que `node.exe` n'est pas pour npm.
+- Renommer le dossier d'un seul coup : écarté, il emporterait des fichiers apparus après l'affichage, et mettrait en quarantaine un dossier que la purge ne sait pas détruire.
+- Remettre aussitôt en place après un arrêt : écarté, Zaki écrirait dans le cache d'un navigateur ouvert.
+- Remettre fichier par fichier, ou écarter le nouveau cache pour remettre l'ancien : écartés, l'un mélange deux caches, l'autre déplace des fichiers jamais montrés.
+
+## Conséquences
+
+- Un navigateur refait son cache dès qu'il est rouvert : la remise en place ne marche en général qu'avant. L'écran de confirmation le dit.
+- Entre deux vérifications, un navigateur peut démarrer sans être vu. L'index parti en premier limite l'effet.
+- Un fichier bloqué alors que le navigateur est fermé est un échec ordinaire : les autres continuent.
+- Un programme sans rapport qui porte le même nom, ou une version Beta, fait écarter le navigateur : erreur du côté sûr.
+- Les caches peuvent compter beaucoup de fichiers. Critère : 50 000 fichiers en 5 minutes au plus par commande, mesuré avant d'écrire les règles.
+- Des essais avec les six vrais navigateurs, sur le runner jetable de la CI, confirment tout cela. Un navigateur non prouvé n'est pas livré.

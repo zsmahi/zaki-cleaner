@@ -17,9 +17,21 @@ _En code_ : `Platform`
 _À éviter_ : OS cible, système
 
 **Racine** :
-Dossier où une règle cherche ses candidats, désigné par une variable d'une liste fermée (dossier temporaire de l'utilisateur, par exemple), jamais par un chemin libre.
+Dossier où une règle cherche ses candidats, désigné par une variable d'une liste fermée (dossier temporaire de l'utilisateur, par exemple), jamais par un chemin libre. Une règle de navigateur a une racine par profil et par dossier de cache.
 _En code_ : `RootVar`
 _À éviter_ : dossier cible, chemin de la règle
+
+**Cache de navigateur** :
+Copies de pages, d'images et de scripts compilés que le navigateur refait seul ; pris en entier, sans condition d'âge. Ne comprend jamais les données de site, qu'une application web peut garder pour marcher hors ligne.
+_À éviter_ : données de navigation, fichiers internet temporaires
+
+**Profil** :
+Espace d'un utilisateur dans un navigateur, avec son propre cache ; connu par la liste du navigateur, et accepté seulement à son emplacement fixe.
+_À éviter_ : compte, session, utilisateur
+
+**Navigateur ouvert** :
+Navigateur dont au moins un processus tourne, même sans fenêtre visible, ou dont on ne peut pas savoir s'il tourne ; sa règle est écartée.
+_À éviter_ : navigateur actif, navigateur en cours d'utilisation
 
 **Scan** :
 Parcours en lecture seule des racines, qui évalue chaque candidat sans rien modifier. Sous Windows, un fichier que les dates de son dossier disent trop récent est compté, mais écarté sans être lu.
@@ -66,7 +78,7 @@ _En code_ : `ScanIssue` ; `EvaluationIssue` pour un problème relevé en évalua
 _À éviter_ : erreur (sauf quand le scan s'arrête), avertissement
 
 **Règle écartée** :
-Règle non appliquée parce que son cache est absent, illisible, déplacé par une variable d'environnement, ou qu'un lien ou un fichier est à la place d'un de ses dossiers ; signalée, sans empêcher les autres règles.
+Règle non appliquée parce que son cache est absent, illisible, déplacé par une variable d'environnement, ou qu'un lien ou un fichier est à la place d'un de ses dossiers, ou parce que son navigateur est ouvert ou sa liste de profils illisible ; signalée, sans empêcher les autres règles.
 _En code_ : `SkippedRule`
 _À éviter_ : racine refusée (qui empêche tout plan), règle désactivée
 
@@ -159,7 +171,7 @@ Action impossible sur une cible inchangée : verrouillage, droits, autre volume,
 _À éviter_ : erreur (seul), action ignorée
 
 **Restauration** :
-Retour d'un élément en quarantaine à son chemin d'origine revalidé, sans jamais écraser.
+Retour d'un élément en quarantaine à son chemin d'origine revalidé, sans jamais écraser. Un cache de navigateur revient par dossier entier ou pas du tout.
 _À éviter_ : récupération, annulation
 
 **Taille mise en quarantaine** :

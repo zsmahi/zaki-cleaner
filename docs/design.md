@@ -46,7 +46,7 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 1. Le scan ne modifie rien.
 2. Un plan approuvé n’autorise que les actions approuvées sur les cibles examinées. L’identité est revérifiée à l’exécution ; une cible changée est ignorée. Windows permet de supprimer par le handle vérifié. Linux et macOS suppriment par nom : on opère depuis le descripteur du dossier parent, on renomme en zone d’attente, puis on revérifie avant de supprimer.
 3. Les liens symboliques et jonctions ne sont jamais suivis, ni pour parcourir, ni pour lire l’identité, la taille ou la date d’une cible.
-4. Les racines et les chemins protégés sont dans le code. Une racine résolue n’est acceptée que si elle figure dans la liste blanche de son OS, par égalité exacte des chemins canonisés, et si la liste noire ne la refuse pas. La liste noire des cibles ignore la casse et normalise les préfixes Windows (`\\?\C:` et `C:`). Contrôle au scan, puis à l’exécution sur la cible réelle.
+4. Les racines et les chemins protégés sont dans le code ; seule exception (v0.4), le nom d’un dossier de profil, lu dans la liste du navigateur puis contrôlé : un dossier direct de l’emplacement fixe, ni lien ni jonction (ADR 0009). Une racine résolue n’est acceptée que si elle figure dans la liste blanche de son OS, par égalité exacte des chemins canonisés, et si la liste noire ne la refuse pas. La liste noire des cibles ignore la casse et normalise les préfixes Windows (`\\?\C:` et `C:`). Contrôle au scan, puis à l’exécution sur la cible réelle.
 5. Caches régénérables : quarantaine puis purge, comme tout le reste (ADR 0006). Les fichiers temporaires ne sont pas des caches régénérables (pièces jointes ouvertes, sauvegardes automatiques) : quarantaine. L’espace n’est libéré qu’à sa purge, et l’interface le dit. En v0.2, la suppression n’est pas exécutable : un plan qui en contient une est refusé en entier ; cela reste vrai en v0.2.1, dont la seule destruction est la purge (voir Purge).
 6. Les règles à risque sont décochées par défaut.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
@@ -59,7 +59,7 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 
 **Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
-**Âge** : compté depuis la plus récente des dates de modification et de création (`ctime` sous Unix), pour qu’un fichier tout juste extrait d’une archive ne paraisse pas ancien.
+**Âge** : compté depuis la plus récente des dates de modification et de création (`ctime` sous Unix), pour qu’un fichier tout juste extrait d’une archive ne paraisse pas ancien. Un cache de navigateur (v0.4) est pris sans condition d’âge (ADR 0010).
 
 **Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées : une date dans le futur ou une cible protégée sous une racine acceptée produisent un problème, pas un silence. La version du schéma est indépendante de celle de l’application.
 
@@ -77,7 +77,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
 - En ligne de commande, seule la réponse exacte `oui` approuve ; dans l'interface, un bouton (voir Interface). `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; « oui » n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Aucune option ne saute la confirmation.
 - Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
-- Une règle peut nommer les programmes qui utilisent son cache (v0.2.2) : ceux qui tournent sont annoncés avant la question, avec leur nombre, sans refuser. Zaki lit le nom des processus, n'en ouvre et n'en arrête aucun ; une liste illisible est dite.
+- Une règle peut nommer les programmes qui utilisent son cache (v0.2.2) : ceux qui tournent sont annoncés avant la question, avec leur nombre, sans refuser. Zaki lit le nom des processus, n'en ouvre et n'en arrête aucun ; une liste illisible est dite. Un navigateur ouvert (v0.4) est écarté, pas seulement annoncé (voir Navigateurs).
 - Compte rendu (v0.2.2) : au-delà de 50 éléments, réussites et ignorés sont comptés par règle ; chaque échec, introuvable ou substitut est listé en entier. Une ligne d'avancement toutes les 5 secondes ; si elle ne peut pas être écrite, l'exécution continue.
 - Un scan qui a une racine refusée ne produit aucun plan. Un cache absent, déplacé par une variable d’environnement, ou atteint par un lien (v0.2.2) n’est pas une racine refusée : sa seule règle est écartée et signalée, et la liste blanche ne s’élargit pas.
 - Les constats situés sur un autre volume que la quarantaine n’entrent pas dans le plan : ils sont affichés à part, avec leurs chemins, « non pris en charge en v0.2 ».
@@ -111,6 +111,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 - Le chemin d’origine lu dans le journal est revalidé à chaque fois : sous une racine acceptée maintenant, hors des chemins protégés. Un journal ne fait jamais écrire dans un dossier protégé.
 - Le dossier parent est ouvert depuis la racine, composant par composant, sans suivre de lien ; sous Unix, chaque dossier sous la racine doit appartenir à l’utilisateur courant. Un dossier disparu est recréé sous la racine seulement, en 0700 sous Unix, et noté au journal. Unix : `openat` et `mkdirat` relatifs au dossier ouvert ; macOS : le chemin réel du parent est aussi contrôlé. Windows : chaque dossier de la descente est ouvert sans partage en suppression et gardé ouvert, ce qui empêche de renommer ou remplacer ses ancêtres ; une jonction est refusée ; le chemin réel du parent doit être le chemin attendu, sans tenir compte de la casse (v0.2.2 : un outil peut recréer `pip\cache` en `pip\Cache`).
 - Racine absente, remplacée par un lien, ou réglée ailleurs par une variable (v0.2.2) : rien n'est restauré, le dossier attendu et la cause sont nommés, code 3. Zaki ne recrée jamais une racine.
+- Un cache de navigateur (v0.4) est remis en entier ou pas du tout (voir Navigateurs).
 - La restauration prévue est notée au journal avec l’identité lue en quarantaine juste avant : après un arrêt, la réconciliation reconnaît à l’origine le fichier déplacé, même modifié. Si les dossiers ne se synchronisent pas après le déplacement, aucune issue n’est écrite et tout s’arrête : la réconciliation lira le disque.
 - Le déplacement se fait sans écrasement, relativement au dossier vérifié. Emplacement occupé (fichier, dossier, lien, autre casse) : échec explicite, l’élément reste en quarantaine.
 - La source en quarantaine doit être un fichier ordinaire ; si son identité diffère du journal, elle est restaurée et le rapport le signale.
@@ -218,6 +219,67 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 0 : tout ce qui devait l'être est purgé, même avec des éléments ignorés, ou il n'y a rien à purger ; un élément déjà purgé, nommé ou non, donne 0. 1 : refus (quarantaine invalide ou verrouillée, exécution inconnue, illisible ou non réconciliée, élément inconnu), ou plan qui n'a pas pu être affiché. 2 : usage. 3 : au moins un élément a échoué, est introuvable ou est un substitut conservé encore présent, un élément nommé n'est pas en quarantaine pour une autre raison qu'une purge (resté à sa place, restauré), la réconciliation a un problème, ou le journal n'a pas pu être écrit. 4 : abandon.
 
+## Navigateurs (v0.4)
+
+La v0.4 nettoie le cache de six navigateurs sous Windows, en version stable : Chrome, Edge, Firefox, Brave, Opera et Vivaldi. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+
+### Ce qui est pris
+
+| Navigateur | Emplacement fixe | Dossiers de cache, dans chaque profil |
+| --- | --- | --- |
+| Chrome | `<Local>\Google\Chrome\User Data` | `Cache`, `Code Cache` |
+| Edge | `<Local>\Microsoft\Edge\User Data` | `Cache`, `Code Cache` |
+| Brave | `<Local>\BraveSoftware\Brave-Browser\User Data` | `Cache`, `Code Cache` |
+| Vivaldi | `<Local>\Vivaldi\User Data` | `Cache`, `Code Cache` |
+| Opera | `<Local>\Opera Software\Opera Stable` (à confirmer) | `Cache`, `Code Cache` |
+| Firefox | `<Local>\Mozilla\Firefox\Profiles` | `cache2` |
+
+- La liste est fermée. Le Cache Storage des sites n'est pas un cache : il garde ce dont une application web se sert hors ligne. Les caches de la carte graphique, communs à tous les profils, sont laissés.
+- Tout le cache est pris, sans condition d'âge (ADR 0010). Le texte de la règle dit que les sites seront plus lents à la première visite.
+- Risque faible, carte cochée d'avance. `zaki clean` sans nom de règle prend aussi les navigateurs.
+- Les emplacements déduits de Chromium (Edge, Brave, Vivaldi) et celui d'Opera sont confirmés avant d'écrire leur règle.
+
+### Trouver les profils
+
+- Zaki lit la liste du navigateur, dont il ne prend que des noms de dossiers (ADR 0009). Navigateur ouvert : rien n'est lu.
+- Un profil rangé ailleurs, atteint par un lien, ou absent des listes est signalé, jamais touché.
+- Un cache déplacé par une option de lancement, un réglage ou une stratégie d'entreprise n'est pas cherché ; l'aide le dit. Le dossier par défaut contient alors au pire un ancien cache.
+
+### Navigateur ouvert
+
+- Reconnu au nom de son processus. Zaki n'ouvre et ne ferme aucun processus.
+- À l'analyse : sa règle est écartée, avec sa raison ; le code de sortie ne change pas, comme pour un cache absent. L'interface montre la carte « Indisponible », sans taille ni part du total : « Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, puis cliquez sur « Analyser à nouveau ». »
+- Après la confirmation, juste avant son premier fichier : rouvert, son cache reste en place et le rapport le dit.
+- Pendant le déplacement : les processus sont relus régulièrement, et dès qu'un fichier est bloqué. Navigateur vu ouvert : plus rien n'est pris chez lui, les autres règles continuent, code 3. La fréquence est fixée par une mesure.
+- L'index du cache part en premier ; s'il est bloqué, rien d'autre n'est pris dans ce dossier.
+
+### Remise en place
+
+- Le dossier de cache entier ou rien : navigateur fermé, index pas recréé, aucun élément déjà purgé. L'index est remis en dernier. Sinon, rien n'est déplacé dans ce dossier, la raison est donnée, code 3 ; les autres règles de l'exécution sont remises normalement.
+- Nommer seulement une partie d'un dossier de cache à `zaki restore` est refusé, code 1 : rien n'est touché.
+- Après une suppression partielle (`zaki purge` avec des numéros, ou une suppression interrompue ou en échec), la ligne de « Mis de côté » garde le nombre de fichiers et la place qui restent. « Supprimer définitivement… », ou `zaki purge <exécution>`, prend tout le reste.
+- La remise en place de ce cache est alors refusée : « Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer. » Si la ligne n'a rien d'autre à remettre, cette phrase remplace le bouton « Remettre en place ».
+- La purge reste possible navigateur ouvert : elle ne touche que la quarantaine.
+
+### Ce que dit l'interface
+
+- Une carte par navigateur, tous profils réunis, avec leur nombre s'il y en a plusieurs. Le nom des profils n'est jamais montré.
+- Phrase : « Copies de pages et d'images gardées pour aller plus vite. Vos mots de passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus lents à la première visite. »
+- L'écran de confirmation dit que la remise en place ne marche en général qu'avant de rouvrir le navigateur, et que des copies de pages visitées restent sur le disque jusqu'à la suppression définitive.
+- Pendant le déplacement, l'écran demande de ne pas rouvrir les navigateurs.
+
+### Hors périmètre
+
+- **Safari** : livré avec macOS, en v1.3. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
+- **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé.
+- Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
+
+### Preuve
+
+- Essai de bout en bout avec les six vrais navigateurs, sur le runner Windows jetable de la CI et des profils créés pour lui : emplacements, listes de profils, navigateur ouvert, arrêt au milieu, remise en place acceptée puis refusée. Un cookie, un favori et l'historique créés avant sont toujours là après, et rien n'a changé hors des dossiers de cache.
+- Un navigateur dont l'essai échoue ou n'est pas possible n'est pas livré en v0.4.
+- 50 000 fichiers fabriqués : 5 minutes au plus par commande, mesurées avant d'écrire les règles.
+
 ## Architecture
 
 ```text
@@ -281,7 +343,7 @@ Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le ra
 - Pendant le déplacement, l'avancement est celui du moteur, et la fenêtre ne se ferme pas : elle dit qu'elle pourra être fermée à la fin. Le rapport s'affiche ensuite, pour qu'un échec soit vu.
 - Le rapport dit ce qui est de côté, puis chaque raison pour laquelle un fichier est resté, avec leur nombre et leur liste. Un seul fichier resté, ou un arrêt, et le titre dit « Mise de côté incomplète ».
 - Après un déplacement, l'examen ne vaut plus : le nettoyage repart de l'accueil.
-- Un programme ouvert qui utilise un cache est annoncé sur sa ligne, sans refuser, comme en ligne de commande.
+- Un programme ouvert qui utilise un cache est annoncé sur sa ligne, sans refuser, comme en ligne de commande. Un navigateur ouvert (v0.4) est écarté.
 
 ### Supprimer définitivement
 
@@ -327,12 +389,12 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.2.1** | Purge de la quarantaine | Rien n’est détruit hors de la quarantaine, ni sans avoir été affiché et confirmé |
 | **v0.2.2** | Caches de développement sous Windows : npm, NuGet, VS Code, pip | Aucun fichier hors des quatre dossiers fixes n’est touché ; 11 000 fichiers restent lisibles et traitables |
 | **v0.3** | Interface Tauri, avec les règles actuelles | L’écran reflète exactement le plan du moteur |
-| **v0.4** | Navigateurs | Mots de passe et favoris jamais touchés |
+| **v0.4** | Cache de six navigateurs, sous Windows | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
 | **v0.5** | Corbeille | Conception et ADR propres, acceptés avant le code |
 | **v1.0** | Publication, sous Windows seulement : installateur, signature, anglais | Distribution reproductible et signée |
 | **v1.1** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
 | **v1.2** | Publication sous Linux | Mêmes garanties que sous Windows |
-| **v1.3** | Publication sous macOS | Mêmes garanties que sous Windows |
+| **v1.3** | Publication sous macOS, cache de Safari | Mêmes garanties que sous Windows |
 | **v1.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
 
 La CI reste obligatoire sur les trois OS dans toutes les versions.
