@@ -55,6 +55,16 @@ $All = @{
         Arguments = @('--vivaldi-silent', '--do-not-launch-chrome')
     }
 }
+# Les seuls dossiers que ce script déplace, écrits en entier : ceux que Zaki prendra, rien d'autre.
+# `<profil>` : `Default` pour la famille Chrome ; pour Firefox, le nom lu dans `profiles.ini`.
+$CachePaths = @{
+    chrome  = @("$local\Google\Chrome\User Data\<profil>\Cache", "$local\Google\Chrome\User Data\<profil>\Code Cache")
+    edge    = @("$local\Microsoft\Edge\User Data\<profil>\Cache", "$local\Microsoft\Edge\User Data\<profil>\Code Cache")
+    brave   = @("$local\BraveSoftware\Brave-Browser\User Data\<profil>\Cache", "$local\BraveSoftware\Brave-Browser\User Data\<profil>\Code Cache")
+    opera   = @("$local\Opera Software\Opera Stable\<profil>\Cache", "$env:APPDATA\Opera Software\Opera Stable\<profil>\Code Cache")
+    vivaldi = @("$local\Vivaldi\User Data\<profil>\Cache", "$local\Vivaldi\User Data\<profil>\Code Cache")
+    firefox = @("$local\Mozilla\Firefox\Profiles\<profil>\cache2")
+}
 $Config = $All[$Browser]
 $IsFirefox = $Browser -eq 'firefox'
 [string[]] $Flags = @(if (-not $IsFirefox) { '--no-first-run'; '--no-default-browser-check' })
@@ -125,18 +135,63 @@ function Get-BrowserProcess {
         Where-Object { $_.Path -eq $Exe })
 }
 
+# Fenêtres et boîtes de dialogue du navigateur, les plus profondes en premier.
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Get-BrowserWindow {
+    $element = [System.Windows.Automation.AutomationElement]
+    $isWindow = [System.Windows.Automation.PropertyCondition]::new(
+        $element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window)
+    $found = [System.Collections.Generic.List[object]]::new()
+    foreach ($process in @(Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 })) {
+        $main = $element::FromHandle($process.MainWindowHandle)
+        $found.Add($main)
+        foreach ($inner in $main.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isWindow)) { $found.Insert(0, $inner) }
+    }
+    $found
+}
+
+# Une seule fois par texte : la même fenêtre revient à chaque visite.
+$WindowNotes = [System.Collections.Generic.HashSet[string]]::new()
+function Add-WindowNote([string] $Text) {
+    if ($WindowNotes.Add($Text)) { Add-Note $Text }
+}
+
+# Quand la fenêtre ignore la demande de fermeture : note ce qui est ouvert, puis ferme les boîtes
+# avant la fenêtre, par leur propre commande de fermeture. Ce n'est pas un arrêt de force.
+function Close-BrowserDialog {
+    try {
+        foreach ($window in @(Get-BrowserWindow)) {
+            $now = $window.Current
+            $shown = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique -First 40)
+            Add-WindowNote ("- fermeture ignorée ; ouvert : « $($now.Name) », classe $($now.ClassName), " +
+                "active : $($now.IsEnabled) ; affichait : $($shown -join ' | ')")
+            $pattern = $null
+            if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref] $pattern)) { $pattern.Close() }
+            Start-Sleep -Seconds 1
+        }
+    }
+    catch { Write-Host "Fenêtre déjà partie : $_" }
+}
+
 # Ferme les fenêtres comme le ferait l'utilisateur. Rend le nombre de processus encore là
 # 30 secondes après ; eux seuls sont alors arrêtés de force.
 function Close-Browser {
     $deadline = (Get-Date).AddSeconds(30)
+    $tries = 0
     while (@(Get-BrowserProcess).Count -and (Get-Date) -lt $deadline) {
-        Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { [void] $_.CloseMainWindow() }
+        $tries += 1
+        Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
+            $sent = $_.CloseMainWindow()
+            if (-not $sent) { Write-Host 'Demande de fermeture refusée par Windows.' }
+        }
+        if ($tries -eq 5) { Close-BrowserDialog } # une dizaine de secondes
         Start-Sleep -Seconds 2
     }
     $left = @(Get-BrowserProcess)
     if ($left.Count) {
         $titles = @($left | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle) -join ' ; '
-        Write-Host "Encore ouverts après 30 s : $($left.Count) processus ; fenêtres : « $titles »"
+        Add-WindowNote "- arrêt de force : $($left.Count) processus après 30 s ; fenêtres : « $titles »"
         $left | Stop-Process -Force -ErrorAction SilentlyContinue
     }
     $script:lastForced = $left.Count -gt 0
@@ -291,18 +346,23 @@ function Get-AppDataFolders {
 
 function Get-Size([string] $Folder) {
     $files = @(Get-Files $Folder)
-    $bytes = ($files | Measure-Object Length -Sum).Sum
-    "$($files.Count) fichiers, $([math]::Round(($bytes ?? 0) / 1KB)) Ko"
+    $bytes = 0 # un dossier vide n'a pas de somme
+    foreach ($file in $files) { $bytes += $file.Length }
+    "$($files.Count) fichiers, $([math]::Round($bytes / 1KB)) Ko"
 }
 
-# Dossiers de cache du navigateur, hors programme installé et hors données de site.
-function Find-CacheFolder {
-    @($Roots | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object {
-            Get-ChildItem -LiteralPath $_ -Directory -Recurse -Force -ErrorAction SilentlyContinue
-        } | Where-Object {
-            $_.Name -in 'Cache', 'Code Cache', 'cache2' -and
-            $_.FullName -notmatch '\\(Application|Storage|WebStorage|Service Worker|Extensions)\\'
-        } | ForEach-Object FullName | Sort-Object)
+# La liste fixe, pour ces profils. Aucune recherche : un dossier absent est absent.
+function Get-CachePath([string[]] $Profiles) {
+    foreach ($name in $Profiles) {
+        foreach ($path in $CachePaths[$Browser]) { $path.Replace('<profil>', $name) }
+    }
+}
+
+# Profils de Firefox rangés à l'emplacement fixe, d'après `profiles.ini` seulement.
+function Get-FirefoxProfileName {
+    $ini = Join-Path $env:APPDATA 'Mozilla\Firefox\profiles.ini'
+    if (-not (Test-Path -LiteralPath $ini)) { return }
+    Get-Content -LiteralPath $ini | ForEach-Object { if ($_ -match '^Path=Profiles/([^/\\]+)$') { $Matches[1] } }
 }
 
 # Le nom des dossiers de profil seulement ; le reste de `Local State` n'est ni noté ni affiché.
@@ -325,6 +385,7 @@ function Show-ProfileList {
 
 function Show-CacheFolders([string[]] $Folders) {
     foreach ($folder in $Folders) {
+        if (-not (Test-Path -LiteralPath $folder)) { Add-Note "- ``$folder`` : absent"; continue }
         Add-Note "- ``$folder`` : $(Get-Size $folder)"
         foreach ($child in Get-ChildItem -LiteralPath $folder -Directory -Force) {
             Add-Note "  - ``$($child.Name)`` : $(Get-Size $child.FullName)"
@@ -521,8 +582,10 @@ function Test-FirefoxProfiles {
     Add-Result $new.Good 'profil du nouveau sélecteur ouvert' $new.Forced
     Show-FirefoxState 'Après avoir utilisé ce profil, Firefox fermé'
     Add-Note "- **le nouveau profil est dans profiles.ini après usage : $((Get-Content -LiteralPath $ini -Raw).Contains($name))**$($new.Forced ? ' (À PART : Firefox arrêté de force)' : '')"
-    Add-Note "`n**Dossiers de cache des trois profils**`n"
-    Show-CacheFolders @(Find-CacheFolder)
+    Add-Note "`n**Dossiers de cache des profils, affichés seulement**`n"
+    $all = @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Mozilla\Firefox\Profiles') -Directory -Force | ForEach-Object Name)
+    Show-CacheFolders @(Get-CachePath $all)
+    Add-Note "- cache du nouveau profil rangé dans le profil lui-même : $(Test-Path -LiteralPath (Join-Path $path 'cache2'))"
 }
 
 # --- Déroulement -----------------------------------------------------------------------------
@@ -561,7 +624,8 @@ try {
         $left = [math]::Max($left, $fill.Left)
         $forced = $forced -or $fill.Forced
         if (-not $fill.Good) { throw "Remplissage $turn : la page ne s'est pas affichée en entier." }
-        foreach ($folder in Find-CacheFolder) { Write-Host "Après la visite $turn : $folder : $(Get-Size $folder)" }
+        $names = @(if ($IsFirefox) { Get-FirefoxProfileName } else { 'Default' })
+        foreach ($folder in Get-CachePath $names) { Write-Host "Après la visite $turn : $folder : $(Get-Size $folder)" }
     }
     Add-Note "- processus : $($fill.Names -join ', ') ; au plus $left ``$(Split-Path $Exe -Leaf)`` encore là 30 secondes après la fermeture de la fenêtre"
 
@@ -575,8 +639,11 @@ try {
             ForEach-Object { Write-Host "  $($_.FullName)" }
     }
 
-    $folders = @(Find-CacheFolder)
-    Show-CacheFolders $folders
+    $names = @(if ($IsFirefox) { Get-FirefoxProfileName } else { 'Default' })
+    $expected = @(Get-CachePath $names)
+    Add-Note "`n**Dossiers déplacés par cet essai, et aucun autre**`n"
+    Show-CacheFolders $expected
+    $folders = @($expected | Where-Object { Test-Path -LiteralPath $_ })
     if ($IsFirefox) {
         Add-Result (@($folders | Where-Object { (Split-Path $_ -Leaf) -eq 'cache2' }).Count -eq 1) 'un seul `cache2`, pour un seul profil' $forced
     } else {
@@ -591,7 +658,8 @@ try {
     }
 
     Add-Note "`n## P3 : redémarrer`n"
-    if (-not $folders.Count) { throw 'Aucun dossier de cache trouvé.' }
+    if (-not $folders.Count) { throw 'Aucun des dossiers de la liste n''existe.' }
+    if (-not $IsFirefox -and $folders.Count -ne $expected.Count) { throw 'Un dossier de la liste manque : la preuve serait incomplète.' }
     foreach ($pass in 1..3) {
         $witness = Invoke-Visit
         Add-Result ($witness.Good -and $witness.FromCache -and $witness.Cookie) (
@@ -607,7 +675,7 @@ try {
         $second = Invoke-Visit @('"--profile-directory=Profile 1"')
         Add-Note "- page affichée dans le second profil : $($second.Good) ; cookie du premier absent : $(-not $second.Cookie)$($second.Forced ? ' (À PART : navigateur arrêté de force)' : '')"
         Show-ProfileList
-        Show-CacheFolders @(Find-CacheFolder)
+        Show-CacheFolders @(Get-CachePath 'Default', 'Profile 1')
     }
 
     $final = (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion
