@@ -237,7 +237,7 @@ Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les
 
 ```text
 +--------------+-------------------------------------------------+
-| Zaki         | Vous pouvez mettre de côté                      |
+| Zaki Cleaner | Vous pouvez mettre de côté                      |
 |              | 1,7 Go                            [ Continuer ] |
 | > Nettoyage  | ===================== barre de répartition ==== |
 |   Mis de côté| +---------------------------------------------+ |

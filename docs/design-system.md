@@ -91,7 +91,7 @@ Chiffres à largeur fixe (`tabular-nums`). Espace insécable dans « 1,7 Go », 
 
 ### Navigation
 
-Deux entrées. Celle affichée a un fond, un texte plus gras et `aria-current`. « Mis de côté » porte la place occupée.
+« Zaki Cleaner » en entier, sur une ligne : 20 px, 17 en petite fenêtre. Deux entrées. Celle affichée a un fond, un texte plus gras et `aria-current`. « Mis de côté » porte la place occupée.
 
 ### Anneau du disque
 

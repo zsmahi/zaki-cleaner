@@ -171,6 +171,9 @@ $defects = @'
   const page = document.documentElement;
   const inside = (box, zone) => box.left >= zone.left - 1 && box.right <= zone.right + 1;
   if (page.scrollWidth > innerWidth || page.scrollHeight > innerHeight) found.push("la page défile");
+  const brand = document.querySelector(".brand"), name = document.createRange();
+  name.selectNodeContents(brand);
+  if (brand.textContent !== "Zaki Cleaner" || name.getClientRects().length !== 1 || brand.scrollWidth > brand.clientWidth) found.push("nom de l'application coupé");
   let texts = 0, buttons = 0;
   for (const zone of document.querySelectorAll(".zone, #notice, nav, dialog")) {
     if (!zone.checkVisibility()) continue;
