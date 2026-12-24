@@ -89,7 +89,7 @@ h1:focus {
   outline-offset: 2px;
 }
 
-/* Lu à voix haute, pas affiché : la navigation dit déjà où l'on est. */
+/* Lu à voix haute, pas affiché. */
 .unseen {
   position: absolute;
   width: 1px;
@@ -582,6 +582,7 @@ progress {
 
 /* Un fichier : nom et taille, dossier dessous. */
 .listing li {
+  position: relative; /* garde ses virgules invisibles, .unseen, dans la ligne */
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 16px;

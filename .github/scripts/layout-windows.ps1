@@ -129,7 +129,7 @@ $longList = @'
   document.getElementById("list-title").textContent = "Fichiers à mettre de côté";
   document.getElementById("list-sizes").hidden = false;
   const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place. Il reste de côté." };
-  document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }));
+  document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }), file({ ...data, size: null }), file({ ...data, folder: null }));
   document.getElementById("shown").textContent = "200 sur 1 394";
   document.getElementById("next").hidden = false;
   show("files");
@@ -255,6 +255,12 @@ $contrasts = @'
 })()
 '@
 
+# Les textes d'un élément, bout à bout, tels que l'arbre d'accessibilité les donne.
+function Get-Words($Node, [hashtable] $ById) {
+    if ($Node['role']?.value -eq 'StaticText') { return "$($Node['name']?.value)" }
+    -join @(foreach ($id in @($Node['childIds'])) { if ($id -and $ById.ContainsKey($id)) { Get-Words $ById[$id] $ById } })
+}
+
 # Boutons, cases et dépliants visibles que Tab n'atteint pas, et noms absents pour le Narrateur.
 function Test-Keyboard([string] $Screen) {
     $wanted = Read-Page @'
@@ -271,7 +277,8 @@ function Test-Keyboard([string] $Screen) {
     }
     $missed = Read-Page "[...wanted].map((e) => e.textContent || e.id).join(' ; ')"
     if ($missed) { throw "$Screen : hors d'atteinte au clavier : $missed" }
-    $nodes = (Invoke-Page 'Accessibility.getFullAXTree').nodes | Where-Object { -not $_['ignored'] }
+    $tree = (Invoke-Page 'Accessibility.getFullAXTree').nodes
+    $nodes = $tree | Where-Object { -not $_['ignored'] }
     $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'dialog', 'progressbar', 'heading' }
     if (-not $controls) { throw "$Screen : aucun nom lu." }
     if ($Screen -eq 'exam' -and -not ($controls | Where-Object { $_['role'].value -eq 'checkbox' -and $_['name']?.value -eq 'Fichiers temporaires' })) { throw "$Screen : carte « Fichiers temporaires » absente." }
@@ -279,6 +286,23 @@ function Test-Keyboard([string] $Screen) {
         if (-not "$($node['name']?.value)".Trim()) { throw "$Screen : un élément « $($node['role'].value) » n'a pas de nom." }
         # Une carte se lit avec sa taille.
         if ($node['role'].value -eq 'checkbox' -and $Screen -eq 'exam' -and $node['name'].value -eq 'Fichiers temporaires' -and "$($node['description']?.value)" -notmatch '\d+.[KMG]?o') { throw "$Screen : taille non lue : $($node['description']?.value)" }
+    }
+    $byId = @{}
+    foreach ($node in $tree) { $byId[$node.nodeId] = $node }
+    if ($Screen -eq 'exam') {
+        $words = Get-Words $tree[0] $byId
+        if ($words -notmatch 'sur le disque\s+à mettre de côté') { throw "$Screen : total mal lu : $words" }
+    }
+    # Une ligne de fichier se lit avec une pause entre le nom, la taille, le dossier et la note :
+    # collés, « a.tmp » de « 15 o » s'entendrait « a.tmp15 o ».
+    if ($Screen -in 'files', 'box') {
+        $lines = @(Read-Page "[...document.querySelectorAll('.listing li')].filter((e) => e.checkVisibility() && (!document.querySelector('dialog[open]') || e.closest('dialog'))).map((e) => [...e.querySelectorAll('.name, .size, small, .alert :last-child')].map((part) => part.textContent).filter(Boolean).join(', '))")
+        $said = @($nodes | Where-Object { $_['role']?.value -eq 'listitem' } | ForEach-Object { (Get-Words $_ $byId) -replace '\s+', ' ' })
+        if (-not $lines) { throw "$Screen : aucune ligne à lire." }
+        foreach ($line in $lines) {
+            if (($line -replace '\s+', ' ') -notin $said) { throw "$Screen : ligne mal lue. Attendu : $line. Lu : $($said -join ' | ')" }
+        }
+        Write-Host "$Screen : $($lines.Count) lignes de fichiers lues sans mots collés."
     }
     Write-Host "$Screen : $wanted éléments atteints au clavier, $(@($controls).Count) noms lus."
 }

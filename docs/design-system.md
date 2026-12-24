@@ -166,8 +166,8 @@ Ne jamais promettre ce que le moteur ne garantit pas. Exemple : un dossier tempo
 
 - Tout s'atteint avec Tab, et le contour de sélection se voit toujours.
 - Le texte à 200 % de Windows agrandit toute la page. Sous 360 px de haut, l'écran défile en entier, et à la plus petite taille toute la page ; les deux boutons de la boîte de suppression restent en vue.
-- Le Narrateur lit une carte avec sa taille, sa phrase et son avertissement, et la boîte avec tout ce qu'elle annonce.
-- `layout-windows.ps1` vérifie sur chaque écran que tout s'atteint avec Tab, que rien n'est coupé, et que chaque élément a un nom. Le contour de sélection et la lecture du Narrateur se vérifient à la main.
+- Le Narrateur lit une carte avec sa taille, sa phrase et son avertissement, la boîte avec tout ce qu'elle annonce, et une ligne de fichier avec une pause entre le nom, la taille, le dossier et la note.
+- `layout-windows.ps1` vérifie sur chaque écran que tout s'atteint avec Tab, que rien n'est coupé, que chaque élément a un nom, et que les lignes de fichiers se lisent sans mots collés. Le contour de sélection et l'écoute du Narrateur se vérifient à la main.
 
 ## Mouvement
 

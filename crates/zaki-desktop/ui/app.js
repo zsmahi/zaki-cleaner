@@ -490,6 +490,14 @@ function file(data) {
   find("small").textContent = data.folder ?? "";
   find(".alert").hidden = !data.note;
   find(".alert :last-child").textContent = data.note ?? "";
+  // Le Narrateur lit la ligne d'un trait : une virgule invisible sépare ce qui est affiché.
+  for (const part of [data.size && find(".size"), data.folder && find("small"), data.note && find(".alert")]) {
+    if (!part) continue;
+    const comma = document.createElement("span");
+    comma.className = "unseen";
+    comma.textContent = ",\u{a0}"; // insécable : une espace simple disparaît, « 1,15 Ko » serait un nombre
+    part.before(comma);
+  }
   return element;
 }
 
