@@ -108,7 +108,7 @@ h1:focus {
 
 /* Quand la place manque, chaque zone défile ; un mot trop long passe à la ligne. */
 .zone {
-  grid-column: 2;
+  grid-area: 2 / 2;
   min-width: 0;
   min-height: 0;
   padding: 24px var(--edge);
@@ -140,7 +140,7 @@ h1:focus {
 /* Navigation */
 
 nav {
-  grid-column: 1;
+  grid-area: 2 / 1; /* même sans bandeau */
   min-height: 0;
   padding: 20px 12px;
   overflow: auto;
@@ -348,14 +348,14 @@ button:disabled {
 /* Résultats : le total et la suite restent en vue, les cartes défilent */
 
 .screen {
-  grid-column: 2;
+  grid-area: 2 / 2;
   min-height: 0;
   display: grid;
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
 }
 
 .screen > .zone {
-  grid-column: 1;
+  grid-area: auto / 1;
 }
 
 header.zone {
@@ -795,6 +795,56 @@ dialog .second {
   }
 }
 
+/* Texte à 200 % en petite fenêtre : la navigation passe en haut, sur une ligne. */
+@media (max-width: 560px) {
+  body {
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  nav {
+    grid-area: 2 / 1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+  }
+
+  .brand {
+    padding: 0 8px 0 0;
+  }
+
+  nav button {
+    width: auto;
+    margin: 0;
+  }
+
+  body > .zone,
+  body > .screen {
+    grid-area: 3 / 1;
+  }
+}
+
+/* Texte à 200 % : l'écran défile en entier, pour laisser la place aux cartes. */
+@media (max-height: 360px) {
+  .screen {
+    display: block;
+    overflow: auto;
+  }
+
+  .screen > .zone {
+    overflow: visible;
+  }
+
+  /* Les deux boutons de la boîte restent en vue avec son titre. */
+  dialog .actions {
+    position: sticky;
+    bottom: -16px;
+    margin-bottom: -16px;
+    padding-bottom: 12px;
+    background: var(--color-card);
+  }
+}
+
 /* Contrastes élevés : les couleurs du système remplacent les nôtres. */
 @media (forced-colors: active) {
   .main,
@@ -812,5 +862,13 @@ dialog .second {
 
   #bar span {
     background: CanvasText;
+  }
+
+  .ring > svg {
+    stroke: GrayText;
+  }
+
+  .ring .arc {
+    stroke: Highlight;
   }
 }

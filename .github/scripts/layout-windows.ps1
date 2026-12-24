@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 Essaie les écrans de la démonstration, qui n'utilise que ses propres fichiers :
-petite fenêtre, affichage à 150 %, clair et sombre, « Analyser », « Arrêter », et la boîte de
+petite fenêtre, affichage à 150 %, texte à 200 %, clair, sombre et contrastes élevés, tout au clavier, « Analyser », « Arrêter », et la boîte de
 suppression, toujours abandonnée. « Supprimer définitivement » n'est activé que sur le
 runner GitHub, jamais sur un poste de travail.
 La page est pilotée par le port de débogage de WebView2, ouvert de l'extérieur pour cet
@@ -195,7 +195,7 @@ $defects = @'
       if (!button.checkVisibility()) continue;
       buttons += button.type === "button";
       // Dans une ligne de la liste, un bouton peut demander de défiler.
-      if (button.closest(".held")) button.scrollIntoView({ block: "nearest" });
+      if (button.closest(".held") || innerHeight < 360) button.scrollIntoView({ block: "nearest" });
       const box = button.getBoundingClientRect();
       if (!inside(box, limits) || (button.type === "button" && (box.top < 0 || box.bottom > innerHeight))) found.push("bouton hors de vue : " + (button.textContent || button.value));
       if (box.height < 24) found.push("cible trop petite : " + (button.textContent || button.value));
@@ -234,12 +234,39 @@ $contrasts = @'
     if (words && !element.matches(".icon")) check("texte « " + element.textContent.trim().slice(0, 30) + " »", getComputedStyle(element).color, behind(element), 4.5);
   }
   for (const icon of seen(".icon")) check("icône", getComputedStyle(icon).color, behind(icon), 3);
-  for (const box of seen("input:enabled")) check("case", getComputedStyle(box).accentColor, behind(box), 3);
+  // En contrastes élevés, la case est entièrement dessinée par le système.
+  if (!matchMedia("(forced-colors: active)").matches) for (const box of seen("input:enabled")) check("case", getComputedStyle(box).accentColor, behind(box), 3);
   for (const arc of seen(".arc")) check("anneau", getComputedStyle(arc).stroke, behind(arc.ownerSVGElement.parentElement), 3);
   for (const band of seen("#bar span")) check("bande", getComputedStyle(band).backgroundColor, behind(document.getElementById("exam")), 3);
   return { found, checked };
 })()
 '@
+
+# Boutons, cases et dépliants visibles que Tab n'atteint pas, et noms absents pour le Narrateur.
+function Test-Keyboard([string] $Screen) {
+    $wanted = Read-Page @'
+(() => {
+  const box = document.querySelector("dialog[open]");
+  window.wanted = new Set([...(box ?? document).querySelectorAll("button:enabled, input:enabled, summary")].filter((e) => e.checkVisibility()));
+  document.activeElement.blur();
+  return wanted.size;
+})()
+'@
+    foreach ($i in 1..($wanted + 8)) {
+        Send-Key Tab
+        [void] (Read-Page 'wanted.delete(document.activeElement)')
+    }
+    $missed = Read-Page "[...wanted].map((e) => e.textContent || e.id).join(' ; ')"
+    if ($missed) { throw "$Screen : hors d'atteinte au clavier : $missed" }
+    $nodes = (Invoke-Page 'Accessibility.getFullAXTree').nodes | Where-Object { -not $_['ignored'] }
+    $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'dialog', 'progressbar', 'heading' }
+    foreach ($node in $controls) {
+        if (-not "$($node['name']?.value)".Trim()) { throw "$Screen : un élément « $($node['role'].value) » n'a pas de nom." }
+        # Une carte se lit avec sa taille.
+        if ($node['role'].value -eq 'checkbox' -and $Screen -eq 'exam' -and $node['name'].value -eq 'Fichiers temporaires' -and "$($node['description']?.value)" -notmatch '\d+.[KMG]?o') { throw "$Screen : taille non lue : $($node['description']?.value)" }
+    }
+    Write-Host "$Screen : $wanted éléments atteints au clavier, $(@($controls).Count) noms lus."
+}
 
 # En administrateur, WebView2 ignore la variable d'environnement et ne lit que le registre
 # de la machine. Il n'est écrit que sur le runner GitHub, jetable, et pour demo.exe seul.
@@ -357,6 +384,9 @@ try {
         @{ name = '1044x657'; width = 1028; height = 618; scale = 1 }
         @{ name = '1044x657-a-150'; width = 1028; height = 618; scale = 1.5 }
         @{ name = '1044x657-points-a-150'; width = 685; height = 406; scale = 1.5 }
+        # Le texte à 200 % de Windows agrandit toute la page : fenêtre d'ouverture, puis petite.
+        @{ name = 'ouverture-texte-200'; width = 640; height = 309; scale = 2 }
+        @{ name = '1044x657-texte-200'; width = 514; height = 309; scale = 2 }
     )
     # Boutons par écran, avec les deux de la navigation.
     foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
@@ -366,11 +396,14 @@ try {
         elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; show('moving')") }
         elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
         elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
+        elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse('L’analyse n’a pas abouti', { message: 'Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', details: ['Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.'] })") }
         elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
         foreach ($size in $sizes) {
-            foreach ($theme in 'light', 'dark') {
+            foreach ($theme in 'light', 'dark', 'contrast') {
                 [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
-                [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme }) })
+                [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme -eq 'light' ? 'light' : 'dark' }, @{ name = 'forced-colors'; value = $theme -eq 'contrast' ? 'active' : 'none' }) })
+                # Sans le bandeau de la démonstration, une fois sur trois : comme la vraie application.
+                [void] (Read-Page "document.getElementById('notice').hidden = $($theme -eq 'dark' ? 'true' : 'false')")
                 $seen = Read-Page $defects
                 $contrast = Read-Page $contrasts
                 if ($Images) {
@@ -386,7 +419,14 @@ try {
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
         }
+        [void] (Read-Page "document.getElementById('notice').hidden = false")
+        Test-Keyboard $screen
     }
+
+    # Animations réduites : l'arc de l'analyse ne tourne plus.
+    [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-reduced-motion'; value = 'reduce' }) })
+    if ((Read-Page "getComputedStyle(document.querySelector('.turning > svg')).animationName") -ne 'none') { throw 'L''arc tourne malgré les animations réduites.' }
+    [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @() })
 
     # Une vraie mise de côté, et la fermeture demandée au milieu : la fenêtre attend et le dit.
     [void] (Invoke-Page 'Emulation.clearDeviceMetricsOverride')

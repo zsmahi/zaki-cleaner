@@ -385,7 +385,8 @@ function row(data) {
     total();
   });
   find(".about").id = `about-${data.rule}`;
-  box.setAttribute("aria-describedby", `about-${data.rule}`);
+  find(".size").id = `size-${data.rule}`;
+  box.setAttribute("aria-describedby", `size-${data.rule} about-${data.rule}`);
   find("label").htmlFor = box.id;
   return element;
 }
