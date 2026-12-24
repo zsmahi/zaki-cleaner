@@ -156,19 +156,49 @@ function Add-WindowNote([string] $Text) {
     if ($WindowNotes.Add($Text)) { Add-Note $Text }
 }
 
-# Quand la fenêtre ignore la demande de fermeture : note ce qui est ouvert, puis ferme les boîtes
-# avant la fenêtre, par leur propre commande de fermeture. Ce n'est pas un arrêt de force.
-function Close-BrowserDialog {
+# Les seules boîtes que ce script confirme : textes exacts, bouton exact. Aucune autre.
+$Confirmations = @{
+    brave   = @{ Texts = @('Close all tabs?'); Button = 'Close all' }
+    vivaldi = @{ Texts = @('Confirm exit', 'Do you really want to exit Vivaldi?'); Button = 'OK' }
+}
+$script:confirmed = 0
+
+function Get-ShownText($Window) {
+    @($Window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
+        ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique)
+}
+
+# Vrai si la boîte de confirmation de fermeture était ouverte et a été validée.
+function Confirm-Closing {
+    if (-not $Confirmations.ContainsKey($Browser)) { return $false }
+    $expected = $Confirmations[$Browser]
+    try {
+        foreach ($window in @(Get-BrowserWindow | Where-Object { $_.Current.ClassName -eq 'RootView' })) {
+            $shown = @(Get-ShownText $window)
+            if (@($expected.Texts | Where-Object { $shown -cnotcontains $_ }).Count) { continue }
+            $element = [System.Windows.Automation.AutomationElement]
+            $isButton = [System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button),
+                [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $expected.Button))
+            $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $isButton))
+            if ($buttons.Count -ne 1) { continue }
+            $buttons[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $script:confirmed += 1
+            Add-WindowNote "- boîte confirmée par « $($expected.Button) » : $($shown -join ' | ')"
+            return $true
+        }
+    }
+    catch { Write-Host "Boîte non confirmée : $_" }
+    $false
+}
+
+# Quand la fenêtre reste ouverte : note ce qu'elle affiche, sans toucher à rien.
+function Show-OpenWindow {
     try {
         foreach ($window in @(Get-BrowserWindow)) {
             $now = $window.Current
-            $shown = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) |
-                ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique -First 40)
-            Add-WindowNote ("- fermeture ignorée ; ouvert : « $($now.Name) », classe $($now.ClassName), " +
-                "active : $($now.IsEnabled) ; affichait : $($shown -join ' | ')")
-            $pattern = $null
-            if ($window.TryGetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern, [ref] $pattern)) { $pattern.Close() }
-            Start-Sleep -Seconds 1
+            Add-WindowNote ("- encore ouvert : « $($now.Name) », classe $($now.ClassName), active : $($now.IsEnabled) ; " +
+                "affichait : $(@(Get-ShownText $window | Select-Object -First 40) -join ' | ')")
         }
     }
     catch { Write-Host "Fenêtre déjà partie : $_" }
@@ -181,11 +211,13 @@ function Close-Browser {
     $tries = 0
     while (@(Get-BrowserProcess).Count -and (Get-Date) -lt $deadline) {
         $tries += 1
-        Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
-            $sent = $_.CloseMainWindow()
-            if (-not $sent) { Write-Host 'Demande de fermeture refusée par Windows.' }
+        if (-not (Confirm-Closing)) {
+            Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
+                $sent = $_.CloseMainWindow()
+                if (-not $sent) { Write-Host 'Demande de fermeture refusée par Windows.' }
+            }
         }
-        if ($tries -eq 5) { Close-BrowserDialog } # une dizaine de secondes
+        if ($tries -eq 5) { Show-OpenWindow } # une dizaine de secondes
         Start-Sleep -Seconds 2
     }
     $left = @(Get-BrowserProcess)
@@ -281,7 +313,8 @@ $Server = Start-ThreadJob -ArgumentList $Listener, $Requests, $Page, $App, $Cook
 $script:visit = 0
 
 # Ouvre la page dans un navigateur neuf, attend qu'elle ait tout chargé, puis le ferme.
-function Invoke-Visit([string[]] $Extra = @()) {
+# `Long` : Firefox n'écrit son fichier `index` qu'après 50 à 60 secondes (lu dans son code).
+function Invoke-Visit([string[]] $Extra = @(), [switch] $Long) {
     if (@(Get-BrowserProcess).Count) { throw 'Le navigateur est déjà ouvert avant la visite.' }
     $script:visit += 1
     $forcedBefore = $script:lastForced # l'état du cache à l'ouverture en dépend
@@ -296,7 +329,7 @@ function Invoke-Visit([string[]] $Extra = @()) {
             Select-Object -First 1
     }
     # Le temps d'écrire le cache, et de voir s'il tombe juste après l'affichage.
-    Start-Sleep -Seconds 8
+    Start-Sleep -Seconds ($Long -and $IsFirefox ? 80 : 8)
     $open = @(Get-BrowserProcess)
     $alive = @($open | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0
     if (-not $done) {
@@ -390,7 +423,7 @@ function Show-CacheFolders([string[]] $Folders) {
         foreach ($child in Get-ChildItem -LiteralPath $folder -Directory -Force) {
             Add-Note "  - ``$($child.Name)`` : $(Get-Size $child.FullName)"
         }
-        $indexes = @(Get-Files $folder | Where-Object Name -In 'index', 'the-real-index' |
+        $indexes = @(Get-Files $folder | Where-Object Name -In 'index', 'the-real-index', 'index.log', 'index.tmp' |
             ForEach-Object { [System.IO.Path]::GetRelativePath($folder, $_.FullName) })
         Add-Note "  - index : $($indexes -join ', ')"
     }
@@ -436,7 +469,7 @@ function Test-Restart([string[]] $Folders, [string] $Part, [int] $Pass) {
     $moves = Move-Cache $Folders $Part
     $first = Invoke-Visit
     $missing = @($moves | Where-Object { $_.IsIndex -and -not (Test-Path -LiteralPath $_.From) } | ForEach-Object From)
-    $second = Invoke-Visit
+    $second = Invoke-Visit -Long
     $new = (Get-CrashCount) - $crashes
     Add-Result ($first.Good -and $first.Alive -and $first.Cookie -and $new -eq 0) (
         "$label ($($moves.Count) fichiers) : page juste $($first.Good), resté ouvert $($first.Alive), " +
@@ -620,7 +653,7 @@ try {
     $left = 0
     $forced = $false
     foreach ($turn in 1..3) {
-        $fill = Invoke-Visit
+        $fill = Invoke-Visit -Long
         $left = [math]::Max($left, $fill.Left)
         $forced = $forced -or $fill.Forced
         if (-not $fill.Good) { throw "Remplissage $turn : la page ne s'est pas affichée en entier." }
@@ -658,14 +691,22 @@ try {
     }
 
     Add-Note "`n## P3 : redémarrer`n"
-    if (-not $folders.Count) { throw 'Aucun des dossiers de la liste n''existe.' }
-    if (-not $IsFirefox -and $folders.Count -ne $expected.Count) { throw 'Un dossier de la liste manque : la preuve serait incomplète.' }
-    foreach ($pass in 1..3) {
-        $witness = Invoke-Visit
-        Add-Result ($witness.Good -and $witness.FromCache -and $witness.Cookie) (
-            "passage $pass, témoin sans rien toucher : $($witness.Asked) sur $Cacheable redemandées, cookie revenu $($witness.Cookie)") $witness.Forced
-        foreach ($part in 'index', 'moitié', 'tout') { Test-Restart $folders $part $pass }
-        Test-PutBack $folders $pass
+    # Un arrêt ici n'empêche pas P4 : les deux preuves sont indépendantes.
+    try {
+        if (-not $folders.Count) { throw 'Aucun des dossiers de la liste n''existe.' }
+        if (-not $IsFirefox -and $folders.Count -ne $expected.Count) { throw 'Un dossier de la liste manque : la preuve serait incomplète.' }
+        foreach ($pass in 1..3) {
+            $witness = Invoke-Visit -Long
+            Add-Result ($witness.Good -and $witness.FromCache -and $witness.Cookie) (
+                "passage $pass, témoin sans rien toucher : $($witness.Asked) sur $Cacheable redemandées, cookie revenu $($witness.Cookie)") $witness.Forced
+            foreach ($part in 'index', 'moitié', 'tout') { Test-Restart $folders $part $pass }
+            Test-PutBack $folders $pass
+        }
+    }
+    catch {
+        Add-Result $false "arrêt de P3 : $_"
+        Write-Host $_.ScriptStackTrace
+        [void] (Close-Browser)
     }
 
     if ($IsFirefox) {
@@ -686,6 +727,7 @@ catch {
     Write-Host $_.ScriptStackTrace
 }
 finally {
+    if ($script:confirmed) { Add-Note "- boîte de fermeture confirmée $script:confirmed fois" }
     Add-Note "`n**Bilan : $script:passed réussis, $($Failures.Count) échecs ou non prouvés, $($SetApart.Count) à part**"
     $Listener.Stop()
     $Server | Wait-Job -Timeout 10 | Out-Null
