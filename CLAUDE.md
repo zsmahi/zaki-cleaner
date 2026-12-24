@@ -5,7 +5,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
 - `docs/design-system.md` : couleurs, typographie, espacements et composants de l'interface.
-- Aucun plan en cours : prochaine version, la v0.4 (navigateurs), non commencée. Clos : `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
+- Plan en cours : `docs/plans/v0.4.md` (cache des navigateurs). Clos : `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
@@ -26,6 +26,11 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Seconde exception, limitée au seul fichier `.github/scripts/e2e-desktop-windows.ps1` : il ne s'exécute que sur le
   runner GitHub jetable et refuse de tourner ailleurs. L'agent ne le lance jamais sur la machine de l'utilisateur
   et ne contourne jamais son garde-fou, copie modifiée comprise.
+- Troisième exception (v0.4), limitée à deux fichiers : `.github/scripts/proof-browsers-windows.ps1` (preuves, retiré à la
+  tâche 17) et `.github/scripts/e2e-browsers-windows.ps1`. Mêmes conditions : seulement sur le runner GitHub jetable, jamais
+  lancés sur la machine de l'utilisateur, garde-fou jamais contourné, copie modifiée comprise.
+- v0.4 : rien ne lit les profils de navigateur de l'utilisateur, noms de dossiers et `zaki scan` compris, avant son accord
+  (arrêt 6 du plan). Avant toute mise de côté, lui rappeler d'exporter ses favoris.
 - Aucun garde-fou d'un script n'est retiré ou contourné sur ma machine, même dans une copie ou pour une
   répétition. Si un essai l'exige, demande-moi d'abord.
 - `zaki-domain` ne dépend que de la bibliothèque standard.
