@@ -104,6 +104,7 @@ function ring(disk) {
 function held({ aside, attention, alerts, message }) {
   warn({ attention, alerts });
   for (const element of document.querySelectorAll(".message")) text(element, message);
+  $("reload").hidden = !message;
   text($("held"), aside?.size);
   text($("kept-size"), aside?.size);
   $("kept").hidden = !aside;
@@ -159,6 +160,7 @@ async function putBack(id) {
 function refuseAside({ message, details }) {
   reach("aside", "aside");
   text($("aside").querySelector(".message"), [message, ...details].join(" "));
+  $("reload").hidden = false;
 }
 
 /** Fige ce que contient cette mise de côté et ouvre la boîte (ADR 0007). Rien n'est détruit. */
@@ -179,6 +181,7 @@ async function askDeletion(id, title) {
   if ("alerts" in plan) warn(plan);
   if (plan.state === "refused") return refuseAside(plan);
   text($("aside").querySelector(".message"), "");
+  $("reload").hidden = true;
   // La sélection y revient à la fermeture.
   $(`held-${id}`).parentElement.querySelector(".open-deletion").focus();
   deleting = plan.id;
@@ -549,6 +552,10 @@ $("cancel").addEventListener("click", () => {
   $("go").focus();
 });
 $("move").addEventListener("click", setAside);
+$("reload").addEventListener("click", async () => {
+  await refresh();
+  if (here === "aside" && $("reload").hidden) show("aside"); // le bouton caché perd la sélection
+});
 $("finish").addEventListener("click", () => {
   place[here] = here === "aside" ? "aside" : "home";
   show(place[here]);

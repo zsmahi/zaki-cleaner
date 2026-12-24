@@ -78,7 +78,10 @@ fn row(execution: &ExecutionSummary, files: &[Kept], present: usize) -> Value {
         "restorable": present > 0,
         "listed": !files.is_empty(),
         "problem": match (&execution.elements, to_check) {
-            (Err(_), _) => Some("Liste illisible : ces fichiers ne sont pas touchés.".to_owned()),
+            (Err(_), _) => Some(format!(
+                "Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans {}",
+                display_path(&execution.folder)
+            )),
             (_, 0) => None,
             (_, n) => Some(format!("{} à vérifier : voir la liste.", screen_files(n))),
         },

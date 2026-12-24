@@ -349,6 +349,9 @@ fn a_problem_is_detailed() {
             "{home}"
         );
         assert_eq!(home["aside"]["rows"][0]["restorable"], false);
+        // Où retrouver les fichiers, puisque rien ici ne peut les rendre.
+        let problem = home["aside"]["rows"][0]["problem"].as_str().unwrap();
+        assert!(problem.contains(&shown(&folder)), "{problem}");
     }
 }
 

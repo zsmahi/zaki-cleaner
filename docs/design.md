@@ -302,6 +302,12 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 - Un fichier modifié depuis sa mise de côté est remis en place tel quel, et signalé.
 - Un problème qui touche ces fichiers est annoncé sur l'accueil, les résultats et les rapports, et détaillé ici, jusqu'à la fermeture de la fenêtre.
 
+### Quand quelque chose manque
+
+- La fenêtre ne peut pas s'ouvrir, par exemple sans WebView2 : un message du système dit pourquoi et que faire, jamais un double-clic sans effet.
+- La quarantaine est utilisée ailleurs, ou une action est refusée : une phrase, puis « Actualiser » ou « Recommencer ».
+- Une mise de côté au journal illisible n'est pas touchée : sa ligne donne son dossier.
+
 ### Tests de l'interface
 
 - Le plan affiché est celui du moteur : mêmes fichiers, mêmes totaux.

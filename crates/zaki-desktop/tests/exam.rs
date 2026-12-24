@@ -349,6 +349,8 @@ fn busy_quarantine_is_a_refusal() {
         home["message"].as_str().unwrap().contains("commande zaki"),
         "{home}"
     );
+    // Et que faire.
+    assert!(home["message"].as_str().unwrap().contains("réessayez"));
     drop(held);
     assert_eq!(bench.call("analyse", json!({})).unwrap()["state"], "exam");
 }

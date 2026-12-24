@@ -77,6 +77,38 @@ pub fn disk_space(dir: &Path) -> io::Result<DiskSpace> {
     })
 }
 
+/// Affiche un message d'erreur du système et attend sa fermeture : le seul moyen de parler
+/// à l'utilisateur quand la fenêtre de l'interface ne s'ouvre pas.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn show_error(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    // Un NUL au milieu couperait le texte.
+    let wide = |text: &str| -> Vec<u16> {
+        let units = text.encode_utf16().filter(|unit| *unit != 0);
+        units.chain([0]).collect()
+    };
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: `text` et `title` sont deux chaînes UTF-16 terminées par NUL, vivantes
+    // pendant l'appel ; une fenêtre parente nulle est permise.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        )
+    };
+}
+
+/// Hors de Windows, sur la sortie d'erreur.
+#[cfg(unix)]
+pub fn show_error(title: &str, text: &str) {
+    eprintln!("{title} : {text}");
+}
+
 /// UID effectif du processus.
 #[cfg(unix)]
 #[allow(unsafe_code)]

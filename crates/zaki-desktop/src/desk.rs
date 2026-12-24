@@ -343,9 +343,12 @@ impl Refusal {
 impl From<&QuarantineUnavailable> for Refusal {
     fn from(error: &QuarantineUnavailable) -> Self {
         if *error == QuarantineUnavailable::Locked {
-            return Self::because(
+            let mut refusal = Self::because(
                 "Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté.",
             );
+            let what = "Fermez l'autre fenêtre ou attendez la fin de la commande, puis réessayez.";
+            refusal.details.push(what.to_owned());
+            return refusal;
         }
         let mut refusal =
             Self::because("Le dossier des fichiers mis de côté ne peut pas être utilisé.");

@@ -20,7 +20,8 @@ use tauri::{
     App, Builder, Context, Manager, RunEvent, Runtime, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
-use zaki_infra::{StdFileSystem, SystemEnvironment};
+use zaki_application::text::visible;
+use zaki_infra::{StdFileSystem, SystemEnvironment, show_error};
 
 /// Ce que la page affiche en permanence : « Démonstration : fichiers d'exemple ».
 struct Notice(Option<String>);
@@ -117,7 +118,43 @@ pub fn run_in(engine: impl Engine + 'static, data: &Path, notice: &str) -> tauri
     show(engine, Some(data), Some(notice))
 }
 
+/// Pourquoi la fenêtre ne s'ouvre pas, et que faire. `None` : WebView2 est absent.
+pub fn cannot_open(reason: Option<&str>) -> String {
+    let why = match reason {
+        None => "Il manque WebView2, un composant de Windows dont Zaki Cleaner a besoin pour \
+                 s'afficher.\n\nSur le site de Microsoft, cherchez « WebView2 Runtime », \
+                 installez-le, puis rouvrez Zaki Cleaner."
+            .to_owned(),
+        Some(reason) => format!(
+            "La fenêtre n'a pas pu s'ouvrir.\n\nRedémarrez l'ordinateur, puis réessayez.\n\n\
+             Détail : {}",
+            visible(reason)
+        ),
+    };
+    format!("{why}\n\nAucun fichier n'a été touché.")
+}
+
+/// Sans fenêtre, un double-clic resterait sans effet : le système affiche pourquoi.
 fn show(
+    engine: impl Engine + 'static,
+    data: Option<&Path>,
+    notice: Option<&str>,
+) -> tauri::Result<()> {
+    // Vérifié d'abord : Tauri afficherait son propre message, en anglais.
+    let missing = cfg!(windows) && tauri::webview_version().is_err();
+    let opened = if missing {
+        Err(std::io::Error::other("WebView2 absent").into())
+    } else {
+        open(engine, data, notice)
+    };
+    if let Err(error) = &opened {
+        let reason = error.to_string();
+        show_error("Zaki Cleaner", &cannot_open((!missing).then_some(&reason)));
+    }
+    opened
+}
+
+fn open(
     engine: impl Engine + 'static,
     data: Option<&Path>,
     notice: Option<&str>,
