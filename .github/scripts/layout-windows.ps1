@@ -336,10 +336,11 @@ try {
     if (-not (Read-Page "document.getElementById('home').checkVisibility()")) { throw 'Entrée maintenue a relancé l''analyse.' }
     Write-Host 'Arrêtée : retour à l''accueil, aucun examen affiché.'
     # L'analyse se termine pendant que « Mis de côté » est affiché : elle ne prend pas sa place.
-    # « Analyser » pressé avant la réponse de l'accueil : « Mis de côté » n'est pas dit vide.
+    # « Analyser » pressé avant la réponse de l'accueil : « Mis de côté » n'est pas dit vide. Rust
+    # peut répondre aux deux dans un ordre ou dans l'autre.
     [void] (Read-Page "held({}); void home(); document.getElementById('analyse').click(); document.getElementById('to-aside').click()")
     Wait-Page "document.getElementById('kept').checkVisibility()" 'les fichiers mis de côté, pendant l''analyse'
-    if (Read-Page "place.cleaning !== 'working' || document.getElementById('empty').checkVisibility()") { throw '« Mis de côté » est dit vide à tort.' }
+    if (Read-Page "document.getElementById('empty').checkVisibility()") { throw '« Mis de côté » est dit vide à tort.' }
     Wait-Page "document.getElementById('total').textContent !== '' && place.cleaning === 'exam'" 'la fin de l''analyse'
     if (-not (Read-Page "document.getElementById('aside').checkVisibility() && !document.getElementById('exam').checkVisibility()")) { throw 'L''analyse a remplacé « Mis de côté ».' }
     [void] (Read-Page "document.getElementById('to-cleaning').click()")
@@ -392,6 +393,20 @@ try {
     if (-not (Read-Page "!dispatchEvent.call(document, new KeyboardEvent('keydown', { key: 'F5', cancelable: true }))")) { throw 'F5 recharge la page.' }
     Wait-Page "document.getElementById('exam').checkVisibility()" 'l''analyse, malgré le double-clic'
     if (-not (Read-Page 'window.marker === 1')) { throw 'La page a été rechargée.' }
+    # Les deux gestes, sur un bouton d'essai : l'écran suivant n'a pas toujours un bouton au même
+    # endroit, et le navigateur protège déjà Espace. Un vrai double-clic compte pour un clic ;
+    # Espace relâché agit seulement là où il a été enfoncé.
+    [void] (Read-Page "window.hits = 0; window.trial = document.createElement('button'); trial.textContent = 'essai'; trial.style.cssText = 'position: fixed; inset: 0 auto auto 0; width: 80px; height: 40px; z-index: 9'; trial.addEventListener('click', () => hits++); document.body.append(trial); 0")
+    foreach ($n in 1, 2) {
+        foreach ($type in 'mousePressed', 'mouseReleased') {
+            [void] (Invoke-Page 'Input.dispatchMouseEvent' @{ type = $type; x = 40; y = 20; button = 'left'; clickCount = $n })
+        }
+    }
+    $hits = Read-Page 'hits'
+    if ($hits -ne 1) { throw "Un double-clic compte pour $hits clics." }
+    $space = Read-Page "(() => { const send = (type, on) => on.dispatchEvent(new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true })); send('keydown', trial); const same = send('keyup', trial); send('keydown', document.body); return { same, other: send('keyup', trial) }; })()"
+    if (-not $space.same -or $space.other) { throw 'Espace agit sur un bouton où il n''a pas été enfoncé.' }
+    [void] (Read-Page 'trial.remove()')
     Write-Host 'Double-clic et F5 : sans effet indésirable.'
 
     # Des lignes redessinées gardent la sélection ; « Actualiser » en retard ne cache pas
