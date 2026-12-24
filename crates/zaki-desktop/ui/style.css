@@ -843,6 +843,93 @@ dialog .second {
     padding-bottom: 12px;
     background: var(--color-card);
   }
+
+  /* Un élément atteint avec Tab ne s'arrête pas sous les boutons. */
+  dialog {
+    scroll-padding-bottom: 72px;
+  }
+}
+
+/* Plus petite fenêtre, texte à 200 % : toute la page défile, la navigation avec. */
+@media (max-width: 400px) and (max-height: 260px) {
+  body {
+    display: block;
+    height: auto;
+  }
+
+  nav {
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    flex-basis: 100%;
+  }
+
+  .screen,
+  body > .zone {
+    overflow: visible;
+  }
+
+  .row,
+  #confirm .row {
+    grid-template-columns: minmax(0, 1fr) 24px;
+  }
+
+  header.zone,
+  .held,
+  .listing li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #go {
+    grid-area: auto;
+    justify-self: start;
+    margin-top: 8px;
+  }
+
+  .held .size,
+  .listing .size {
+    text-align: left;
+  }
+
+  /* Une seule barre de défilement : celle de la boîte. */
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  .row > .icon {
+    display: none;
+  }
+
+  .row .size {
+    grid-area: 2 / 1;
+    text-align: left;
+  }
+
+  dialog {
+    width: calc(100vw - 8px);
+    max-height: calc(100vh - 8px);
+    padding: 12px;
+  }
+
+  dialog h2 {
+    font-size: 17px;
+    line-height: 24px;
+  }
+
+  dialog .actions {
+    bottom: -12px;
+    flex-wrap: nowrap;
+    column-gap: 12px;
+    margin-bottom: -12px;
+  }
+
+  #delete,
+  dialog .second {
+    margin-top: 8px;
+    padding: 0 8px;
+    white-space: nowrap;
+  }
 }
 
 /* Contrastes élevés : les couleurs du système remplacent les nôtres. */

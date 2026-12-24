@@ -170,7 +170,8 @@ $defects = @'
   const found = [];
   const page = document.documentElement;
   const inside = (box, zone) => box.left >= zone.left - 1 && box.right <= zone.right + 1;
-  if (page.scrollWidth > innerWidth || page.scrollHeight > innerHeight) found.push("la page défile");
+  // À la plus petite taille, la page entière défile, de haut en bas seulement.
+  if (page.scrollWidth > innerWidth || (innerHeight > 260 && page.scrollHeight > innerHeight)) found.push("la page défile");
   const brand = document.querySelector(".brand"), name = document.createRange();
   name.selectNodeContents(brand);
   if (brand.textContent !== "Zaki Cleaner" || name.getClientRects().length !== 1 || brand.scrollWidth > brand.clientWidth) found.push("nom de l'application coupé");
@@ -387,6 +388,8 @@ try {
         # Le texte à 200 % de Windows agrandit toute la page : fenêtre d'ouverture, puis petite.
         @{ name = 'ouverture-texte-200'; width = 640; height = 309; scale = 2 }
         @{ name = '1044x657-texte-200'; width = 514; height = 309; scale = 2 }
+        # La plus petite fenêtre permise (680 x 400).
+        @{ name = 'minimum-texte-200'; width = 340; height = 200; scale = 2 }
     )
     # Boutons par écran, avec les deux de la navigation.
     foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
