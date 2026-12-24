@@ -43,7 +43,7 @@ Le détail est dans la [conception](docs/design.md) et les [décisions](docs/adr
 
 ## Compiler sous Windows
 
-Il faut [Rust](https://rustup.rs) 1.92 ou plus récent, avec les outils de compilation C++ de Visual Studio. La fenêtre utilise aussi [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), déjà présent sous Windows 11.
+Il faut [Rust](https://rustup.rs), avec les outils de compilation C++ de Visual Studio. `rustup` installe de lui-même la version fixée dans `rust-toolchain.toml` ; la version minimale est la 1.92. La fenêtre utilise aussi [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), déjà présent sous Windows 11.
 
 ```powershell
 cargo build --release --locked -p zaki-cli -p zaki-desktop

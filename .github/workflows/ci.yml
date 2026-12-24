@@ -18,8 +18,9 @@ jobs:
     steps:
       # Le dépôt est en SHA-256 : aucune étape ne suppose un identifiant de 40 caractères.
       - uses: actions/checkout@v6.1.0
-      - name: Rust stable
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update && rustup default stable
+      # Sans nom de version : celle de rust-toolchain.toml.
+      - name: Rust, version fixée
+        run: rustup toolchain install --no-self-update && rustc --version
       - name: Bibliothèques système de Tauri
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
