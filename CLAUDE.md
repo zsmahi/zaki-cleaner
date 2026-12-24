@@ -26,6 +26,8 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Seconde exception, limitée au seul fichier `.github/scripts/e2e-desktop-windows.ps1` : il ne s'exécute que sur le
   runner GitHub jetable et refuse de tourner ailleurs. L'agent ne le lance jamais sur la machine de l'utilisateur
   et ne contourne jamais son garde-fou, copie modifiée comprise.
+- Aucun garde-fou d'un script n'est retiré ou contourné sur ma machine, même dans une copie ou pour une
+  répétition. Si un essai l'exige, demande-moi d'abord.
 - `zaki-domain` ne dépend que de la bibliothèque standard.
 - Pas de Rayon sans besoin mesuré. Tokio : jamais utilisé directement, ni hors de `zaki-desktop`, où Tauri l'amène (ADR 0008).
 - Ne reprendre ni code ni définitions de BleachBit (GPL).
