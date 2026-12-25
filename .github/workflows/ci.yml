@@ -26,7 +26,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Tous les tests tournent, même après un échec : une CI rouge montre tout.
+      # Tous les tests tournent, même après un échec : une étape rouge les montre tous.
       - run: cargo test --workspace --no-fail-fast
       # Ignorés sous Windows ailleurs qu'ici : ils lisent les vrais caches de la machine.
       - name: Vrai binaire et vraies racines, sur le runner Windows seulement

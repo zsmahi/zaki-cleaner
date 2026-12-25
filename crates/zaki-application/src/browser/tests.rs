@@ -801,7 +801,8 @@ fn folder_still_aside_is_compared_after_the_first_came_back() {
 /// Une exécution plus ancienne ne gêne pas ; une liste illisible, si.
 #[test]
 fn older_executions_do_not_matter_but_an_unreadable_list_does() {
-    let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    // Deux dossiers : le doute vaut pour chacun.
+    let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..6]));
     let older = Some(aside(&FILES[..2]));
     quarantine.executions.borrow_mut().insert("0".into(), older);
     let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
@@ -809,10 +810,9 @@ fn older_executions_do_not_matter_but_an_unreadable_list_does() {
     quarantine.lists_left.set(2);
     let report = put_back(&quarantine, &env, None).unwrap();
     let doubt = left(CacheLeft::NewerUnreadable);
-    assert_eq!(
-        outcomes(&report),
-        [1, 2, 0].map(|item| (item, doubt.clone()))
-    );
+    let done = outcomes(&report);
+    assert_eq!(done.len(), 6);
+    assert!(done.iter().all(|(_, result)| *result == doubt), "{done:?}");
     quarantine.lists_left.set(usize::MAX);
     assert!(!put_back(&quarantine, &env, None).unwrap().has_failure());
 }

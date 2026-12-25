@@ -261,7 +261,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Le dossier de cache entier ou rien : navigateur fermé, index pas recréé, aucun élément déjà purgé. L'index est remis en dernier. Sinon, rien n'est déplacé dans ce dossier, la raison est donnée, code 3 ; les autres règles de l'exécution sont remises normalement.
 - Tout le dossier est contrôlé avant son premier fichier : chacun présent en quarantaine, et chaque place d'origine libre. Un seul fichier refait par le navigateur suffit à refuser.
 - Un fichier déjà revenu, ou resté à sa place, doit y être encore, inchangé.
-- Si une mise de côté plus récente a pris des fichiers du même dossier, ou ne se lit pas (journal illisible, ou vide à côté de fichiers), l'ancienne n'est pas remise : interrompue, elle n'en a peut-être pris qu'une partie, et son index citerait des fichiers absents. Elle peut être supprimée.
+- Si une mise de côté plus récente a pris des fichiers du même dossier, ou ne se lit pas (journal illisible, ou vide à côté de fichiers), l'ancienne n'est pas remise : interrompue, elle n'en a peut-être pris qu'une partie, et son index citerait des fichiers absents. Prise pour de bon, l'ancienne ne peut plus revenir et peut être supprimée ; dans le doute, l'écran dit de tout garder.
 - Un fichier modifié pendant qu'il était de côté revient et est signalé, comme pour les autres règles.
 - Limite connue, dans l'ADR 0010 : des fichiers laissés par une mise de côté interrompue, puis effacés hors de Zaki, ne sont pas détectés.
 - Le dossier et le profil doivent être à leur emplacement fixe, sans lien. La liste des profils n'est pas relue : elle peut avoir changé, et la remise ne fait que rendre des fichiers pris là.

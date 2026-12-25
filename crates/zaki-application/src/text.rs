@@ -293,8 +293,8 @@ pub fn cache_left(left: &CacheLeft) -> String {
                 .into()
         }
         CacheLeft::NewerUnreadable => {
-            "une mise de côté plus récente ne peut pas être lue : dans le \
-             doute, rien n'est remis, réessayez plus tard"
+            "les mises de côté plus récentes n'ont pas toutes pu être lues : dans le doute, ce \
+             cache n'est pas remis en place ; réessayez, et si cela se répète, gardez-les toutes"
                 .into()
         }
         CacheLeft::Rebuilt => "le navigateur a déjà refait ce cache".into(),
