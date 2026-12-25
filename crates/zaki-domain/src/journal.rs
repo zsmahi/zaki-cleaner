@@ -97,7 +97,8 @@ pub enum Record {
         item: u64,
         reason: Failure,
     },
-    /// Réconciliation : jamais déplacé.
+    /// Jamais déplacé : constaté par la réconciliation, ou laissé avec le reste d'un cache de
+    /// navigateur.
     NotExecuted {
         item: u64,
     },

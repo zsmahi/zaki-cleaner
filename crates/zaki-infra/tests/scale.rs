@@ -143,6 +143,9 @@ impl Environment for MeteredEnvironment {
 #[derive(Clone, Default)]
 struct MeteredQuarantine {
     journal: Rc<Meter>,
+    /// Dont les lignes « prévu », puis « non exécuté ».
+    planned: Rc<Meter>,
+    not_executed: Rc<Meter>,
     /// Contrôles du journal sur le disque, avant et après chaque destruction.
     on_disk: Rc<Meter>,
     /// Les issues d'une mise en quarantaine ne sont pas écrites : tous les éléments
@@ -201,7 +204,12 @@ impl Journal for MeteredJournal {
         if self.1.lose_outcomes && matches!(record, Record::Done { .. } | Record::Finished) {
             return Ok(());
         }
-        self.1.journal.measure(|| self.0.append(record))
+        let mut append = || self.0.append(record);
+        self.1.journal.measure(|| match record {
+            Record::Planned(_) => self.1.planned.measure(append),
+            Record::NotExecuted { .. } => self.1.not_executed.measure(append),
+            _ => append(),
+        })
     }
     fn still_on_disk(&self) -> io::Result<()> {
         self.1.on_disk.measure(|| self.0.still_on_disk())
@@ -213,6 +221,8 @@ struct Sample {
     command: &'static str,
     total: Duration,
     journal: Reading,
+    planned: Reading,
+    not_executed: Reading,
     on_disk: Reading,
     protected: Reading,
     roots: Reading,
@@ -292,6 +302,8 @@ impl Bench {
 
     fn record<T>(&mut self, command: &'static str, action: impl FnOnce(&Self) -> T) -> T {
         self.quarantine.journal.take();
+        self.quarantine.planned.take();
+        self.quarantine.not_executed.take();
         self.quarantine.on_disk.take();
         self.env.protected.take();
         self.env.roots.take();
@@ -302,6 +314,8 @@ impl Bench {
             command,
             total: start.elapsed(),
             journal: self.quarantine.journal.take(),
+            planned: self.quarantine.planned.take(),
+            not_executed: self.quarantine.not_executed.take(),
             on_disk: self.quarantine.on_disk.take(),
             protected: self.env.protected.take(),
             roots: self.env.roots.take(),
@@ -374,6 +388,49 @@ impl Bench {
         journal_bytes
     }
 
+    /// Un cache de Chrome dont la mise de côté s'arrête à la moitié, navigateur ouvert : chaque
+    /// fichier laissé a deux lignes au journal, au lieu d'aucune sans la liste écrite d'avance. Puis sa remise.
+    fn interrupt_then_restore(&mut self) {
+        let files = self.files;
+        let plan = self.approved_plan();
+        // Une lecture avant la liste, une après, puis une tous les 200 fichiers.
+        let looks = 1 + files / 2 / 200;
+        self.env.inner.looks_left.set(Some(looks));
+        let cleaned = self.record("interrompu", |bench| {
+            let now = bench.env.now();
+            let quarantine = &bench.quarantine;
+            clean(
+                plan,
+                &bench.rules,
+                &bench.env,
+                quarantine,
+                now,
+                &mut |_, _| {},
+            )
+            .unwrap()
+        });
+        self.env.inner.looks_left.set(None);
+        assert_eq!(cleaned.report.stopped, None);
+        let left =
+            |(_, result): &&(PathBuf, ItemResult)| matches!(result, ItemResult::CacheLeft(_));
+        let left = cleaned.report.items.iter().filter(left).count();
+        assert_eq!(left, files - (looks - 1) * 200);
+        assert_eq!(self.appended(), 2 * files + 2);
+        let execution = cleaned.execution.unwrap();
+        let restored = self.record("sa remise", |bench| {
+            restore(
+                &execution,
+                None,
+                &bench.env,
+                &bench.quarantine,
+                &mut |_, _| {},
+            )
+            .unwrap()
+        });
+        assert_eq!(restored.items.len(), files - left);
+        assert!(!restored.has_failure());
+    }
+
     /// Une exécution dont aucune issue n'est écrite, réconciliée puis purgée.
     fn reconcile_then_purge(&mut self) {
         let files = self.files;
@@ -415,6 +472,11 @@ fn pass(files: usize, layout: Layout) -> (Vec<Sample>, u64) {
     let mut bench = Bench::new(files, layout);
     bench.reconcile_then_purge();
     samples.append(&mut bench.samples);
+    if let Layout::Flat = layout {
+        let mut bench = Bench::new(files, layout);
+        bench.interrupt_then_restore();
+        samples.append(&mut bench.samples);
+    }
     (samples, journal_bytes)
 }
 
@@ -427,9 +489,9 @@ fn median(mut values: Vec<f64>) -> f64 {
 #[test]
 fn every_command_handles_every_file() {
     let _guard = support::no_spawn();
-    for layout in [Layout::Tree, Layout::Flat] {
+    for (layout, commands) in [(Layout::Tree, 6), (Layout::Flat, 8)] {
         let (samples, journal_bytes) = pass(40, layout);
-        assert_eq!(samples.len(), 6);
+        assert_eq!(samples.len(), commands);
         assert!(journal_bytes > 0);
     }
 }
@@ -487,6 +549,15 @@ fn measure() {
                 median(column(|sample| sample.processes.time)),
                 sample.processes.calls,
             );
+            if sample.planned.calls > 0 {
+                println!(
+                    "{files:>8} |   dont lignes « prévu » {:.2} ({}), « non exécuté » {:.2} ({})",
+                    median(column(|sample| sample.planned.time)),
+                    sample.planned.calls,
+                    median(column(|sample| sample.not_executed.time)),
+                    sample.not_executed.calls,
+                );
+            }
         }
         println!("{files:>8} | journal après clean : {journal_bytes} octets");
     }

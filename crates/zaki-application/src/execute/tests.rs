@@ -464,6 +464,8 @@ pub(crate) struct FakeJournal {
     pub(crate) fail_at: Option<usize>,
     /// Le processus « s'arrête » (panique) après l'ajout de cet enregistrement.
     pub(crate) halt_after: Option<&'static str>,
+    /// De même, dès que le journal a ce nombre d'enregistrements.
+    pub(crate) halt_at: Option<usize>,
     /// Le journal n'est plus sur le disque.
     pub(crate) lost: bool,
 }
@@ -476,6 +478,7 @@ impl FakeJournal {
             log: log.clone(),
             fail_at: None,
             halt_after: None,
+            halt_at: None,
             lost: false,
         }
     }
@@ -501,7 +504,7 @@ impl Journal for FakeJournal {
         let name = format!("{record:?}");
         let name = name.split([' ', '(']).next().unwrap_or_default().to_owned();
         self.log.borrow_mut().push(format!("append+sync {name}"));
-        if self.halt_after == Some(name.as_str()) {
+        if self.halt_after == Some(name.as_str()) || self.halt_at == Some(self.records.len()) {
             panic!("arrêt simulé après {name}");
         }
         Ok(())

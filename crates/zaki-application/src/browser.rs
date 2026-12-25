@@ -1,6 +1,7 @@
 //! Un cache de navigateur est un tout (ADR 0010) : ce que la mise de côté et la remise en
-//! place vérifient en plus, avant chaque fichier. Rien n'est écrit au journal pour un fichier
-//! laissé : il n'était pas encore prévu.
+//! place vérifient en plus, avant chaque fichier. Tous les fichiers d'un dossier sont notés au
+//! journal avant que le premier ne bouge : ceux qui sont laissés aussi. Un dossier jamais commencé
+//! n'y est pas.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -32,8 +33,8 @@ pub enum CacheLeft {
     /// place, ou n'est pas réglé.
     Incomplete,
     /// Remise en place : une exécution plus récente a pris des fichiers de ce dossier. Une mise
-    /// de côté interrompue ne note pas ce qu'elle a laissé : sans ce refus, un index reviendrait
-    /// sans les fichiers emportés depuis.
+    /// de côté interrompue par une version sans la liste écrite d'avance ne dit pas ce qu'elle a
+    /// laissé : sans ce refus, un index reviendrait sans les fichiers emportés depuis.
     Newer,
     /// Remise en place : une exécution plus récente ne se lit pas ; peut-être a-t-elle pris ce
     /// dossier.
@@ -117,9 +118,11 @@ impl Browsers {
         let rule = rule.filter(|rule| rule.root.is_browser())?;
         let watch = self.watches.entry(rule.id.clone()).or_default();
         let Some(folder) = self.folders.of(rule.root, &finding.path, env) else {
-            // Hors de tout dossier de cache : le contrôle de la cible le refusera.
+            // Sans son dossier, rien ne dit quels fichiers noter avec lui.
             self.current = None;
-            return None;
+            return Some(CacheLeft::Skipped(SkipReason::Unreadable(
+                "dossier de cache introuvable".into(),
+            )));
         };
         if self.current.as_ref() != Some(&folder.path) {
             self.current = Some(folder.path.clone());
@@ -132,6 +135,28 @@ impl Browsers {
             return Some(CacheLeft::IndexBlocked);
         }
         watch.before_file(rule, env)
+    }
+
+    /// Après `leave` : les rangs, dans `next`, des autres fichiers du même dossier de cache.
+    /// Aucun hors d'un cache de navigateur.
+    pub(crate) fn rest_of_folder(&self, finding: &Finding, next: &[Finding]) -> Vec<usize> {
+        let folder = self
+            .current
+            .as_ref()
+            .filter(|folder| is_within(&finding.path, folder) == Some(true));
+        let Some(folder) = folder else {
+            return Vec::new();
+        };
+        let same = |other: &Finding| {
+            other.rule_id == finding.rule_id && is_within(&other.path, folder) == Some(true)
+        };
+        (0..next.len()).filter(|at| same(&next[*at])).collect()
+    }
+
+    pub(crate) fn recheck(&mut self, finding: &Finding) {
+        if let Some(watch) = self.watches.get_mut(&finding.rule_id) {
+            watch.recheck();
+        }
     }
 
     /// Après un fichier traité : tout ce qui n'est pas un simple succès fait relire les

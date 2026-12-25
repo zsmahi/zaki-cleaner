@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::summary::{LISTED, files};
 pub use zaki_application::text::{
     browser_reason, cache_left, disk_space, display_path, failure, format_size, hidden,
     ignore_reason, issue_label, plain_path, unavailable, visible,
@@ -515,7 +516,8 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
 }
 
 /// Ce que la réconciliation a ajouté, exécution par exécution ; les problèmes en
-/// évidence, avec les deux chemins. Rien si elle n'a rien ajouté.
+/// évidence, avec les deux chemins. Rien si elle n'a rien ajouté. Au-delà de `LISTED`, les
+/// fichiers restés à leur place sont comptés : un cache de navigateur est noté d'avance en entier.
 pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
     let mut out = String::new();
     for execution in all {
@@ -523,7 +525,16 @@ pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
             Ok(items) if items.is_empty() => {}
             Ok(items) => {
                 let _ = writeln!(out, "Exécution {} réconciliée :", execution.execution);
-                for item in items {
+                let stayed = |record: &Record| matches!(record, Record::NotExecuted { .. });
+                let stayed_count = items.iter().filter(|item| stayed(&item.record)).count();
+                let counted = stayed_count > LISTED;
+                if counted {
+                    let _ = writeln!(out, "  {} restés à leur place", files(stayed_count));
+                }
+                for item in items
+                    .iter()
+                    .filter(|item| !(counted && stayed(&item.record)))
+                {
                     let _ = writeln!(
                         out,
                         "  {} : {}",
@@ -611,6 +622,34 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
     use zaki_application::{IssueKind, ScanIssue, ScanReport, builtin_rules};
     use zaki_domain::{Finding, TargetIdentity};
+
+    /// Un gros cache interrompu : ce qui est resté est compté, un problème garde sa ligne.
+    #[test]
+    fn files_left_by_an_interrupted_run_are_counted() {
+        let shown = |stayed: usize| {
+            let mut items: Vec<_> = (0..stayed as u64)
+                .map(|item| Record::NotExecuted { item })
+                .collect();
+            items.push(Record::Missing { item: 900 });
+            let item = |record| zaki_application::ReconciledItem {
+                record,
+                origin: PathBuf::from("a"),
+                in_quarantine: PathBuf::from("q"),
+                not_a_file: false,
+            };
+            let one = Reconciled {
+                execution: "1".into(),
+                outcome: Ok(items.into_iter().map(item).collect()),
+            };
+            reconciled(&[one], &zaki_infra::FsQuarantine)
+        };
+        let few = shown(LISTED);
+        assert_eq!(few.matches("resté à sa place").count(), LISTED);
+        let many = shown(LISTED + 1);
+        assert_eq!(many.lines().count(), 3, "{many}");
+        assert!(many.contains("  51 fichiers restés à leur place"), "{many}");
+        assert!(many.contains("INTROUVABLE"), "{many}");
+    }
 
     fn finding(path: &str, file: u128, size: u64, link_count: Option<u64>) -> Finding {
         let rule = &builtin_rules().unwrap()[0];

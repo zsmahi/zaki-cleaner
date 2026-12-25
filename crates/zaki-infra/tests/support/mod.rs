@@ -4,6 +4,7 @@
 
 #![allow(dead_code)] // chaque fichier de test n'en utilise qu'une partie
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +24,8 @@ pub struct TestEnvironment {
     pub caches: zaki_infra::CacheRoots,
     /// Processus de l'essai ; `None` : liste illisible. Jamais ceux du système.
     pub processes: Option<Vec<String>>,
+    /// Lectures des processus avant que Chrome soit ouvert ; `None` : jamais.
+    pub looks_left: Cell<Option<usize>>,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -37,6 +40,7 @@ impl TestEnvironment {
             protected: None,
             caches: zaki_infra::CacheRoots::default(),
             processes: Some(Vec::new()),
+            looks_left: Cell::new(None),
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -48,6 +52,11 @@ impl TestEnvironment {
 
 impl zaki_application::Processes for TestEnvironment {
     fn names(&self) -> std::io::Result<Vec<String>> {
+        match self.looks_left.get() {
+            Some(0) => return Ok(vec!["chrome.exe".into()]),
+            Some(left) => self.looks_left.set(Some(left - 1)),
+            None => {}
+        }
         let unreadable = || std::io::Error::other("refusé");
         self.processes.clone().ok_or_else(unreadable)
     }

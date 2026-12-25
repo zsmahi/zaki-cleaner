@@ -3,6 +3,7 @@
 //!
 //! Appelés seulement par `command`, qui tient le verrou de la quarantaine.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,8 @@ pub enum ItemResult {
     /// Déplacé, mais non confirmé (dossiers non synchronisés, ou quarantaine
     /// illisible) : laissé prévu, sans issue, pour qu'une réconciliation tranche.
     Undecided,
-    /// Fichier d'un cache de navigateur, laissé à sa place sans être tenté : rien au journal.
+    /// Fichier d'un cache de navigateur, laissé à sa place sans être tenté : « non exécuté » au
+    /// journal si son dossier était commencé, rien sinon.
     CacheLeft(CacheLeft),
     /// Pas traité : l'exécution s'était arrêtée.
     NotStarted,
@@ -89,7 +91,9 @@ impl ExecutionReport {
 /// ouverture, relecture et réévaluation (heure et règles actuelles), déplacement,
 /// synchronisation des dossiers, seconde lecture, issue écrite. Fin : `Finished`.
 /// Si le journal ne peut plus être écrit, plus rien n'est déplacé.
-/// Un cache de navigateur a ses conditions en plus, avant chaque `Planned` (`Browsers`).
+/// Un cache de navigateur a ses conditions en plus (`Browsers`), et tous les `Planned` d'un
+/// dossier sont écrits et synchronisés avant son premier déplacement : une remise en place sait
+/// ainsi ce qui a été laissé (ADR 0010).
 pub(crate) fn execute<S: QuarantineStore>(
     plan: ApprovedPlan,
     rules: &[Rule],
@@ -119,25 +123,42 @@ pub(crate) fn execute<S: QuarantineStore>(
         return report;
     }
     let mut browsers = Browsers::default();
+    let mut noted = HashSet::new();
     for (index, finding) in entries.iter().enumerate() {
         let item = index as u64;
         let rule = rules.iter().find(|rule| rule.id == finding.rule_id);
-        if let Some(left) = browsers.leave(finding, rule, env) {
+        let mut left = browsers.leave(finding, rule, env);
+        if left.is_none() && !noted.contains(&index) {
+            let with_it = browsers.rest_of_folder(finding, &entries[index + 1..]);
+            let ahead = !with_it.is_empty();
+            for next in std::iter::once(index).chain(with_it.into_iter().map(|at| index + 1 + at)) {
+                if let Err(error) = journal.append(&planned(next, &entries[next])) {
+                    stop(&mut report, index, error);
+                    return report;
+                }
+                noted.insert(next);
+                if ahead {
+                    // Rien de plus n'est traité, mais l'appelant sait que le travail avance.
+                    progress(report.items.len(), entries.len());
+                }
+            }
+            if ahead {
+                // Écrire la liste a pris du temps : les processus sont relus avant de déplacer.
+                browsers.recheck(finding);
+                left = browsers.leave(finding, rule, env);
+            }
+        }
+        if let Some(left) = left {
+            if noted.contains(&index)
+                && let Err(error) = journal.append(&Record::NotExecuted { item })
+            {
+                stop(&mut report, index, error);
+                return report;
+            }
             let left = ItemResult::CacheLeft(left);
             report.items.push((finding.path.clone(), left));
             progress(report.items.len(), entries.len());
             continue;
-        }
-        let planned = Record::Planned(Planned {
-            item,
-            origin: finding.path.clone(),
-            identity: finding.identity.clone(),
-            rule_id: finding.rule_id.clone(),
-            rule_version: finding.rule_version,
-        });
-        if let Err(error) = journal.append(&planned) {
-            stop(&mut report, index, error);
-            return report;
         }
         let processed = process(finding, item, rules, env, store);
         let written = match &processed.record {
@@ -157,6 +178,16 @@ pub(crate) fn execute<S: QuarantineStore>(
         report.stopped = Some(error.to_string());
     }
     report
+}
+
+fn planned(index: usize, finding: &Finding) -> Record {
+    Record::Planned(Planned {
+        item: index as u64,
+        origin: finding.path.clone(),
+        identity: finding.identity.clone(),
+        rule_id: finding.rule_id.clone(),
+        rule_version: finding.rule_version,
+    })
 }
 
 /// Ce que le traitement d'un élément a produit.

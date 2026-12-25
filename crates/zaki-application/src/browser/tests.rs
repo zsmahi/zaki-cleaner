@@ -24,6 +24,8 @@ pub(crate) enum Browser {
     OpenFrom(usize),
     /// Dès qu'il n'y a plus que ce nombre de fichiers en quarantaine.
     OpenUnder(usize),
+    /// Dès cette lecture des processus.
+    OpenAtLook(usize),
     /// Liste des processus illisible dès ce nombre.
     UnreadableFrom(usize),
 }
@@ -59,6 +61,7 @@ impl crate::Processes for BrowserEnv {
             Browser::Closed => false,
             Browser::OpenFrom(count) => aside >= count,
             Browser::OpenUnder(count) => aside <= count,
+            Browser::OpenAtLook(look) => self.looks.get() >= look,
             Browser::UnreadableFrom(count) if aside >= count => {
                 return Err(std::io::Error::other("refusé"));
             }
@@ -154,6 +157,7 @@ pub(crate) fn findings(files: &[(&str, u128)]) -> Vec<Finding> {
 }
 
 struct Bench {
+    log: Log,
     store: FakeStore,
     journal: FakeJournal,
     env: BrowserEnv,
@@ -165,6 +169,7 @@ fn bench(files: &[(&str, u128)], browser: Browser) -> Bench {
     let env = BrowserEnv::new(&store.disk, browser);
     Bench {
         journal: FakeJournal::new(&log),
+        log,
         env,
         store,
     }
@@ -182,7 +187,7 @@ impl Bench {
             store,
             journal,
             header(),
-            &mut |_, _| {},
+            &mut |done, _| self.log.borrow_mut().push(format!("progress {done}")),
         )
     }
 
@@ -190,11 +195,12 @@ impl Bench {
     fn journal_is_true(&self) {
         let states = element_states(&self.journal.records).unwrap();
         let disk = self.store.disk.borrow();
-        let aside: Vec<u64> = states
+        let mut aside: Vec<u64> = states
             .iter()
             .filter(|state| matches!(state.status, ElementStatus::InQuarantine { .. }))
             .map(|state| state.planned.item)
             .collect();
+        aside.sort_unstable();
         assert_eq!(aside, disk.quarantine.keys().copied().collect::<Vec<_>>());
         for state in &states {
             let at_origin = disk.origin.contains_key(&state.planned.origin);
@@ -340,7 +346,8 @@ fn browser_opened_in_the_middle_is_seen_within_one_interval() {
         let report = bench.run(&files);
         let done = results(&report).iter().filter(|r| **r == DONE).count();
         assert_eq!(done, 2 * RECHECK_EVERY);
-        assert_eq!(bench.env.looks.get(), 3);
+        // Une avant d'écrire la liste, puis une par intervalle.
+        assert_eq!(bench.env.looks.get(), 4);
         assert!(report.has_failure());
         bench.journal_is_true();
     }
@@ -371,6 +378,239 @@ fn halt_in_the_middle_is_reconciled() {
         reconcile_all(&bench.store, &records, &mut bench.journal).unwrap();
         bench.journal_is_true();
     }
+}
+
+// Liste du dossier écrite avant son premier déplacement (ADR 0010).
+
+/// Chaque dossier est noté en entier, une ligne synchronisée par fichier, avant que son premier
+/// fichier ne bouge ; un autre dossier n'est pas noté en avance.
+#[test]
+fn whole_folder_is_noted_before_its_first_move() {
+    // Les deux dossiers mêlés : l'ordre du plan ne garantit rien ici.
+    let mut mixed = FILES;
+    mixed.swap(1, 3);
+    for files in [FILES, mixed] {
+        let mut bench = bench(&files, Browser::Closed);
+        assert_eq!(results(&bench.run(&files)), vec![DONE; 7]);
+        let folder_of = |n: usize| match files[n].0 {
+            path if path.contains("/Cache/") => 0,
+            path if path.contains("/Code Cache/") => 1,
+            _ => 2,
+        };
+        let (mut noted, mut moved) = ([0; 3], [0; 3]);
+        let mut planned = bench
+            .journal
+            .records
+            .iter()
+            .filter_map(|record| match record {
+                Record::Planned(planned) => Some(usize::try_from(planned.item).unwrap()),
+                _ => None,
+            });
+        for line in bench.log.borrow().iter() {
+            if line == "append+sync Planned" {
+                noted[folder_of(planned.next().unwrap())] += 1;
+            } else if let Some(item) = line.strip_prefix("move_in ") {
+                let folder = folder_of(item.parse().unwrap());
+                assert_eq!(noted[folder], [3, 3, 1][folder], "{line}");
+                moved[folder] += 1;
+                if folder == 0 && moved[0] == 1 {
+                    assert_eq!(noted[1], 0, "le second dossier attend son tour");
+                }
+            }
+        }
+        assert_eq!((noted, moved), ([3, 3, 1], [3, 3, 1]));
+        bench.journal_is_true();
+    }
+}
+
+/// Un gros dossier prend du temps à noter : l'appelant est prévenu à chaque ligne.
+#[test]
+fn writing_the_list_reports_progress() {
+    let mut bench = bench(&FILES[..3], Browser::Closed);
+    bench.run(&FILES[..3]);
+    let log = bench.log.borrow();
+    let steps: Vec<_> = log
+        .iter()
+        .filter(|line| line.starts_with("progress"))
+        .collect();
+    let expected = [0, 0, 0, 1, 2, 3].map(|done| format!("progress {done}"));
+    assert_eq!(steps, expected.iter().collect::<Vec<_>>());
+}
+
+/// Dossier de cache introuvable : rien ne dit quoi noter avec le fichier, il reste.
+#[test]
+fn file_without_its_cache_folder_stays() {
+    let files = [("/nav/Default/Autre/index", 1)];
+    let mut bench = bench(&files, Browser::Closed);
+    let report = bench.run(&files);
+    assert!(matches!(
+        results(&report)[0],
+        ItemResult::CacheLeft(CacheLeft::Skipped(SkipReason::Unreadable(_)))
+    ));
+    assert!(
+        !bench
+            .journal
+            .records
+            .iter()
+            .any(|r| matches!(r, Record::Planned(_)))
+    );
+    bench.journal_is_true();
+}
+
+/// Écrire la liste prend du temps : les processus sont relus ensuite, avant tout déplacement.
+#[test]
+fn browser_opened_while_the_list_is_written() {
+    let mut bench = bench(&FILES[..3], Browser::OpenAtLook(2));
+    assert_eq!(results(&bench.run(&FILES[..3])), vec![OPEN; 3]);
+    assert!(bench.store.disk.borrow().quarantine.is_empty());
+    let kept = |record: &&Record| matches!(record, Record::NotExecuted { .. });
+    assert_eq!(bench.journal.records.iter().filter(kept).count(), 3);
+    bench.journal_is_true();
+}
+
+/// Le journal ne s'écrit plus pendant la liste, ou pour un fichier laissé : tout s'arrête, et
+/// la réconciliation retrouve ce que montre le disque.
+#[test]
+fn journal_failure_around_the_list_stops_everything() {
+    // En-tête, trois prévus, trois issues : pendant la liste, puis à la première ligne laissée.
+    for (fail_at, browser, aside) in [(2, Browser::Closed, 0), (4, Browser::OpenAtLook(2), 0)] {
+        let mut bench = bench(&FILES, browser);
+        bench.journal.fail_at = Some(fail_at);
+        let report = bench.run(&FILES);
+        assert_eq!(results(&report), vec![ItemResult::NotStarted; 7]);
+        assert!(report.stopped.is_some());
+        assert_eq!(bench.store.disk.borrow().quarantine.len(), aside);
+        bench.journal.fail_at = None;
+        let records = bench.journal.records.clone();
+        reconcile_all(&bench.store, &records, &mut bench.journal).unwrap();
+        bench.journal_is_true();
+    }
+}
+
+/// Ce que deviennent les fichiers restés à leur place après une interruption.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fate {
+    Untouched,
+    /// Le dernier, jamais tenté, effacé hors de Zaki : le cas des vrais navigateurs (essai n° 1).
+    OneErased,
+    /// De même, ou emportés par une mise de côté plus récente dont il ne reste rien.
+    AllErased,
+    /// Le navigateur a refait son index et remplacé les autres.
+    Rebuilt,
+}
+
+/// Où l'interruption tombe.
+#[derive(Clone, Copy, Debug)]
+enum Halt {
+    /// Arrêt brutal dès que le journal a ce nombre d'enregistrements.
+    Record(usize),
+    /// Arrêt brutal après cette étape du premier fichier, déplacé mais sans issue.
+    Step(&'static str),
+    /// Navigateur ouvert dès que ce nombre de fichiers est de côté.
+    Opened(usize),
+}
+
+/// Une mise de côté du premier dossier, interrompue, puis reprise par les vraies commandes.
+fn interrupted_run(halt: Halt, fate: Fate) -> (FakeQuarantine, Rc<RefCell<Disk>>, usize) {
+    let browser = match halt {
+        Halt::Opened(count) => Browser::OpenFrom(count),
+        _ => Browser::Closed,
+    };
+    let mut bench = bench(&FILES[..3], browser);
+    match halt {
+        Halt::Record(count) => bench.journal.halt_at = Some(count),
+        Halt::Step(step) => bench.store.halt_after = Some(step),
+        // Un fichier bloqué fait relire les processus tout de suite.
+        Halt::Opened(count) => bench.store.locked.push(abs(FILES[count].0)),
+    }
+    let halted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bench.run(&FILES[..3]);
+    }));
+    assert_eq!(
+        halted.is_err(),
+        !matches!(halt, Halt::Opened(_)),
+        "{halt:?}"
+    );
+    let disk = bench.store.disk.clone();
+    let left: Vec<PathBuf> = disk.borrow().origin.keys().cloned().collect();
+    let other = crate::execute::tests::identity(90);
+    let mut now = disk.borrow_mut();
+    match fate {
+        Fate::Untouched => {}
+        Fate::OneErased => drop(left.last().and_then(|path| now.origin.remove(path))),
+        Fate::AllErased => now.origin.clear(),
+        Fate::Rebuilt => {
+            now.origin.clear();
+            now.origin.insert(abs(FILES[0].0), other.clone());
+            now.origin
+                .insert(abs("/nav/Default/Cache/Cache_Data/f_9"), other);
+        }
+    }
+    drop(now);
+    let stored = Stored {
+        records: bench.journal.disk.clone(),
+        disk,
+    };
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+    (quarantine, disk, left.len())
+}
+
+/// Pendant la liste, juste après, au milieu du déplacement, à la fin : la remise refuse ou
+/// rend un cache complet, et ce qui reste de côté se supprime sans toucher au reste.
+#[test]
+fn interrupted_folder_comes_back_whole_or_not_at_all() {
+    // En-tête, trois prévus, trois issues, fin.
+    let mut halts: Vec<Halt> = (1..=8).map(Halt::Record).collect();
+    halts.extend(["open", "move_in", "sync_dirs"].map(Halt::Step));
+    halts.extend([1, 2].map(Halt::Opened));
+    let whole: BTreeMap<PathBuf, TargetIdentity> = FILES[..3]
+        .iter()
+        .map(|(path, file)| (abs(path), crate::execute::tests::identity(*file)))
+        .collect();
+    let (mut refused, mut complete) = (0, 0);
+    for halt in halts {
+        for fate in [
+            Fate::Untouched,
+            Fate::OneErased,
+            Fate::AllErased,
+            Fate::Rebuilt,
+        ] {
+            let case = format!("{halt:?} {fate:?}");
+            let (quarantine, disk, left_there) = interrupted_run(halt, fate);
+            let env = BrowserEnv::new(&disk, Browser::Closed);
+            let before = disk.borrow().clone();
+            let report = put_back(&quarantine, &env, None).unwrap();
+            let after = disk.borrow().clone();
+            if after.origin != before.origin {
+                // Quelque chose est revenu : alors tout y est, et rien ne reste de côté.
+                assert_eq!(after.origin, whole, "{case}");
+                assert!(after.quarantine.is_empty(), "{case}");
+                complete += 1;
+            } else if !before.quarantine.is_empty() {
+                assert_eq!(after, before, "{case}");
+                assert!(report.has_failure(), "{case}");
+                refused += 1;
+            }
+            // Rien de changé à la place d'origine, ou tout est parti : la remise doit marcher.
+            let intact = fate == Fate::Untouched || (left_there == 0 && fate != Fate::Rebuilt);
+            if intact {
+                assert_eq!(after.origin, whole, "{case}");
+            }
+
+            // La suppression, elle, reste possible dans tous les cas.
+            let (quarantine, disk, _) = interrupted_run(halt, fate);
+            let env = BrowserEnv::new(&disk, Browser::Closed);
+            let origin = disk.borrow().origin.clone();
+            let mut prepared = crate::prepare_purge("1", None, &env, &&quarantine).unwrap();
+            if let Some(plan) = prepared.plan.take() {
+                let report = crate::purge(prepared, plan.approve(), &mut |_, _| {});
+                assert_eq!(report.stopped, None, "{case}");
+            }
+            assert!(disk.borrow().quarantine.is_empty(), "{case}");
+            assert_eq!(disk.borrow().origin, origin, "{case}");
+        }
+    }
+    assert!(refused > 0 && complete > 0, "{refused} {complete}");
 }
 
 // Remise en place.
