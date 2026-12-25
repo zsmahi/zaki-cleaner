@@ -17,9 +17,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use zaki_application::{
-    EntryKind, Environment, Execution, FoundEntry, ItemResult, Journal, LockedQuarantine,
-    PurgeResult, Quarantine, QuarantineRefused, QuarantineUnavailable, RestoreResult, ScanIssue,
-    builtin_rules, clean, list, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
+    CacheFolder, EntryKind, Environment, Execution, FoundEntry, ItemResult, Journal,
+    LockedQuarantine, PurgeResult, Quarantine, QuarantineRefused, QuarantineUnavailable,
+    RestoreResult, ScanIssue, builtin_rules, clean, list, prepare, prepare_purge, purge,
+    quarantine_volume, restore, scan,
 };
 use zaki_domain::{
     ApprovedPlan, InvalidProtectedPath, Platform, ProtectedPaths, Record, RootVar, Rule,
@@ -107,6 +108,9 @@ impl Environment for MeteredEnvironment {
             }
             self.inner.allowed_roots(var)
         })
+    }
+    fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
+        self.roots.measure(|| self.inner.cache_folder(var, path))
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
         self.roots.measure(|| self.inner.reserved(var))

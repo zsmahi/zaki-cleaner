@@ -454,6 +454,10 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
             let error = visible(error);
             format!("Un de ses dossiers est illisible, laissé tel quel : {error}.")
         }
+        // Un seul de ses dossiers de cache, lui aussi.
+        SkipReason::IndexMissing => {
+            "Un de ses dossiers de cache n'a pas d'index : laissé tel quel.".to_owned()
+        }
         SkipReason::NotAFolder => {
             "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()
         }

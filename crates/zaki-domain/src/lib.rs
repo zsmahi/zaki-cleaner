@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cache_index;
 mod evaluate;
 mod finding;
 mod journal;
@@ -14,6 +15,7 @@ mod rule;
 #[cfg(test)]
 mod test_support;
 
+pub use cache_index::{is_cache_index, lacks_cache_index};
 pub use evaluate::{EvaluationIssue, evaluate};
 pub use finding::{Candidate, Finding, TargetIdentity};
 pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, PURGE_SCHEMA, Planned, Record};

@@ -9,7 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use zaki_application::{Environment, IssueKind, Processes, QuarantineRefused, ScanIssue};
+use zaki_application::{
+    CacheFolder, Environment, IssueKind, Processes, QuarantineRefused, ScanIssue,
+};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 use crate::cache_roots::CacheRoots;
@@ -85,6 +87,9 @@ impl Environment for SystemEnvironment {
         self.allowed_roots(var)
             .iter()
             .any(|allowed| allowed.as_os_str() == root.as_os_str())
+    }
+    fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
+        CacheRoots::system().cache_folder(var, path)
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
         if var.is_browser() {

@@ -8,8 +8,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use serde_json::{Value, json};
 use zaki_application::{
-    Environment, FileSystem, Processes, Quarantine, QuarantineRefused, ScanIssue, TooRecent,
-    Visited, Visitor, list, rules_for, scan,
+    CacheFolder, Environment, FileSystem, Processes, Quarantine, QuarantineRefused, ScanIssue,
+    TooRecent, Visited, Visitor, list, rules_for, scan,
 };
 use zaki_desktop::Desk;
 use zaki_domain::{
@@ -388,6 +388,9 @@ impl Environment for Paused {
     }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
         self.env.accepts(var, root)
+    }
+    fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
+        self.env.cache_folder(var, path)
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
         self.env.reserved(var)

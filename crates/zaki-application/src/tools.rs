@@ -1,12 +1,13 @@
 //! Programmes ouverts qui se servent peut-être d'un cache. Jamais un refus ici : rien ne dit
 //! qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié. Un navigateur
-//! ouvert, lui, est écarté par `scan` (ADR 0010).
+//! ouvert, lui, est écarté (`maybe_open`, ADR 0010).
 
 use std::collections::BTreeMap;
 
 use zaki_domain::{Rule, RuleId};
 
-use crate::ports::Processes;
+use crate::ports::{Environment, Processes};
+use crate::scan::SkipReason;
 
 /// Par règle, ses programmes ouverts et leur nombre ; seulement les règles concernées.
 /// `None` : elle nomme des programmes, mais la liste n'a pas pu être lue.
@@ -41,4 +42,20 @@ pub fn tools_in_use<'a>(
             (!tools.is_empty()).then_some((&rule.id, Some(tools)))
         })
         .collect()
+}
+
+/// Pourquoi ne rien lire d'un navigateur. Le doute vaut « ouvert » : une liste de processus
+/// illisible, ou une règle qui n'en nomme aucun.
+pub(crate) fn maybe_open(rule: &Rule, env: &(impl Environment + ?Sized)) -> Option<SkipReason> {
+    if !rule.root.is_browser() {
+        return None;
+    }
+    if rule.used_by.is_empty() {
+        return Some(SkipReason::ProcessesUnreadable);
+    }
+    let open = tools_in_use([rule], env).remove(&rule.id)?;
+    Some(match open {
+        Some(_) => SkipReason::BrowserOpen,
+        None => SkipReason::ProcessesUnreadable,
+    })
 }

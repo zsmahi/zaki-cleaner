@@ -14,7 +14,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zaki_application::{IssueKind, ScanIssue, SkipReason};
+use zaki_application::{CacheFolder, IssueKind, ScanIssue, SkipReason};
 use zaki_domain::{ProfileName, RootVar, is_within};
 
 use crate::env::canonical_ancestor;
@@ -201,6 +201,50 @@ impl CacheRoots {
             .iter()
             .flatten()
             .any(|real| real.as_os_str() == root.as_os_str())
+    }
+
+    /// Le dossier de cache où est `path`, refait depuis l'emplacement fixe comme dans `accepts`.
+    /// Seuls les noms du profil et du cache viennent de `path`, et sont contrôlés.
+    pub fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
+        for (base, place) in self.located_places(var) {
+            let Ok(location) = expected(base, place.folders) else {
+                continue;
+            };
+            if is_within(path, &location) != Some(true) {
+                continue;
+            }
+            let depth = location.components().count();
+            let mut names = path
+                .components()
+                .skip(depth)
+                .map(|c| c.as_os_str().to_str());
+            let (Some(Some(profile)), Some(Some(cache)), Some(_)) =
+                (names.next(), names.next(), names.next())
+            else {
+                continue;
+            };
+            let Some(profile) = ProfileName::new(profile) else {
+                continue;
+            };
+            let same = |fixed: &&&str| fixed.eq_ignore_ascii_case(cache);
+            let Some(cache) = place.caches.iter().find(same) else {
+                continue;
+            };
+            let mut folders = place.folders.to_vec();
+            folders.extend([profile.as_str(), cache]);
+            // Le dossier tel que `path` l'écrit : le chemin réel doit être exactement lui.
+            let written: PathBuf = path.components().take(depth + 2).collect();
+            let unusable = match fixed_folder(base, &folders) {
+                Ok(real) if real.as_os_str() == written.as_os_str() => None,
+                Ok(_) => Some(SkipReason::NotAFolder),
+                Err((_, reason)) => Some(reason),
+            };
+            return Some(CacheFolder {
+                path: written,
+                unusable,
+            });
+        }
+        None
     }
 
     /// Emplacements entiers d'un navigateur, installé ou non. Seule la base est lue.

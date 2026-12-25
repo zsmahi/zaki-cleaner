@@ -11,7 +11,7 @@ use zaki_domain::{
 };
 
 use crate::quarantine::QuarantineRefused;
-use crate::scan::ScanIssue;
+use crate::scan::{ScanIssue, SkipReason};
 
 /// Une entrée d'un parcours.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +50,14 @@ pub trait FileSystem {
     }
 }
 
+/// Dossier de cache d'un profil de navigateur, contrôlé maintenant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CacheFolder {
+    pub path: PathBuf,
+    /// Absent, illisible, ou un lien à un niveau de son chemin : rien n'y est pris ni remis.
+    pub unusable: Option<SkipReason>,
+}
+
 /// Les processus en font partie : l'analyse écarte un navigateur ouvert avant de rien y lire.
 pub trait Environment: Processes {
     fn platform(&self) -> Platform;
@@ -66,6 +74,12 @@ pub trait Environment: Processes {
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
         let same = |allowed: &PathBuf| allowed.as_os_str() == root.as_os_str();
         self.allowed_roots(var).iter().any(same)
+    }
+    /// Dossier de cache qui contient `path`, pour un navigateur : même forme et mêmes contrôles
+    /// que `accepts`. `None` : `path` n'est dans aucun. Par défaut, rien d'un navigateur ne
+    /// peut donc être déplacé ni remis.
+    fn cache_folder(&self, _var: RootVar, _path: &Path) -> Option<CacheFolder> {
+        None
     }
     /// Dossiers que la quarantaine ne doit pas recouvrir. Pour un navigateur, tout son
     /// emplacement : ses profils ne sont pas lus pour cela. Sans valeur par défaut : une

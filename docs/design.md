@@ -252,8 +252,9 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Reconnu au nom de son processus. Zaki n'ouvre et ne ferme aucun processus.
 - À l'analyse : sa règle est écartée, avec sa raison ; le code de sortie ne change pas, comme pour un cache absent. L'interface montre la carte « Indisponible », sans taille ni part du total : « Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau ». » Brave et Vivaldi peuvent demander cette confirmation ; Zaki ne la donne jamais à la place de l'utilisateur.
 - Après la confirmation, juste avant son premier fichier : rouvert, son cache reste en place et le rapport le dit.
-- Pendant le déplacement : les processus sont relus régulièrement, et dès qu'un fichier est bloqué. Navigateur vu ouvert : plus rien n'est pris chez lui, les autres règles continuent, code 3. La fréquence est fixée par une mesure.
-- L'index du cache part en premier ; s'il est bloqué, rien d'autre n'est pris dans ce dossier.
+- Pendant le déplacement : les processus sont relus régulièrement, et dès qu'un fichier est bloqué. Navigateur vu ouvert : plus rien n'est pris chez lui, les autres règles continuent, code 3. La fréquence est fixée par une mesure : tous les 200 fichiers, environ une seconde, et au début de chaque dossier de cache.
+- L'index du cache part en premier ; s'il est bloqué, rien d'autre n'est pris dans ce dossier, code 3.
+- Un dossier de cache qui a des fichiers sans leur index est laissé et signalé dès l'analyse : son format est inconnu, ou il a déjà été pris en partie.
 
 ### Remise en place
 

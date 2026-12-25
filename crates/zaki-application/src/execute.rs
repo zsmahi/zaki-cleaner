@@ -4,7 +4,7 @@
 //! Appelés seulement par `command`, qui tient le verrou de la quarantaine.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use zaki_domain::{
     ApprovedPlan, ElementStatus, EvaluationIssue, Failure, Finding, Header, IgnoreReason,
@@ -12,6 +12,7 @@ use zaki_domain::{
     reconcile_quarantine, reconcile_restore,
 };
 
+use crate::browser::{Browsers, CacheLeft};
 use crate::ports::{Environment, Journal, Outcome, Progress, QuarantineStore, RootCheck};
 
 /// Issue d'un élément du plan.
@@ -34,6 +35,8 @@ pub enum ItemResult {
     /// Déplacé, mais non confirmé (dossiers non synchronisés, ou quarantaine
     /// illisible) : laissé prévu, sans issue, pour qu'une réconciliation tranche.
     Undecided,
+    /// Fichier d'un cache de navigateur, laissé à sa place sans être tenté : rien au journal.
+    CacheLeft(CacheLeft),
     /// Pas traité : l'exécution s'était arrêtée.
     NotStarted,
 }
@@ -66,13 +69,17 @@ impl ExecutionReport {
     }
 
     /// Code 3 : un élément a échoué, est introuvable ou est un substitut conservé
-    /// (à traiter à la main), ou l'exécution s'est arrêtée.
+    /// (à traiter à la main), un cache de navigateur n'a pas été pris en entier, ou
+    /// l'exécution s'est arrêtée.
     pub fn has_failure(&self) -> bool {
         self.stopped.is_some()
             || self.items.iter().any(|(_, result)| {
                 matches!(
                     result,
-                    ItemResult::Failed(_) | ItemResult::Missing | ItemResult::KeptSubstitute { .. }
+                    ItemResult::Failed(_)
+                        | ItemResult::Missing
+                        | ItemResult::KeptSubstitute { .. }
+                        | ItemResult::CacheLeft(_)
                 )
             })
     }
@@ -82,6 +89,7 @@ impl ExecutionReport {
 /// ouverture, relecture et réévaluation (heure et règles actuelles), déplacement,
 /// synchronisation des dossiers, seconde lecture, issue écrite. Fin : `Finished`.
 /// Si le journal ne peut plus être écrit, plus rien n'est déplacé.
+/// Un cache de navigateur a ses conditions en plus, avant chaque `Planned` (`Browsers`).
 pub(crate) fn execute<S: QuarantineStore>(
     plan: ApprovedPlan,
     rules: &[Rule],
@@ -110,8 +118,16 @@ pub(crate) fn execute<S: QuarantineStore>(
         stop(&mut report, 0, error);
         return report;
     }
+    let mut browsers = Browsers::default();
     for (index, finding) in entries.iter().enumerate() {
         let item = index as u64;
+        let rule = rules.iter().find(|rule| rule.id == finding.rule_id);
+        if let Some(left) = browsers.leave(finding, rule, env) {
+            let left = ItemResult::CacheLeft(left);
+            report.items.push((finding.path.clone(), left));
+            progress(report.items.len(), entries.len());
+            continue;
+        }
         let planned = Record::Planned(Planned {
             item,
             origin: finding.path.clone(),
@@ -128,6 +144,7 @@ pub(crate) fn execute<S: QuarantineStore>(
             Some(record) => journal.append(record),
             None => Ok(()),
         };
+        browsers.after(finding, processed.result == ItemResult::Done);
         report.quarantined_bytes += processed.quarantined_bytes;
         report.items.push((finding.path.clone(), processed.result));
         progress(report.items.len(), entries.len());
@@ -241,11 +258,8 @@ fn verify<S: QuarantineStore>(
     let protected = env
         .protected_paths()
         .map_err(|_| ignored(IgnoreReason::Protected))?;
-    let root = env
-        .resolve(rule.root)
-        .map_err(|_| ignored(IgnoreReason::Protected))?;
-    let allowed = env.allowed_roots(rule.root);
-    if !allowed.iter().any(|a| a.as_os_str() == root.as_os_str()) || !protected.allows_root(&root) {
+    let root = accepted_root(rule, &finding.path, env).ok_or(ignored(IgnoreReason::Protected))?;
+    if !protected.allows_root(&root) {
         return Err(ignored(IgnoreReason::Protected));
     }
     let check = RootCheck { root, protected };
@@ -263,6 +277,19 @@ fn verify<S: QuarantineStore>(
             "date de modification dans le futur".into(),
         ))),
     }
+}
+
+/// La racine de la règle, acceptée maintenant. Pour un navigateur, le dossier de cache où est
+/// la cible.
+fn accepted_root(rule: &Rule, target: &Path, env: &impl Environment) -> Option<PathBuf> {
+    if rule.root.is_browser() {
+        let folder = env.cache_folder(rule.root, target)?;
+        return folder.unusable.is_none().then_some(folder.path);
+    }
+    let root = env.resolve(rule.root).ok()?;
+    let allowed = env.allowed_roots(rule.root);
+    let same = |allowed: &PathBuf| allowed.as_os_str() == root.as_os_str();
+    allowed.iter().any(same).then_some(root)
 }
 
 #[derive(Debug)]

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use zaki_application::{Environment, Processes, QuarantineRefused, ScanIssue};
+use zaki_application::{CacheFolder, Environment, Processes, QuarantineRefused, ScanIssue};
 use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 pub struct TestEnvironment {
@@ -17,6 +17,8 @@ pub struct TestEnvironment {
     pub caches: zaki_infra::CacheRoots,
     /// Processus de l'essai ; `None` : liste illisible. Jamais ceux du système.
     pub processes: Option<Vec<String>>,
+    /// Un programme de plus, ouvert dès que sa cellule est vraie.
+    pub opened: Option<(String, std::rc::Rc<std::cell::Cell<bool>>)>,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -28,6 +30,7 @@ impl TestEnvironment {
             home: base.join("home"),
             caches: zaki_infra::CacheRoots::default(),
             processes: Some(Vec::new()),
+            opened: None,
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -67,6 +70,9 @@ impl Environment for TestEnvironment {
             .iter()
             .any(|allowed| allowed.as_os_str() == root.as_os_str())
     }
+    fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
+        self.caches.cache_folder(var, path)
+    }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
         if var.is_browser() {
             return self.caches.reserved(var);
@@ -90,7 +96,13 @@ impl Environment for TestEnvironment {
 impl Processes for TestEnvironment {
     fn names(&self) -> std::io::Result<Vec<String>> {
         let unreadable = || std::io::Error::other("refusé");
-        self.processes.clone().ok_or_else(unreadable)
+        let mut names = self.processes.clone().ok_or_else(unreadable)?;
+        if let Some((name, open)) = &self.opened
+            && open.get()
+        {
+            names.push(name.clone());
+        }
+        Ok(names)
     }
 }
 

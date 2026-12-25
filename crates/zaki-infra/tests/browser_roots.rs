@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zaki_application::{
-    Environment, IssueKind, ItemResult, QuarantineRefused, ScanIssue, SkipReason, builtin_rules,
-    clean, prepare, quarantine_volume, scan, validate_quarantine_dir,
+    CacheFolder, CacheLeft, CleanReport, Environment, IssueKind, ItemResult, QuarantineRefused,
+    ScanIssue, SkipReason, builtin_rules, clean, prepare, quarantine_volume, scan,
+    validate_quarantine_dir,
 };
-use zaki_domain::{Platform, ProfileName, RootVar, Rule};
+use zaki_domain::{CleaningPlan, Platform, ProfileName, RootVar, Rule, is_cache_index};
 use zaki_infra::{FsQuarantine, StdFileSystem};
 
 mod support;
@@ -660,31 +661,179 @@ fn each_browser_rule_finds_only_its_caches() {
     }
 }
 
-/// Étape B du plan : trouver, sans rien déplacer. L'étape C remplacera cet essai.
-#[test]
-fn browser_cache_is_not_moved_yet() {
-    let bench = bench();
-    let files = full_profile(&bench, RootVar::Chrome);
+/// Un profil rempli comme par un vrai navigateur : index, blocs et fichiers séparés.
+fn real_cache(bench: &Bench, browser: RootVar) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for cache in bench.caches(browser, "Default") {
+        let names: &[&str] = if cache.ends_with("Cache") && !cache.ends_with("Code Cache") {
+            &[
+                "Cache_Data/a_1",
+                "Cache_Data/data_0",
+                "Cache_Data/index",
+                "No_Vary_Search/x",
+            ]
+        } else {
+            &[
+                "js/index-dir/the-real-index",
+                "js/0a_0",
+                "js/index",
+                "wasm/index",
+            ]
+        };
+        for name in names {
+            let file = name
+                .split('/')
+                .fold(cache.clone(), |path, name| path.join(name));
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, name).unwrap();
+            files.push(file);
+        }
+    }
+    write_list(bench, browser, &["Default"]);
+    files
+}
+
+fn only(browser: RootVar) -> Vec<Rule> {
     let mut rules = browser_rules();
-    rules.retain(|rule| rule.root == RootVar::Chrome);
-    let report = scan(&rules, &bench.env, &StdFileSystem);
+    rules.retain(|rule| rule.root == browser);
+    rules
+}
+
+/// Le plan montré : dans chaque dossier de cache, les index avant tout le reste.
+fn plan_of(bench: &Bench, rules: &[Rule]) -> CleaningPlan {
+    let report = scan(rules, &bench.env, &StdFileSystem);
+    assert_eq!((&report.issues, &report.skipped), (&vec![], &vec![]));
     let volume = quarantine_volume(&bench.env, &FsQuarantine).unwrap();
-    let plan = prepare(&report, volume).unwrap().plan.unwrap();
-    assert_eq!(plan.entries().len(), files.len());
-    let now = bench.env.now();
-    let done = clean(
-        plan.approve(),
-        &rules,
-        &bench.env,
-        &FsQuarantine,
-        now,
-        &mut |_, _| {},
-    );
-    let items = done.unwrap().report.items;
-    assert_eq!(items.len(), files.len());
+    prepare(&report, volume).unwrap().plan.unwrap()
+}
+
+fn clean_all(bench: &Bench, rules: &[Rule]) -> CleanReport {
+    let (plan, now) = (plan_of(bench, rules).approve(), bench.env.now());
+    clean(plan, rules, &bench.env, &FsQuarantine, now, &mut |_, _| {}).unwrap()
+}
+
+/// Les cinq navigateurs, mis de côté pour de vrai dans le dossier de l'essai : tout le cache,
+/// dans l'ordre montré, et rien d'autre du profil.
+#[test]
+fn whole_cache_is_set_aside_index_first() {
+    let _guard = support::no_spawn();
+    for browser in BROWSERS {
+        let bench = bench();
+        let kept = full_profile(&bench, browser)[0]
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("Cookies");
+        for cache in bench.caches(browser, "Default") {
+            fs::remove_file(cache.join("index")).unwrap();
+        }
+        let files = real_cache(&bench, browser);
+        let rules = only(browser);
+        let shown: Vec<PathBuf> = plan_of(&bench, &rules)
+            .entries()
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        for cache in bench.caches(browser, "Default") {
+            let inside = shown.iter().filter(|file| file.starts_with(&cache));
+            let ranks: Vec<bool> = inside.map(|file| !is_cache_index(&cache, file)).collect();
+            assert!(!ranks[0] && ranks.is_sorted(), "{browser:?} {ranks:?}");
+        }
+        let done = clean_all(&bench, &rules).report;
+        let moved: Vec<PathBuf> = done.items.iter().map(|(path, _)| path.clone()).collect();
+        assert_eq!(moved, shown);
+        assert!(
+            done.items
+                .iter()
+                .all(|(_, result)| *result == ItemResult::Done)
+        );
+        assert!(!done.has_failure());
+        assert_eq!(done.items.len(), files.len());
+        assert!(files.iter().all(|file| !file.exists()));
+        assert!(kept.exists());
+    }
+}
+
+/// Un dossier de cache sans index est dit et laissé ; l'autre dossier du profil est pris.
+#[test]
+fn cache_without_its_index_is_left() {
+    let bench = bench();
+    real_cache(&bench, RootVar::Chrome);
+    let [pages, code] = &bench.caches(RootVar::Chrome, "Default")[..] else {
+        panic!("deux dossiers attendus")
+    };
+    fs::remove_file(pages.join("Cache_Data").join("index")).unwrap();
+    let report = scan(&only(RootVar::Chrome), &bench.env, &StdFileSystem);
+    assert!(!report.findings.is_empty());
     assert!(
-        items.iter().all(|(_, result)| *result != ItemResult::Done),
-        "{items:?}"
+        report
+            .findings
+            .iter()
+            .all(|found| found.path.starts_with(code))
     );
-    assert!(files.iter().all(|file| file.exists()));
+    let left: Vec<_> = report
+        .skipped
+        .iter()
+        .map(|s| (&s.path, &s.reason))
+        .collect();
+    assert_eq!(left, [(&Some(pages.clone()), &SkipReason::IndexMissing)]);
+}
+
+/// Mêmes formes acceptées que `accepts`, à partir d'un fichier.
+#[test]
+fn cache_folder_of_a_file() {
+    let bench = bench();
+    for browser in BROWSERS {
+        for cache in bench.fill(browser, "Default") {
+            let folder = |path: &Path| bench.env.cache_folder(browser, path);
+            let usable = Some(CacheFolder {
+                path: cache.clone(),
+                unusable: None,
+            });
+            assert_eq!(folder(&cache.join("index")), usable);
+            assert_eq!(folder(&cache.join("a").join("b")), usable);
+            let profile = cache.parent().unwrap();
+            // Le dossier lui-même, son profil, un autre dossier, ou le cache d'un autre profil.
+            assert_eq!(folder(&cache), None);
+            assert_eq!(folder(&profile.join("Cookies")), None);
+            assert_eq!(folder(&profile.join("GPUCache").join("index")), None);
+            assert_eq!(folder(&bench.base.join("root").join("index")), None);
+            let gone = profile
+                .with_file_name("Parti")
+                .join(cache.file_name().unwrap());
+            let gone = folder(&gone.join("index")).unwrap();
+            assert_eq!(gone.unusable, Some(SkipReason::Absent));
+            for other in BROWSERS.into_iter().filter(|other| *other != browser) {
+                assert_eq!(bench.env.cache_folder(other, &cache.join("index")), None);
+            }
+        }
+    }
+    let system = bench.caches(RootVar::Chrome, "NUL")[0].join("index");
+    assert_eq!(bench.env.cache_folder(RootVar::Chrome, &system), None);
+}
+
+/// Un lien à la place du dossier de cache depuis l'analyse : rien n'est pris à travers.
+#[test]
+fn folder_replaced_by_a_link_is_left() {
+    let _guard = support::no_spawn();
+    let bench = bench();
+    real_cache(&bench, RootVar::Chrome);
+    let rules = only(RootVar::Chrome);
+    let plan = plan_of(&bench, &rules).approve();
+    let pages = &bench.caches(RootVar::Chrome, "Default")[0];
+    let elsewhere = bench.base.join("ailleurs");
+    fs::rename(pages, &elsewhere).unwrap();
+    link_dir(&elsewhere, pages);
+    let now = bench.env.now();
+    let done = clean(plan, &rules, &bench.env, &FsQuarantine, now, &mut |_, _| {}).unwrap();
+    let left = ItemResult::CacheLeft(CacheLeft::Skipped(SkipReason::NotAFolder));
+    for (path, result) in &done.report.items {
+        let expected = if path.starts_with(pages) {
+            &left
+        } else {
+            &ItemResult::Done
+        };
+        assert_eq!(result, expected, "{}", path.display());
+    }
+    assert!(elsewhere.join("Cache_Data").join("index").exists());
 }

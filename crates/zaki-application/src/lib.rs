@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod browser;
 mod command;
 mod execute;
 mod plan;
@@ -14,6 +15,7 @@ mod scan;
 pub mod text;
 mod tools;
 
+pub use browser::CacheLeft;
 pub use command::{
     CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Occupied, Reconciled,
     ReconciledItem, Selector, clean, list, quarantine_volume,
@@ -21,7 +23,7 @@ pub use command::{
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
 pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
-    EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
+    CacheFolder, EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
     LockedQuarantine, Outcome, Processes, Progress, Quarantine, QuarantineStore,
     QuarantineUnavailable, RootCheck, TooRecent, Visited, Visitor,
 };

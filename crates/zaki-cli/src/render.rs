@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 pub use zaki_application::text::{
-    browser_reason, disk_space, display_path, failure, format_size, hidden, ignore_reason,
-    issue_label, plain_path, unavailable, visible,
+    browser_reason, cache_left, disk_space, display_path, failure, format_size, hidden,
+    ignore_reason, issue_label, plain_path, unavailable, visible,
 };
 use zaki_application::{
     EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled, RuleError,
@@ -187,6 +187,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                         count = Some(*n);
                         ("profiles_unlisted", None, None)
                     }
+                    SkipReason::IndexMissing => ("index_missing", None, None),
                 };
                 JsonSkipped {
                     rule_id: &rule.rule_id.0,

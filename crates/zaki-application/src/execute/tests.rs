@@ -166,6 +166,8 @@ pub(crate) struct FakeStore {
     pub(crate) sync_fails: bool,
     /// Chemins que le chemin réel révèle protégés (jonction, forme Unicode…).
     really_protected: Vec<PathBuf>,
+    /// Origines qu'un programme tient ouvertes : elles ne peuvent pas être déplacées.
+    pub(crate) locked: Vec<PathBuf>,
     /// La quarantaine ne se lit pas (antivirus, droits).
     unreadable: Cell<bool>,
     pub(crate) purge_fault: PurgeFault,
@@ -189,6 +191,7 @@ impl FakeStore {
             halt_after: None,
             sync_fails: false,
             really_protected: Vec::new(),
+            locked: Vec::new(),
             unreadable: Cell::new(false),
             purge_fault: PurgeFault::None,
             moved: Cell::new(false),
@@ -216,6 +219,9 @@ impl QuarantineStore for FakeStore {
         }
         if !self.disk.borrow().origin.contains_key(path) {
             return Err(Outcome::Ignored(IgnoreReason::Vanished));
+        }
+        if self.locked.iter().any(|locked| locked == path) {
+            return Err(Outcome::Failed(Failure::Locked));
         }
         self.step("open", path.display());
         Ok(path.to_path_buf())
@@ -445,7 +451,7 @@ impl QuarantineStore for FakeStore {
 
 /// Journal en mémoire ; l'ajout numéro `fail_at` (à partir de 0) et les suivants échouent.
 pub(crate) struct FakeJournal {
-    records: Vec<Record>,
+    pub(crate) records: Vec<Record>,
     /// Le fichier « sur disque » : chaque ajout réussi y est recopié.
     pub(crate) disk: Rc<RefCell<Vec<Record>>>,
     log: Log,

@@ -4,6 +4,7 @@ use std::path::Path;
 
 use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
 
+use crate::browser::CacheLeft;
 use crate::ports::QuarantineUnavailable;
 use crate::quarantine::QuarantineRefused;
 use crate::scan::{IssueKind, SkipReason};
@@ -259,11 +260,27 @@ pub fn browser_reason(reason: &SkipReason) -> String {
             "dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
             "dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
         ),
+        SkipReason::IndexMissing => "cache sans index, laissé tel quel".into(),
         // Dites par l'appelant, avec le dossier.
         SkipReason::Absent
         | SkipReason::Moved { .. }
         | SkipReason::NotAFolder
         | SkipReason::Unreadable(_) => "dossier inutilisable".into(),
+    }
+}
+
+/// Pourquoi un fichier d'un cache de navigateur est laissé où il est.
+pub fn cache_left(left: &CacheLeft) -> String {
+    match left {
+        CacheLeft::Skipped(SkipReason::Absent) => "dossier de cache absent".into(),
+        CacheLeft::Skipped(SkipReason::NotAFolder) => {
+            "lien, jonction ou fichier à la place d'un dossier du cache".into()
+        }
+        CacheLeft::Skipped(SkipReason::Unreadable(error)) => {
+            format!("dossier de cache illisible ({})", visible(error))
+        }
+        CacheLeft::Skipped(reason) => browser_reason(reason),
+        CacheLeft::IndexBlocked => "l'index de ce cache n'a pas pu être déplacé".into(),
     }
 }
 

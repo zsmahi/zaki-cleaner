@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zaki_application::text::{browser_reason, display_path, visible};
+use zaki_application::text::{browser_reason, cache_left, display_path, visible};
 use zaki_application::{
     EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
 };
@@ -190,6 +190,9 @@ pub fn set_aside(result: &ItemResult) -> (bool, Option<Note>) {
         ),
         ItemResult::KeptSubstitute { in_quarantine } => Note::same(substitute(in_quarantine)),
         ItemResult::Undecided => unconfirmed(),
+        ItemResult::CacheLeft(left) => {
+            Note::same(format!("Cache laissé : {}.", cache_left(left))).then(&stays)
+        }
         ItemResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
     };
     (false, Some(note))

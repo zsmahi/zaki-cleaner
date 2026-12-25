@@ -15,8 +15,8 @@ use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
 
 use crate::question::{Decision, List, ask};
 use crate::render::{
-    display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled, rule_error,
-    say, skipped_lines, stopped_line, substitute, unavailable, visible,
+    cache_left, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
+    rule_error, say, skipped_lines, stopped_line, substitute, unavailable, visible,
 };
 use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, report};
 
@@ -155,7 +155,7 @@ pub fn confirm_and_clean(
             let code = if cleaned.has_failure() { 3 } else { 0 };
             say(
                 output,
-                &report_text(&cleaned, rule_ids, env, quarantine),
+                &report_text(&cleaned, rule_ids, rules, env, quarantine),
                 code,
             )
         }
@@ -233,10 +233,14 @@ fn summary(shown: &BTreeMap<&RuleId, Tally>, rules: &[Rule], env: &impl Environm
     text
 }
 
+const BROWSER_ADVICE: &str = "Un cache de navigateur ne peut en général être remis en place \
+     qu'avant de rouvrir le navigateur.\n";
+
 /// Ce que `clean` a fait. `rule_ids` : la règle de chaque élément, dans l'ordre du plan.
 fn report_text(
     cleaned: &CleanReport,
     rule_ids: Vec<RuleId>,
+    rules: &[Rule],
     env: &impl Environment,
     quarantine: &impl Quarantine,
 ) -> String {
@@ -244,6 +248,15 @@ fn report_text(
     if let Some(name) = &cleaned.execution {
         let _ = writeln!(text, "Exécution {name} :");
     }
+    let moved_browser = cleaned
+        .report
+        .items
+        .iter()
+        .zip(&rule_ids)
+        .any(|((_, result), id)| {
+            let browser = |rule: &Rule| rule.id == *id && rule.root.is_browser();
+            *result == ItemResult::Done && rules.iter().any(browser)
+        });
     let items = cleaned.report.items.iter().zip(rule_ids);
     let lines: Vec<Line> = items
         .map(|((path, result), rule)| {
@@ -278,6 +291,9 @@ fn report_text(
             let _ = writeln!(text, "Dossier de l'exécution : {folder}");
         }
         text.push_str("Les dossiers vidés restent à leur place.\n");
+        if moved_browser {
+            text.push_str(BROWSER_ADVICE);
+        }
         let _ = writeln!(text, "Pour les remettre en place : zaki restore {name}");
     }
     text
@@ -289,6 +305,7 @@ fn counts(result: &ItemResult) -> bool {
         ItemResult::Done
         | ItemResult::Ignored(_)
         | ItemResult::PutBack
+        | ItemResult::CacheLeft(_)
         | ItemResult::NotStarted => true,
         ItemResult::KeptModified
         | ItemResult::Failed(_)
@@ -369,6 +386,7 @@ fn item(result: &ItemResult, quarantine: &impl Quarantine) -> String {
             substitute(in_quarantine, quarantine.kind_of(in_quarantine))
         }
         ItemResult::Undecided => "déplacé, non confirmé : en attente de réconciliation".into(),
+        ItemResult::CacheLeft(left) => format!("LAISSÉ à sa place, {}", cache_left(left)),
         ItemResult::NotStarted => "non traité".into(),
     }
 }
@@ -410,7 +428,7 @@ mod tests {
                 },
             };
             let env = zaki_infra::SystemEnvironment::new();
-            let text = report_text(&cleaned, rules, &env, &zaki_infra::FsQuarantine);
+            let text = report_text(&cleaned, rules, &[], &env, &zaki_infra::FsQuarantine);
             assert_eq!(
                 text.matches(".fin : ").count(),
                 lines,

@@ -228,6 +228,59 @@ fn no_personal_name_in_text_nor_json() {
     }
 }
 
+/// Mis de côté pour de vrai : ni la sortie ni le journal, qui écrit les chemins en
+/// hexadécimal, n'ont un nom de profil ou de compte.
+#[cfg(windows)]
+#[test]
+fn no_personal_name_in_the_journal() {
+    let bench = with_chrome();
+    let (code, output) = bench.clean_rules(&["chrome.cache"], "oui\n");
+    assert_eq!(code, 0, "{output}");
+    assert!(
+        output.contains("avant de rouvrir le navigateur"),
+        "{output}"
+    );
+    let journal = bench.env.quarantine().join("1").join("journal");
+    let journal = std::fs::read_to_string(journal).unwrap().to_lowercase();
+    let hex = |text: &str| -> String {
+        let units = text.encode_utf16();
+        units.map(|unit| format!("{unit:04x}")).collect()
+    };
+    // Le chemin, lui, y est bien : la recherche sait trouver un nom.
+    assert!(journal.contains(&hex("Default")), "{journal}");
+    for name in ["Secret", "secret", "Prenom", "exemple.test"] {
+        assert!(!journal.contains(&hex(name)), "{name}");
+        assert!(!journal.contains(&name.to_lowercase()), "{name}");
+        assert!(!output.contains(name), "{output}");
+    }
+}
+
+/// Navigateur ouvert entre l'analyse et le premier fichier : dit, laissé, code 3.
+#[cfg(windows)]
+#[test]
+fn browser_opened_after_the_question_is_said() {
+    use std::io::{BufReader, Read};
+    /// Ouvre le navigateur quand la réponse est lue.
+    struct Opening<'a>(&'a std::cell::Cell<bool>, &'a [u8]);
+    impl Read for Opening<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.0.set(true);
+            self.1.read(buffer)
+        }
+    }
+    let mut bench = with_chrome();
+    let open = std::rc::Rc::new(std::cell::Cell::new(false));
+    bench.env.opened = Some(("chrome.exe".into(), open.clone()));
+    let mut input = BufReader::new(Opening(&open, b"oui\n"));
+    let (code, output) = bench.clean(&mut input);
+    assert_eq!(code, 3, "{output}");
+    let said = "LAISSÉ à sa place, navigateur ouvert, peut-être sans fenêtre visible";
+    assert!(output.contains(said), "{output}");
+    assert!(output.contains("a.tmp : mis en quarantaine"), "{output}");
+    let index = r"Local\Google\Chrome\User Data\Default\Cache\index";
+    assert!(bench.base.join(index).exists());
+}
+
 /// Un seul dossier laissé sur plusieurs : l'en-tête ne dit pas que tout Chrome est écarté.
 #[cfg(windows)]
 #[test]

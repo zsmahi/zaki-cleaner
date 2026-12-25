@@ -4,10 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate};
+use zaki_domain::{
+    EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate, is_cache_index,
+    lacks_cache_index,
+};
 
 use crate::ports::{Environment, FileSystem, Visited};
-use crate::tools::tools_in_use;
+use crate::tools::maybe_open;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IssueKind {
@@ -45,6 +48,8 @@ pub enum SkipReason {
     ProfilesElsewhere(usize),
     /// Dossiers qui ont un cache sans être dans la liste.
     ProfilesUnlisted(usize),
+    /// Un dossier de cache a des fichiers sans index : format inconnu, ou déjà pris en partie.
+    IndexMissing,
 }
 
 /// Règle écartée, en tout ou pour un seul de ses dossiers ; toujours signalée.
@@ -136,6 +141,8 @@ fn scan_into(
     watch: &mut dyn FnMut(&Rule, usize) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
     let mut seen = 0;
+    // Dossiers de cache de navigateur parcourus : leur index passe en premier.
+    let mut folders = BTreeSet::new();
     // Un seul instant pour tout le scan.
     let now = env.now();
     // Sans liste protégée valide, aucune racine n'est parcourue.
@@ -224,6 +231,7 @@ fn scan_into(
                 });
                 continue;
             }
+            let start = report.findings.len();
             let mut state = ControlFlow::Continue(());
             // Écarté avant toute lecture, sauf un défaut à signaler : `evaluate` le dira.
             let can_skip = |path: &Path, latest| {
@@ -250,43 +258,38 @@ fn scan_into(
                 state
             });
             state?;
+            if rule.root.is_browser() {
+                let found = report.findings[start..].iter();
+                if lacks_cache_index(&root, found.map(|finding| finding.path.as_path())) {
+                    report.findings.truncate(start);
+                    report.skipped.push(SkippedRule {
+                        rule_id: rule.id.clone(),
+                        path: Some(root),
+                        reason: SkipReason::IndexMissing,
+                    });
+                } else {
+                    folders.insert(root);
+                }
+            }
         }
     }
-    // Ordre total : (rule_id, path), puis l'identité si un chemin revient.
-    report
-        .findings
-        .sort_by(|a, b| sort_key(a).cmp(&sort_key(b)));
+    // Ordre total : (rule_id, path), puis l'identité si un chemin revient. Les fichiers d'un
+    // dossier de cache de navigateur se suivent, son index d'abord.
+    report.findings.sort_by_cached_key(|finding| {
+        let folder = finding.path.ancestors().find(|a| folders.contains(*a));
+        let index = folder.is_some_and(|folder| is_cache_index(folder, &finding.path));
+        let id = &finding.identity;
+        (
+            finding.rule_id.clone(),
+            folder.map(Path::to_path_buf),
+            !index,
+            finding.path.clone(),
+            (id.volume, id.file, id.size, id.modified),
+        )
+    });
     // Ordre (path, kind) : indépendant de l'ordre du parcours.
     report.issues.sort();
     ControlFlow::Continue(())
-}
-
-/// Pourquoi ne rien lire d'un navigateur. Le doute vaut « ouvert » : une liste de processus
-/// illisible, ou une règle qui n'en nomme aucun.
-fn maybe_open(rule: &Rule, env: &dyn Environment) -> Option<SkipReason> {
-    if !rule.root.is_browser() {
-        return None;
-    }
-    if rule.used_by.is_empty() {
-        return Some(SkipReason::ProcessesUnreadable);
-    }
-    let open = tools_in_use([rule], env).remove(&rule.id)?;
-    Some(match open {
-        Some(_) => SkipReason::BrowserOpen,
-        None => SkipReason::ProcessesUnreadable,
-    })
-}
-
-fn sort_key(f: &Finding) -> impl Ord + '_ {
-    let id = &f.identity;
-    (
-        &f.rule_id.0,
-        &f.path,
-        id.volume,
-        id.file,
-        id.size,
-        id.modified,
-    )
 }
 
 #[cfg(test)]
@@ -619,7 +622,7 @@ mod tests {
         // Un relevé avant la liste des profils, un avant chacun des trois dossiers, un après.
         for (closed_for, walked) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 2)] {
             let fs = FakeFs {
-                entries: vec![Ok(file("/a/x", 30, 1, Some(1))), Err(vanished.clone())],
+                entries: vec![Ok(file("/a/index", 30, 1, Some(1))), Err(vanished.clone())],
                 ..FakeFs::default()
             };
             let env = Changing {
