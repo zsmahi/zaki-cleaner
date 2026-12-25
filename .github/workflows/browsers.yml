@@ -2,28 +2,13 @@ name: Navigateurs
 
 # Essai de bout en bout avec les vrais navigateurs (plan v0.4, tâche 15), sur des runners
 # jetables. À part de `ci.yml` : il est long et dépend du site des éditeurs.
+# Lancé à la main seulement, jamais par un envoi.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'crates/zaki-domain/**'
-      - 'crates/zaki-application/**'
-      - 'crates/zaki-infra/**'
-      - 'crates/zaki-cli/**'
-      - 'Cargo.*'
-      - 'rust-toolchain.toml'
-      - '.github/scripts/e2e-common.ps1'
-      - '.github/scripts/e2e-browsers-windows.ps1'
-      - '.github/workflows/browsers.yml'
+  workflow_dispatch:
 
 # Le jeton que GitHub crée pour chaque travail ne peut que lire. Aucun autre secret.
 permissions:
   contents: read
-
-# Un nouvel envoi remplace l'essai en cours.
-concurrency:
-  group: navigateurs
-  cancel-in-progress: true
 
 jobs:
   browser:
@@ -34,7 +19,7 @@ jobs:
         browser: [chrome, edge, brave, opera, vivaldi]
     name: ${{ matrix.browser }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6.1.0
         with:
