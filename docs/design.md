@@ -262,6 +262,8 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Tout le dossier est contrôlé avant son premier fichier : chacun présent en quarantaine, et chaque place d'origine libre. Un seul fichier refait par le navigateur suffit à refuser.
 - Un fichier déjà revenu, ou resté à sa place, doit y être encore, inchangé.
 - Si une mise de côté plus récente a pris des fichiers du même dossier, ou est illisible, l'ancienne n'est pas remise : interrompue, elle n'en a peut-être pris qu'une partie, et son index citerait des fichiers absents. Elle peut être supprimée.
+- Un fichier modifié pendant qu'il était de côté revient et est signalé, comme pour les autres règles.
+- Limite connue, dans l'ADR 0010 : des fichiers laissés par une mise de côté interrompue, puis effacés hors de Zaki, ne sont pas détectés.
 - Le dossier et le profil doivent être à leur emplacement fixe, sans lien. La liste des profils n'est pas relue : elle peut avoir changé, et la remise ne fait que rendre des fichiers pris là.
 - Un fichier qui ne revient pas, ou le navigateur ouvert en route : ce dossier s'arrête et son index reste de côté. La même commande, relancée, termine ce qui reste si les conditions sont de nouveau réunies.
 - Nommer seulement une partie d'un dossier de cache à `zaki restore` est refusé, code 1 : rien n'est touché.

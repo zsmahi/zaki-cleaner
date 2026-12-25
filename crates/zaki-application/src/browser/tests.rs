@@ -651,20 +651,88 @@ fn resumed_cache_must_still_hold_what_came_back() {
     }
 }
 
-/// Une exécution plus récente a vidé le même dossier, ou ne se lit pas : l'ancienne, qui peut
-/// n'en avoir pris qu'une partie, ne revient pas. Dans l'autre sens, rien ne gêne.
+/// Le journal d'une mise de côté, dont chaque élément reçoit aussi `ending`.
+fn ended(files: &[(&str, u128)], ending: fn(u64, TargetIdentity) -> Vec<Record>) -> Stored {
+    let stored = aside(files);
+    for ((_, file), item) in files.iter().zip(0..) {
+        let identity = crate::execute::tests::identity(*file);
+        stored.records.borrow_mut().extend(ending(item, identity));
+        stored.disk.borrow_mut().quarantine.remove(&item);
+    }
+    stored
+}
+
+/// Aucun fichier n'a quitté sa place : chaque élément a échoué.
+fn nothing_moved(files: &[(&str, u128)]) -> Stored {
+    let stored = aside(files);
+    for record in stored.records.borrow_mut().iter_mut() {
+        if let Record::Done { item } = *record {
+            let reason = zaki_domain::Failure::Locked;
+            *record = Record::Failed { item, reason };
+        }
+    }
+    stored.disk.borrow_mut().quarantine.clear();
+    stored
+}
+
+/// Une exécution plus récente a vidé le même dossier, quoi que ses fichiers soient devenus, ou
+/// ne se lit pas : l'ancienne, qui peut n'en avoir pris qu'une partie, ne revient pas.
 #[test]
 fn older_cache_never_replaces_a_newer_one() {
-    type Newer = Option<Stored>;
-    let newer: [(Newer, bool); 3] = [
-        (Some(aside(&FILES[..2])), true),
-        (None, true),
-        // Un autre dossier seulement.
-        (Some(aside(&FILES[3..])), false),
+    let same = &FILES[..2];
+    let restored = |item, identity| {
+        vec![
+            Record::RestorePlanned { item, identity },
+            Record::Restored { item },
+        ]
+    };
+    let missing = |item, identity| {
+        vec![
+            Record::RestorePlanned { item, identity },
+            Record::RestoreMissing { item },
+        ]
+    };
+    let purged = |item, identity| {
+        let mut records = vec![
+            Record::PurgePlanned { item, identity },
+            Record::Purged { item },
+        ];
+        if item == 0 {
+            records.insert(0, Record::SchemaRaised);
+        }
+        records
+    };
+    let truncated = aside(same);
+    truncated.records.borrow_mut().clear();
+    let nothing = aside(&[]);
+    let mut cases: Vec<(&str, Vec<Option<Stored>>, bool)> = vec![
+        ("de côté", vec![Some(aside(same))], true),
+        ("purgée", vec![Some(ended(same, purged))], true),
+        ("restaurée", vec![Some(ended(same, restored))], true),
+        ("introuvable", vec![Some(ended(same, missing))], true),
+        ("illisible", vec![None], true),
+        ("journal vidé", vec![Some(truncated)], true),
+        (
+            "la troisième",
+            vec![Some(aside(&FILES[3..])), Some(aside(same))],
+            true,
+        ),
+        ("autre dossier", vec![Some(aside(&FILES[3..]))], false),
+        ("rien de déplacé", vec![Some(nothing_moved(same))], false),
+        ("sans élément", vec![Some(nothing)], false),
     ];
-    for (newer, refused) in newer {
+    if cfg!(windows) {
+        let other_case = [("/NAV/default/CACHE/Cache_Data/index", 1)];
+        cases.push(("autre casse", vec![Some(aside(&other_case))], true));
+    }
+    for (case, newer, refused) in cases {
         let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
-        quarantine.executions.borrow_mut().insert("2".into(), newer);
+        for (stored, name) in newer.into_iter().zip(["2", "3"]) {
+            quarantine
+                .executions
+                .borrow_mut()
+                .insert(name.into(), stored);
+        }
         let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
         let report = put_back(&quarantine, &env, None).unwrap();
         let expected = if refused {
@@ -672,17 +740,72 @@ fn older_cache_never_replaces_a_newer_one() {
         } else {
             BACK
         };
-        assert!(
-            outcomes(&report)
-                .iter()
-                .all(|(_, result)| *result == expected)
-        );
+        for (_, result) in outcomes(&report) {
+            assert_eq!(result, expected, "{case}");
+        }
     }
+}
+
+/// Une exécution plus ancienne ne gêne pas ; une liste illisible, si.
+#[test]
+fn older_executions_do_not_matter_but_an_unreadable_list_does() {
     let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
     let older = Some(aside(&FILES[..2]));
     quarantine.executions.borrow_mut().insert("0".into(), older);
     let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+    // Deux lectures avant celle-ci : la réconciliation, puis le choix de l'exécution.
+    quarantine.lists_left.set(2);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let newer = left(CacheLeft::Newer);
+    assert!(outcomes(&report).iter().all(|(_, result)| *result == newer));
+    quarantine.lists_left.set(usize::MAX);
     assert!(!put_back(&quarantine, &env, None).unwrap().has_failure());
+}
+
+/// Un fichier bloqué à la mise de côté est resté à sa place : il doit y être encore, inchangé.
+#[test]
+fn file_left_in_place_must_still_be_there() {
+    let kept = crate::execute::tests::identity(FILES[1].1);
+    let other = crate::execute::tests::identity(90);
+    for (now_there, whole) in [(Some(kept), true), (Some(other), false), (None, false)] {
+        let stored = aside(&FILES[..3]);
+        stored.disk.borrow_mut().quarantine.remove(&1);
+        for record in stored.records.borrow_mut().iter_mut() {
+            if *record == (Record::Done { item: 1 }) {
+                let reason = zaki_domain::Failure::Locked;
+                *record = Record::Failed { item: 1, reason };
+            }
+        }
+        if let Some(identity) = now_there {
+            let origin = abs(FILES[1].0);
+            stored.disk.borrow_mut().origin.insert(origin, identity);
+        }
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+        let env = BrowserEnv::new(&disk, Browser::Closed);
+        let report = put_back(&quarantine, &env, None).unwrap();
+        let expected = if whole {
+            BACK
+        } else {
+            left(CacheLeft::Incomplete)
+        };
+        assert_eq!(outcomes(&report), [(2, expected.clone()), (0, expected)]);
+    }
+}
+
+/// Un fichier modifié en quarantaine puis revenu ne bloque pas la reprise : c'est bien lui.
+#[test]
+fn resume_accepts_a_file_that_came_back_modified() {
+    let stored = aside(&FILES[..3]);
+    let modified = crate::execute::tests::identity(90);
+    stored.disk.borrow_mut().quarantine.insert(1, modified);
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+    let env = BrowserEnv::new(&disk, Browser::OpenUnder(1));
+    let first = put_back(&quarantine, &env, None).unwrap();
+    let flagged = RestoreResult::Restored { modified: true };
+    assert_eq!(outcomes(&first)[0], (1, flagged));
+    env.browser.set(Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    assert_eq!(outcomes(&report).pop(), Some((0, BACK)));
 }
 
 /// Gros dossier : le navigateur ouvert en route est vu au plus tard un intervalle après.

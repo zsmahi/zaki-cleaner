@@ -29,6 +29,8 @@ pub(crate) struct FakeQuarantine {
     lock: Result<(), QuarantineUnavailable>,
     pub(crate) executions: RefCell<BTreeMap<String, Option<Stored>>>,
     create_fails: bool,
+    /// La liste des exécutions ne se lit plus après ce nombre de lectures.
+    pub(crate) lists_left: std::cell::Cell<usize>,
     /// Appliqués aux exécutions ouvertes : arrêt simulé et synchronisation en échec.
     pub(crate) halt_after: std::cell::Cell<Option<&'static str>>,
     pub(crate) journal_halt_after: std::cell::Cell<Option<&'static str>>,
@@ -44,6 +46,7 @@ impl FakeQuarantine {
             lock: Ok(()),
             executions: RefCell::new(BTreeMap::new()),
             create_fails: false,
+            lists_left: std::cell::Cell::new(usize::MAX),
             halt_after: std::cell::Cell::new(None),
             journal_halt_after: std::cell::Cell::new(None),
             journal_fail_at: std::cell::Cell::new(None),
@@ -88,10 +91,26 @@ impl LockedQuarantine for FakeLocked<'_> {
 
     fn executions(&self) -> io::Result<Vec<String>> {
         self.0.note("executions");
+        let left = self.0.lists_left.get();
+        if left == 0 {
+            return Err(io::Error::other("lecture refusée"));
+        }
+        self.0.lists_left.set(left - 1);
         Ok(self.0.executions.borrow().keys().cloned().collect())
     }
-    fn contents(&self, _name: &str) -> io::Result<Vec<FoundEntry>> {
-        Err(io::Error::other("non simulé"))
+    fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
+        let executions = self.0.executions.borrow();
+        let stored = executions[name].as_ref();
+        let stored = stored.ok_or_else(|| io::Error::other("illisible"))?;
+        let disk = stored.disk.borrow();
+        let one = |item: &u64| FoundEntry {
+            path: item.to_string().into(),
+            item: Some(*item),
+            kind: EntryKind::File,
+            links: Some(1),
+            allocated: Some(10),
+        };
+        Ok(disk.quarantine.keys().map(one).collect())
     }
     fn open(&self, name: &str) -> Result<Execution<FakeJournal, FakeStore>, String> {
         self.0.note(format!("open {name}"));

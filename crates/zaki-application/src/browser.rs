@@ -237,7 +237,8 @@ impl<'a> Caches<'a> {
 
     /// Cherche, dans les exécutions plus récentes, ce qui a été pris dans les mêmes dossiers.
     pub(crate) fn compare_newer(&mut self, execution: &str, locked: &impl LockedQuarantine) {
-        if self.caches.is_empty() {
+        let has_aside = |cache: &Cache| cache.members.iter().any(|state| in_quarantine(state));
+        if !self.caches.iter().any(has_aside) {
             return;
         }
         let Ok(names) = locked.executions() else {
@@ -247,6 +248,9 @@ impl<'a> Caches<'a> {
         for name in names.iter().skip_while(|name| *name != execution).skip(1) {
             let records = locked.open(name).map(|opened| opened.records).ok();
             let states = records.and_then(|records| element_states(&records).ok());
+            // Un journal sans élément à côté de fichiers a été tronqué : il ne dit rien.
+            let empty = |_: &Vec<_>| locked.contents(name).is_ok_and(|found| found.is_empty());
+            let states = states.filter(|states| !states.is_empty() || empty(states));
             for cache in self.caches.iter_mut().filter(|cache| !cache.newer) {
                 cache.newer = states.as_ref().is_none_or(|states| {
                     states.iter().any(|state| {

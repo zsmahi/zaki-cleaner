@@ -286,9 +286,11 @@ pub fn cache_left(left: &CacheLeft) -> String {
         CacheLeft::PartlyPurged => "une partie de ce cache a déjà été supprimée : le reste ne \
              peut plus être remis en place, vous pouvez le supprimer"
             .into(),
-        CacheLeft::Incomplete => "ce cache n'est plus entier".into(),
+        CacheLeft::Incomplete => "ce cache n'est plus entier, ou a changé".into(),
         CacheLeft::Newer => {
-            "une mise de côté plus récente a déjà pris ce cache, ou est illisible".into()
+            "une mise de côté plus récente a déjà pris ce cache, ou est illisible : celle-ci \
+             ne peut plus être remise en place, vous pouvez la supprimer"
+                .into()
         }
         CacheLeft::Rebuilt => "le navigateur a déjà refait ce cache".into(),
         CacheLeft::Stopped => "un autre fichier de ce cache n'a pas pu être remis en place".into(),
