@@ -24,7 +24,7 @@ Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et n
 
 - Un navigateur refait son cache dès qu'il est rouvert : la remise en place ne marche en général qu'avant. L'écran de confirmation le dit.
 - Entre deux vérifications, un navigateur peut démarrer sans être vu. L'index parti en premier limite l'effet.
-- Le journal ne note pas ce qu'une mise de côté interrompue a laissé. Si ces fichiers sont ensuite effacés hors de Zaki, sans que le navigateur soit rouvert, ou si le dossier d'une mise de côté plus récente est supprimé à la main, une remise peut rendre un index qui cite des fichiers absents, sans le signaler. Limite connue : seul un cache est concerné, jamais une donnée personnelle.
+- Le journal ne note pas ce qu'une mise de côté interrompue a laissé. Si ces fichiers sont ensuite effacés hors de Zaki, sans que le navigateur soit rouvert, ou si le dossier d'une mise de côté plus récente est supprimé à la main, une remise peut rendre un index qui cite des fichiers absents, sans le signaler. Limite connue : seul un cache est concerné, jamais une donnée personnelle. Acceptée à l'arrêt 3 de la v0.4, sous réserve de l'essai avec chaque vrai navigateur (tâche 15 du plan) ; s'il échoue, elle est rouverte.
 - Un fichier de cache disparu ou changé entre l'analyse et la mise de côté empêche de remettre ce dossier ensuite. Erreur du côté sûr.
 - Un fichier bloqué alors que le navigateur est fermé est un échec ordinaire : les autres continuent.
 - Un programme sans rapport qui porte le même nom, ou une version Beta, fait écarter le navigateur : erreur du côté sûr.
