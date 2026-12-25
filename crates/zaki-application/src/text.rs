@@ -6,7 +6,7 @@ use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
 
 use crate::ports::QuarantineUnavailable;
 use crate::quarantine::QuarantineRefused;
-use crate::scan::IssueKind;
+use crate::scan::{IssueKind, SkipReason};
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
@@ -235,6 +235,32 @@ pub fn screen_size(bytes: u64) -> String {
     // 9,95 s'arrondirait en « 10,0 ».
     let decimals = usize::from(unit > 0 && value < 9.95);
     format!("{value:.decimals$}\u{a0}{}", UNITS[unit]).replace('.', ",")
+}
+
+/// Pourquoi un navigateur, ou une partie de ses profils, est laissé. Aucun nom de profil.
+pub fn browser_reason(reason: &SkipReason) -> String {
+    let several = |n: usize, one: &str, many: &str| match n {
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
+    };
+    match reason {
+        SkipReason::ProfileList(why) => format!("liste des profils {}", visible(why)),
+        SkipReason::ProfilesElsewhere(n) => several(
+            *n,
+            "profil rangé ailleurs, laissé tel quel",
+            "profils rangés ailleurs, laissés tels quels",
+        ),
+        SkipReason::ProfilesUnlisted(n) => several(
+            *n,
+            "dossier avec un cache, absent de la liste des profils, laissé tel quel",
+            "dossiers avec un cache, absents de la liste des profils, laissés tels quels",
+        ),
+        // Dites par l'appelant, avec le dossier.
+        SkipReason::Absent
+        | SkipReason::Moved { .. }
+        | SkipReason::NotAFolder
+        | SkipReason::Unreadable(_) => "dossier inutilisable".into(),
+    }
 }
 
 #[cfg(test)]

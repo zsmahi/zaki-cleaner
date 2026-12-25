@@ -10,6 +10,8 @@ license.workspace = true
 zaki-domain = { path = "../zaki-domain" }
 zaki-application = { path = "../zaki-application" }
 dirs = "=7.0.0"
+# Liste des profils d'un navigateur (`Local State`, plan v0.4).
+serde_json = "=1.0.157"
 
 [target.'cfg(windows)'.dependencies]
 # Handles, identité, renommage par handle (plan v0.2). Déjà dans Cargo.lock via dirs-sys.

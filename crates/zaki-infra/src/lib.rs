@@ -15,6 +15,7 @@ mod fs;
 #[doc(hidden)]
 pub mod identity;
 mod journal_file;
+mod profiles;
 mod quarantine;
 mod store;
 /// Couche basse : appels système isolés. Publique pour les preuves de

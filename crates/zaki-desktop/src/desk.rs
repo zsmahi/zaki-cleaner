@@ -7,7 +7,9 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
-use zaki_application::text::{Tally, display_path, issue_label, screen_size, unavailable, visible};
+use zaki_application::text::{
+    Tally, browser_reason, display_path, issue_label, screen_size, unavailable, visible,
+};
 use zaki_application::{
     Environment, ExecutionRefused, FileSystem, IssueKind, Processes, Progress,
     QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
@@ -427,6 +429,7 @@ fn left_alone(rule: &Rule, reason: &SkipReason) -> Option<Value> {
         SkipReason::Unreadable(error) => {
             format!("Dossier illisible, laissé tel quel : {}", visible(error))
         }
+        browser => format!("Laissé tel quel : {}.", browser_reason(browser)),
     };
     let words = words_of(rule);
     Some(json!({ "rule": rule.id.0, "name": words.name, "alert": alert, "available": false }))

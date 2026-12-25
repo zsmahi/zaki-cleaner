@@ -34,6 +34,12 @@ pub enum SkipReason {
     /// Un lien, une jonction ou un fichier dans la partie fixe du chemin.
     NotAFolder,
     Unreadable(String),
+    /// Liste des profils d'un navigateur inutilisable : ce qui ne va pas, sans son contenu.
+    ProfileList(String),
+    /// Profils que la liste range hors de l'emplacement fixe. Un nombre, jamais un nom.
+    ProfilesElsewhere(usize),
+    /// Dossiers qui ont un cache sans être dans la liste.
+    ProfilesUnlisted(usize),
 }
 
 /// Règle écartée avant tout parcours, toujours signalée.

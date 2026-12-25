@@ -3857,6 +3857,7 @@ version = "0.3.1"
 dependencies = [
  "dirs",
  "libc",
+ "serde_json",
  "tempfile",
  "walkdir",
  "windows-sys 0.101.0",

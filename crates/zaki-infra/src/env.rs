@@ -72,6 +72,12 @@ impl Environment for SystemEnvironment {
         }
     }
 
+    fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        if var.is_browser() {
+            return CacheRoots::system().browser_roots(var);
+        }
+        vec![self.resolve(var)]
+    }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
         if var.is_browser() {
             return CacheRoots::system().accepts(var, root);

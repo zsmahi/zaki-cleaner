@@ -53,6 +53,12 @@ impl Environment for TestEnvironment {
             cache => self.caches.allowed(cache).into_iter().collect(),
         }
     }
+    fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        if var.is_browser() {
+            return self.caches.browser_roots(var);
+        }
+        vec![self.resolve(var)]
+    }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
         if var.is_browser() {
             return self.caches.accepts(var, root);

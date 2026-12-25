@@ -8,6 +8,7 @@
 //! Tout est donné en entrée (bases, variables), pour être éprouvé dans un dossier
 //! temporaire sans toucher à l'environnement du test.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::{self, Metadata};
 use std::io;
@@ -17,6 +18,7 @@ use zaki_application::{IssueKind, ScanIssue, SkipReason};
 use zaki_domain::{ProfileName, RootVar, is_within};
 
 use crate::env::canonical_ancestor;
+use crate::profiles;
 
 /// `(nom, fin de chemin que l'outil ajoute à sa valeur)`.
 type Variable = (&'static str, &'static [&'static str]);
@@ -103,6 +105,59 @@ impl CacheRoots {
             roaming: dirs::data_dir(),
             variables: std::env::vars_os().collect(),
         }
+    }
+
+    /// Racines de tous les profils d'un navigateur, d'après sa liste. À n'appeler que s'il est
+    /// fermé. Ce qui est laissé est dit à côté : le reste est quand même parcouru.
+    pub fn browser_roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        let alone = |path, reason| vec![Err(skipped(path, reason))];
+        let mut locations = Vec::new();
+        let mut absent = None;
+        for (base, place) in self.located_places(var) {
+            match fixed_folder(base, place.folders) {
+                Ok(location) => locations.push((location, place)),
+                Err((path, SkipReason::Absent)) => absent = Some(path),
+                Err((path, reason)) => return alone(Some(path), reason),
+            }
+        }
+        // La liste est dans le dernier emplacement : `absent` après lui, elle manque.
+        let list_place = places(var).last();
+        let Some((location, _)) = locations
+            .iter()
+            .find(|(_, place)| list_place.is_some_and(|last| std::ptr::eq(last, *place)))
+        else {
+            return match locations.first() {
+                None => alone(absent, SkipReason::Absent),
+                Some(_) => alone(absent, SkipReason::ProfileList("absente".into())),
+            };
+        };
+        let listed = match profiles::listed(location) {
+            Ok(listed) => listed,
+            Err(why) => return alone(Some(location.clone()), SkipReason::ProfileList(why)),
+        };
+        let mut roots = self.profile_roots(var, &listed.names);
+        if listed.elsewhere > 0 {
+            let reason = SkipReason::ProfilesElsewhere(listed.elsewhere);
+            roots.push(Err(skipped(Some(location.clone()), reason)));
+        }
+        let mut unlisted = BTreeSet::new();
+        for (location, place) in &locations {
+            match profiles::unlisted(location, place.caches, &listed.names) {
+                Ok(found) => unlisted.extend(found),
+                Err(error) => {
+                    let reason = SkipReason::Unreadable(error.to_string());
+                    roots.push(Err(skipped(Some(location.clone()), reason)));
+                }
+            }
+        }
+        if !unlisted.is_empty() {
+            let reason = SkipReason::ProfilesUnlisted(unlisted.len());
+            roots.push(Err(skipped(Some(location.clone()), reason)));
+        }
+        if roots.is_empty() {
+            return alone(Some(location.clone()), SkipReason::Absent);
+        }
+        roots
     }
 
     /// Dossiers de cache des profils `names`, chacun vérifié à chaque niveau. Un dossier absent
@@ -308,13 +363,13 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 #[cfg(unix)]
-fn is_plain_dir(metadata: &Metadata) -> bool {
+pub(crate) fn is_plain_dir(metadata: &Metadata) -> bool {
     metadata.is_dir()
 }
 
 /// Tout point d'analyse est refusé, comme au parcours (`fs`), pas seulement les liens.
 #[cfg(windows)]
-fn is_plain_dir(metadata: &Metadata) -> bool {
+pub(crate) fn is_plain_dir(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0

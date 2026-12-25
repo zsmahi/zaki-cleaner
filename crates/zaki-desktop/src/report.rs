@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zaki_application::text::{display_path, visible};
+use zaki_application::text::{browser_reason, display_path, visible};
 use zaki_application::{
     EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
 };
@@ -226,6 +226,7 @@ pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<N
                 SkipReason::Moved { variable } => format!("a été changé par {variable}"),
                 SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
                 SkipReason::Unreadable(error) => format!("est illisible ({})", visible(error)),
+                browser => format!("est laissé tel quel ({})", browser_reason(browser)),
             };
             let expected = display_path(expected);
             Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)

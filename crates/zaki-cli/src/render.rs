@@ -8,8 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 pub use zaki_application::text::{
-    disk_space, display_path, failure, format_size, hidden, ignore_reason, issue_label, plain_path,
-    unavailable, visible,
+    browser_reason, disk_space, display_path, failure, format_size, hidden, ignore_reason,
+    issue_label, plain_path, unavailable, visible,
 };
 use zaki_application::{
     EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled, RuleError,
@@ -106,6 +106,8 @@ struct JsonSkipped<'a> {
     path: Option<String>,
     variable: Option<&'static str>,
     detail: Option<&'a str>,
+    /// Profils laissés.
+    count: Option<usize>,
 }
 
 #[derive(Serialize)]
@@ -162,11 +164,21 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
             .skipped
             .iter()
             .map(|rule| {
+                let mut count = None;
                 let (reason, variable, detail) = match &rule.reason {
                     SkipReason::Absent => ("absent", None, None),
                     SkipReason::Moved { variable } => ("moved", Some(*variable), None),
                     SkipReason::NotAFolder => ("not_a_folder", None, None),
                     SkipReason::Unreadable(error) => ("unreadable", None, Some(error.as_str())),
+                    SkipReason::ProfileList(why) => ("profile_list", None, Some(why.as_str())),
+                    SkipReason::ProfilesElsewhere(n) => {
+                        count = Some(*n);
+                        ("profiles_elsewhere", None, None)
+                    }
+                    SkipReason::ProfilesUnlisted(n) => {
+                        count = Some(*n);
+                        ("profiles_unlisted", None, None)
+                    }
                 };
                 JsonSkipped {
                     rule_id: &rule.rule_id.0,
@@ -174,6 +186,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     path: rule.path.as_deref().map(plain_path),
                     variable,
                     detail,
+                    count,
                 }
             })
             .collect(),
@@ -289,6 +302,7 @@ pub fn skipped_lines(skipped: &[SkippedRule]) -> String {
             SkipReason::Unreadable(error) => {
                 format!("dossier illisible ({}) : {path}", visible(error))
             }
+            browser => format!("{} : {path}", browser_reason(browser)),
         };
         let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);
     }

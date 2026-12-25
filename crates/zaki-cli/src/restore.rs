@@ -12,8 +12,8 @@ use zaki_application::{
 use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
-    disk_space, display_path, duration, format_size, reconciled, refusal, say, still_there,
-    stopped_line, substitute, unavailable, visible,
+    browser_reason, disk_space, display_path, duration, format_size, reconciled, refusal, say,
+    still_there, stopped_line, substitute, unavailable, visible,
 };
 use crate::summary::{Line, PROGRESS_EVERY, files, progress, report};
 
@@ -249,6 +249,7 @@ fn cause(reason: &SkipReason) -> (String, &'static str) {
             format!("illisible, {}", visible(error)),
             "Quand il sera lisible, relancez la commande.",
         ),
+        browser => (browser_reason(browser), "Relancez la commande plus tard."),
     }
 }
 

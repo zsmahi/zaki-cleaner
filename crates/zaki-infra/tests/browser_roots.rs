@@ -358,3 +358,215 @@ fn quarantine_never_overlaps_a_browser() {
         }
     }
 }
+
+/// La liste d'un navigateur, là où il la range.
+fn list_folder(bench: &Bench, browser: RootVar) -> PathBuf {
+    let (_, base, folders, _) = PLACES.iter().rfind(|place| place.0 == browser).unwrap();
+    let mut folder = bench.base.join(base);
+    folder.extend(*folders);
+    folder
+}
+
+/// Noms et compte inventés, comme les écrit un navigateur.
+fn write_list(bench: &Bench, browser: RootVar, profiles: &[&str]) {
+    let entries: serde_json::Map<_, _> = profiles
+        .iter()
+        .map(|name| {
+            let private = serde_json::json!({ "name": SECRETS[0], "user_name": SECRETS[1] });
+            ((*name).to_owned(), private)
+        })
+        .collect();
+    let state =
+        serde_json::json!({ "profile": { "info_cache": entries, "last_used": SECRETS[2] } });
+    let folder = list_folder(bench, browser);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("Local State"), state.to_string()).unwrap();
+}
+
+const SECRETS: [&str; 4] = [
+    "Prenom Secret",
+    "secret@exemple.test",
+    "usage-secret",
+    "nom-secret",
+];
+
+/// Les racines, et ce qui est laissé.
+fn found(bench: &Bench, browser: RootVar) -> (Vec<PathBuf>, Vec<SkipReason>) {
+    let (mut roots, mut left) = (Vec::new(), Vec::new());
+    for root in bench.env.roots(browser) {
+        match root {
+            Ok(root) => roots.push(root),
+            Err(ScanIssue {
+                kind: IssueKind::Skipped(reason),
+                ..
+            }) => left.push(reason),
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    roots.sort();
+    (roots, left)
+}
+
+#[test]
+fn listed_profiles_give_their_caches() {
+    for browser in BROWSERS {
+        let bench = bench();
+        let mut expected = bench.fill(browser, "Default");
+        expected.extend(bench.fill(browser, "Profile 1"));
+        expected.sort();
+        // « Disparu » est listé, mais son dossier n'existe plus.
+        write_list(&bench, browser, &["Default", "Profile 1", "Disparu"]);
+        assert_eq!(found(&bench, browser), (expected, vec![]), "{browser:?}");
+    }
+}
+
+/// Une liste inutilisable écarte le navigateur entier : aucun profil n'est deviné.
+#[test]
+fn unusable_list_leaves_the_browser() {
+    let big = format!(
+        "{}{}",
+        r#"{"profile":{"info_cache":{"Default":{}}}}"#,
+        " ".repeat(16 << 20)
+    );
+    let cases: [(&[u8], &str); 10] = [
+        (b"", "vide"),
+        (
+            br#"{"profile":{"info_cache":{"Default":{"na"#,
+            "de format inconnu",
+        ),
+        (big.as_bytes(), "trop grande"),
+        (
+            b"{\"profile\":{\"info_cache\":{\"Default\xff\":{}}}}",
+            "de format inconnu",
+        ),
+        (b"\xff\xfe{\0}\0", "de format inconnu"),
+        (b"[]", "de format inconnu"),
+        (b"{}", "de format inconnu"),
+        (br#"{"profile":{}}"#, "de format inconnu"),
+        (
+            br#"{"profile":{"info_cache":["Default"]}}"#,
+            "de format inconnu",
+        ),
+        (
+            br#"{"profile":{"info_cache":null}} nom-secret"#,
+            "de format inconnu",
+        ),
+    ];
+    for browser in BROWSERS {
+        let bench = bench();
+        bench.fill(browser, "Default");
+        let folder = list_folder(&bench, browser);
+        let left = |why: &str| (vec![], vec![SkipReason::ProfileList(why.into())]);
+        assert_eq!(found(&bench, browser), left("absente"), "{browser:?}");
+        for (content, why) in cases {
+            fs::write(folder.join("Local State"), content).unwrap();
+            assert_eq!(found(&bench, browser), left(why), "{browser:?}");
+        }
+        fs::remove_file(folder.join("Local State")).unwrap();
+        fs::create_dir(folder.join("Local State")).unwrap();
+        assert_eq!(
+            found(&bench, browser),
+            left("remplacée par un lien ou un dossier")
+        );
+    }
+}
+
+/// Opera est en deux endroits : sans celui de la liste, il est écarté et on le dit.
+#[test]
+fn opera_without_its_list_folder_is_said() {
+    let bench = bench();
+    bench.fill(RootVar::Opera, "Default");
+    fs::remove_dir_all(bench.base.join("Roaming").join("Opera Software")).unwrap();
+    let expected = SkipReason::ProfileList("absente".into());
+    assert_eq!(found(&bench, RootVar::Opera), (vec![], vec![expected]));
+}
+
+#[test]
+fn browser_not_installed_or_without_cache_is_absent() {
+    for browser in BROWSERS {
+        let bench = bench();
+        assert_eq!(found(&bench, browser), (vec![], vec![SkipReason::Absent]));
+        write_list(&bench, browser, &["Default"]);
+        assert_eq!(found(&bench, browser), (vec![], vec![SkipReason::Absent]));
+    }
+}
+
+/// Un profil rangé ailleurs est compté, jamais touché ; les autres continuent.
+#[test]
+fn profile_elsewhere_is_counted_and_left() {
+    for browser in BROWSERS {
+        let bench = bench();
+        let mut expected = bench.fill(browser, "Default");
+        expected.sort();
+        let outside = bench.base.join("ailleurs");
+        fs::create_dir_all(outside.join("Cache")).unwrap();
+        let absolute = outside.to_str().unwrap();
+        write_list(
+            &bench,
+            browser,
+            &["Default", absolute, r"..\ailleurs", "../ailleurs", "C:"],
+        );
+        let left = vec![SkipReason::ProfilesElsewhere(4)];
+        assert_eq!(found(&bench, browser), (expected, left), "{browser:?}");
+    }
+}
+
+/// Un dossier qui a un cache sans être listé est compté une fois, même pour Opera qui en a
+/// deux morceaux. Les profils internes du navigateur ne sont pas signalés.
+#[test]
+fn unlisted_folder_with_a_cache_is_counted_and_left() {
+    for browser in BROWSERS {
+        let bench = bench();
+        let mut expected = bench.fill(browser, "Default");
+        expected.sort();
+        bench.fill(browser, "Oublié");
+        bench.fill(browser, "Guest Profile");
+        bench.fill(browser, "System Profile");
+        fs::create_dir_all(
+            list_folder(&bench, browser)
+                .join("Crashpad")
+                .join("reports"),
+        )
+        .unwrap();
+        write_list(&bench, browser, &["Default"]);
+        let left = vec![SkipReason::ProfilesUnlisted(1)];
+        assert_eq!(found(&bench, browser), (expected, left), "{browser:?}");
+    }
+}
+
+/// La même clé deux fois, ou deux casses : chaque cache une seule fois.
+#[test]
+fn duplicated_profile_is_taken_once() {
+    let bench = bench();
+    let expected = bench.fill(RootVar::Chrome, "Default");
+    let twice = r#"{"profile":{"info_cache":{"Default":{},"Default":{}}}}"#;
+    fs::write(
+        list_folder(&bench, RootVar::Chrome).join("Local State"),
+        twice,
+    )
+    .unwrap();
+    assert_eq!(found(&bench, RootVar::Chrome), (expected.clone(), vec![]));
+    #[cfg(windows)]
+    {
+        write_list(&bench, RootVar::Chrome, &["Default", "DEFAULT"]);
+        assert_eq!(found(&bench, RootVar::Chrome), (expected, vec![]));
+    }
+}
+
+/// La liste contient des noms de personnes : aucun n'en sort, ni une clé refusée.
+#[test]
+fn no_personal_name_leaves() {
+    let bench = bench();
+    bench.fill(RootVar::Chrome, "Default");
+    let absolute = format!("C:/{}", SECRETS[3]);
+    write_list(&bench, RootVar::Chrome, &["Default", &absolute]);
+    let state = list_folder(&bench, RootVar::Chrome).join("Local State");
+    let whole = fs::read_to_string(&state).unwrap();
+    assert!(SECRETS.iter().all(|secret| whole.contains(secret)));
+    // Coupée partout où un message d'erreur pourrait citer la suite.
+    for end in (0..=whole.len()).rev() {
+        fs::write(&state, &whole[..end]).unwrap();
+        let said = format!("{:?}", bench.env.roots(RootVar::Chrome));
+        assert!(!said.contains("ecret"), "{said}");
+    }
+}

@@ -1,0 +1,93 @@
+//! Liste des profils d'un navigateur, dans son fichier `Local State` : une entrée non fiable.
+//!
+//! Seules les clés de `profile.info_cache` en sortent : ce sont des noms de dossiers. Le reste
+//! du fichier (noms des profils et des comptes) est abandonné ici, jamais cité dans une erreur.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+
+use serde_json::Value;
+use zaki_domain::ProfileName;
+
+use crate::cache_roots::is_plain_dir;
+use crate::store::is_link;
+
+/// Bien plus que les vraies listes, qui font moins d'un mégaoctet.
+const MAX_SIZE: u64 = 16 * 1024 * 1024;
+/// Profils internes du navigateur, jamais dans sa liste.
+const INTERNAL: [&str; 2] = ["Guest Profile", "System Profile"];
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub names: Vec<ProfileName>,
+    /// Noms qui ne désignent pas un dossier direct : comptés, jamais montrés.
+    pub elsewhere: usize,
+}
+
+/// Les profils listés dans `location`, ou ce qui ne va pas : texte fixe, ou message du système.
+pub(crate) fn listed(location: &Path) -> Result<Listed, String> {
+    let path = location.join("Local State");
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => "absente".to_owned(),
+        _ => format!("illisible ({error})"),
+    };
+    let metadata = fs::symlink_metadata(&path).map_err(failed)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err("remplacée par un lien ou un dossier".into());
+    }
+    let mut content = Vec::new();
+    // Bornée à la lecture : le fichier peut grandir après son contrôle.
+    fs::File::open(&path)
+        .and_then(|file| file.take(MAX_SIZE + 1).read_to_end(&mut content))
+        .map_err(failed)?;
+    if content.len() as u64 > MAX_SIZE {
+        return Err("trop grande".into());
+    }
+    if content.is_empty() {
+        return Err("vide".into());
+    }
+    // Le message de `serde_json` n'est pas repris : il pourrait citer le contenu.
+    let unknown = || "de format inconnu".to_owned();
+    let state: Value = serde_json::from_slice(&content).map_err(|_| unknown())?;
+    let cache = state.pointer("/profile/info_cache");
+    let cache = cache.and_then(Value::as_object).ok_or_else(unknown)?;
+    let mut listed = Listed::default();
+    for name in cache.keys() {
+        match ProfileName::new(name) {
+            Some(name) => listed.names.push(name),
+            None => listed.elsewhere += 1,
+        }
+    }
+    Ok(listed)
+}
+
+/// Dossiers directs de `location` qui ont un des `caches` sans être dans `names`, en minuscules.
+/// Un lien n'est pas suivi.
+pub(crate) fn unlisted(
+    location: &Path,
+    caches: &[&str],
+    names: &[ProfileName],
+) -> io::Result<BTreeSet<String>> {
+    let is_dir = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| is_plain_dir(&m));
+    let known: BTreeSet<String> = names
+        .iter()
+        .map(ProfileName::as_str)
+        .chain(INTERNAL)
+        .map(str::to_lowercase)
+        .collect();
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(location)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let folder = entry.path();
+        if !known.contains(&name)
+            && is_dir(&folder)
+            && caches.iter().any(|cache| is_dir(&folder.join(cache)))
+        {
+            found.insert(name);
+        }
+    }
+    Ok(found)
+}
