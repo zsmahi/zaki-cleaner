@@ -313,6 +313,9 @@ fn browser_opened_between_two_folders() {
     let mut bench = bench(&FILES, Browser::OpenFrom(3));
     let report = bench.run(&FILES);
     assert_eq!(results(&report), [DONE, DONE, DONE, OPEN, OPEN, OPEN, DONE]);
+    // Rien du second dossier au journal : il ne compte pas comme touché.
+    let planned = |record: &&Record| matches!(record, Record::Planned(_));
+    assert_eq!(bench.journal.records.iter().filter(planned).count(), 4);
     bench.journal_is_true();
 }
 
