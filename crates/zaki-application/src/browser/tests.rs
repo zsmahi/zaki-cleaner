@@ -705,25 +705,40 @@ fn older_cache_never_replaces_a_newer_one() {
     let truncated = aside(same);
     truncated.records.borrow_mut().clear();
     let nothing = aside(&[]);
-    let mut cases: Vec<(&str, Vec<Option<Stored>>, bool)> = vec![
-        ("de côté", vec![Some(aside(same))], true),
-        ("purgée", vec![Some(ended(same, purged))], true),
-        ("restaurée", vec![Some(ended(same, restored))], true),
-        ("introuvable", vec![Some(ended(same, missing))], true),
-        ("illisible", vec![None], true),
-        ("journal vidé", vec![Some(truncated)], true),
+    let taken = || Some(CacheLeft::Newer);
+    let doubt = || Some(CacheLeft::NewerUnreadable);
+    let other = || Some(aside(&FILES[3..]));
+    let unlisted = aside(&[]);
+    unlisted.records.borrow_mut().clear();
+    type Case = (&'static str, Vec<Option<Stored>>, Option<CacheLeft>);
+    let mut cases: Vec<Case> = vec![
+        ("de côté", vec![Some(aside(same))], taken()),
+        ("purgée", vec![Some(ended(same, purged))], taken()),
+        ("restaurée", vec![Some(ended(same, restored))], taken()),
+        ("introuvable", vec![Some(ended(same, missing))], taken()),
+        ("illisible", vec![None], doubt()),
+        ("journal vidé", vec![Some(truncated)], doubt()),
+        ("la troisième", vec![other(), Some(aside(same))], taken()),
+        ("la deuxième", vec![Some(aside(same)), other()], taken()),
         (
-            "la troisième",
-            vec![Some(aside(&FILES[3..])), Some(aside(same))],
-            true,
+            "illisible puis prise",
+            vec![None, Some(aside(same))],
+            taken(),
         ),
-        ("autre dossier", vec![Some(aside(&FILES[3..]))], false),
-        ("rien de déplacé", vec![Some(nothing_moved(same))], false),
-        ("sans élément", vec![Some(nothing)], false),
+        (
+            "prise puis illisible",
+            vec![Some(aside(same)), None],
+            taken(),
+        ),
+        ("illisible puis autre dossier", vec![None, other()], doubt()),
+        ("autre dossier", vec![other()], None),
+        ("rien de déplacé", vec![Some(nothing_moved(same))], None),
+        ("sans élément", vec![Some(nothing)], None),
+        ("journal et dossier vides", vec![Some(unlisted)], None),
     ];
     if cfg!(windows) {
         let other_case = [("/NAV/default/CACHE/Cache_Data/index", 1)];
-        cases.push(("autre casse", vec![Some(aside(&other_case))], true));
+        cases.push(("autre casse", vec![Some(aside(&other_case))], taken()));
     }
     for (case, newer, refused) in cases {
         let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
@@ -735,15 +750,52 @@ fn older_cache_never_replaces_a_newer_one() {
         }
         let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
         let report = put_back(&quarantine, &env, None).unwrap();
-        let expected = if refused {
-            left(CacheLeft::Newer)
-        } else {
-            BACK
-        };
-        for (_, result) in outcomes(&report) {
+        let expected = refused.map_or(BACK, left);
+        let done = outcomes(&report);
+        assert_eq!(done.len(), 3, "{case}");
+        for (_, result) in done {
             assert_eq!(result, expected, "{case}");
         }
     }
+}
+
+/// Le contenu d'une exécution au journal vide ne se lit pas : dans le doute, rien.
+#[test]
+fn unreadable_contents_next_to_an_empty_journal_are_doubtful() {
+    let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    let empty = aside(&[]);
+    quarantine
+        .executions
+        .borrow_mut()
+        .insert("2".into(), Some(empty));
+    quarantine.contents_fail.set(true);
+    let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    assert_eq!(outcomes(&report)[0], (1, left(CacheLeft::NewerUnreadable)));
+}
+
+/// Un premier dossier déjà revenu ne dispense pas de contrôler le second.
+#[test]
+fn folder_still_aside_is_compared_after_the_first_came_back() {
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..6]));
+    let env = BrowserEnv::new(&disk, Browser::OpenUnder(3));
+    put_back(&quarantine, &env, None).unwrap();
+    assert_eq!(disk.borrow().quarantine.len(), 3);
+    env.browser.set(Browser::Closed);
+    let newer = Some(aside(&FILES[3..6]));
+    quarantine.executions.borrow_mut().insert("2".into(), newer);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let refused = left(CacheLeft::Newer);
+    let count = |wanted: &RestoreResult| {
+        outcomes(&report)
+            .iter()
+            .filter(|(_, result)| result == wanted)
+            .count()
+    };
+    assert_eq!(
+        (count(&refused), count(&RestoreResult::AlreadyRestored)),
+        (3, 3)
+    );
 }
 
 /// Une exécution plus ancienne ne gêne pas ; une liste illisible, si.
@@ -756,8 +808,11 @@ fn older_executions_do_not_matter_but_an_unreadable_list_does() {
     // Deux lectures avant celle-ci : la réconciliation, puis le choix de l'exécution.
     quarantine.lists_left.set(2);
     let report = put_back(&quarantine, &env, None).unwrap();
-    let newer = left(CacheLeft::Newer);
-    assert!(outcomes(&report).iter().all(|(_, result)| *result == newer));
+    let doubt = left(CacheLeft::NewerUnreadable);
+    assert_eq!(
+        outcomes(&report),
+        [1, 2, 0].map(|item| (item, doubt.clone()))
+    );
     quarantine.lists_left.set(usize::MAX);
     assert!(!put_back(&quarantine, &env, None).unwrap().has_failure());
 }

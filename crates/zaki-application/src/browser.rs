@@ -30,10 +30,13 @@ pub enum CacheLeft {
     /// Remise en place : un fichier du dossier n'est plus en quarantaine ni, inchangé, à sa
     /// place, ou n'est pas réglé.
     Incomplete,
-    /// Remise en place : une exécution plus récente a pris des fichiers de ce dossier, ou ne se
-    /// lit pas. Une mise de côté interrompue ne note pas ce qu'elle a laissé : sans ce refus,
-    /// un index reviendrait sans les fichiers emportés depuis.
+    /// Remise en place : une exécution plus récente a pris des fichiers de ce dossier. Une mise
+    /// de côté interrompue ne note pas ce qu'elle a laissé : sans ce refus, un index reviendrait
+    /// sans les fichiers emportés depuis.
     Newer,
+    /// Remise en place : une exécution plus récente ne se lit pas ; peut-être a-t-elle pris ce
+    /// dossier.
+    NewerUnreadable,
     /// Remise en place : le navigateur a déjà refait l'index ou un autre fichier du dossier.
     Rebuilt,
     /// Remise en place : un fichier précédent du dossier n'est pas revenu ; l'index non plus.
@@ -153,7 +156,7 @@ struct Cache<'a> {
     members: Vec<&'a ElementState>,
     checked: bool,
     at_index: bool,
-    newer: bool,
+    newer: Option<CacheLeft>,
     watch: Watch,
     left: Option<CacheLeft>,
 }
@@ -213,7 +216,7 @@ impl<'a> Caches<'a> {
                     members: Vec::new(),
                     checked: false,
                     at_index: false,
-                    newer: false,
+                    newer: None,
                     watch: Watch::default(),
                     left: None,
                 });
@@ -242,7 +245,9 @@ impl<'a> Caches<'a> {
             return;
         }
         let Ok(names) = locked.executions() else {
-            self.caches.iter_mut().for_each(|cache| cache.newer = true);
+            for cache in &mut self.caches {
+                cache.newer = Some(CacheLeft::NewerUnreadable);
+            }
             return;
         };
         for name in names.iter().skip_while(|name| *name != execution).skip(1) {
@@ -251,13 +256,21 @@ impl<'a> Caches<'a> {
             // Un journal sans élément à côté de fichiers a été tronqué : il ne dit rien.
             let empty = |_: &Vec<_>| locked.contents(name).is_ok_and(|found| found.is_empty());
             let states = states.filter(|states| !states.is_empty() || empty(states));
-            for cache in self.caches.iter_mut().filter(|cache| !cache.newer) {
-                cache.newer = states.as_ref().is_none_or(|states| {
-                    states.iter().any(|state| {
-                        state.status != ElementStatus::NotMoved
-                            && is_within(&state.planned.origin, &cache.folder) == Some(true)
-                    })
-                });
+            for cache in &mut self.caches {
+                let taken = |state: &ElementState| {
+                    state.status != ElementStatus::NotMoved
+                        && is_within(&state.planned.origin, &cache.folder) == Some(true)
+                };
+                match &states {
+                    // Pris pour de bon : cette raison l'emporte sur un simple doute.
+                    Some(states) if states.iter().any(taken) => {
+                        cache.newer = Some(CacheLeft::Newer);
+                    }
+                    Some(_) => {}
+                    None => {
+                        cache.newer.get_or_insert(CacheLeft::NewerUnreadable);
+                    }
+                }
             }
         }
     }
@@ -350,8 +363,8 @@ impl Cache<'_> {
         if self.members.iter().any(purged) {
             return Some(CacheLeft::PartlyPurged);
         }
-        if self.newer {
-            return Some(CacheLeft::Newer);
+        if self.newer.is_some() {
+            return self.newer.clone();
         }
         let origin = &self.members.first()?.planned.origin;
         if let Some(reason) = env.cache_folder(self.var, origin).and_then(|f| f.unusable) {

@@ -288,8 +288,13 @@ pub fn cache_left(left: &CacheLeft) -> String {
             .into(),
         CacheLeft::Incomplete => "ce cache n'est plus entier, ou a changé".into(),
         CacheLeft::Newer => {
-            "une mise de côté plus récente a déjà pris ce cache, ou est illisible : celle-ci \
-             ne peut plus être remise en place, vous pouvez la supprimer"
+            "une mise de côté plus récente a déjà pris ce cache : cette copie plus \
+             ancienne ne peut plus être remise en place"
+                .into()
+        }
+        CacheLeft::NewerUnreadable => {
+            "une mise de côté plus récente ne peut pas être lue : dans le \
+             doute, rien n'est remis, réessayez plus tard"
                 .into()
         }
         CacheLeft::Rebuilt => "le navigateur a déjà refait ce cache".into(),

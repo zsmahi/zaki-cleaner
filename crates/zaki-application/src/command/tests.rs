@@ -31,6 +31,7 @@ pub(crate) struct FakeQuarantine {
     create_fails: bool,
     /// La liste des exécutions ne se lit plus après ce nombre de lectures.
     pub(crate) lists_left: std::cell::Cell<usize>,
+    pub(crate) contents_fail: std::cell::Cell<bool>,
     /// Appliqués aux exécutions ouvertes : arrêt simulé et synchronisation en échec.
     pub(crate) halt_after: std::cell::Cell<Option<&'static str>>,
     pub(crate) journal_halt_after: std::cell::Cell<Option<&'static str>>,
@@ -47,6 +48,7 @@ impl FakeQuarantine {
             executions: RefCell::new(BTreeMap::new()),
             create_fails: false,
             lists_left: std::cell::Cell::new(usize::MAX),
+            contents_fail: std::cell::Cell::new(false),
             halt_after: std::cell::Cell::new(None),
             journal_halt_after: std::cell::Cell::new(None),
             journal_fail_at: std::cell::Cell::new(None),
@@ -99,6 +101,9 @@ impl LockedQuarantine for FakeLocked<'_> {
         Ok(self.0.executions.borrow().keys().cloned().collect())
     }
     fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
+        if self.0.contents_fail.get() {
+            return Err(io::Error::other("lecture refusée"));
+        }
         let executions = self.0.executions.borrow();
         let stored = executions[name].as_ref();
         let stored = stored.ok_or_else(|| io::Error::other("illisible"))?;
