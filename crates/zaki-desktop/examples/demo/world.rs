@@ -266,7 +266,7 @@ pub fn add_browsers(env: &mut DemoEnvironment, unit: usize) -> io::Result<()> {
 
 /// Le cache des `profiles`, disposé comme par un vrai navigateur, et leur liste. `code` : où
 /// sont la liste et les programmes gardés ; ailleurs que `pages` pour Opera seulement.
-fn fake_browser(pages: &Path, code: &Path, profiles: &[&str], unit: usize) -> io::Result<()> {
+pub fn fake_browser(pages: &Path, code: &Path, profiles: &[&str], unit: usize) -> io::Result<()> {
     for profile in profiles {
         let cache = pages.join(profile).join("Cache").join("Cache_Data");
         old_file(&cache.join("index"), unit / 4)?;

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zaki_application::{Selector, prepare_purge, purge};
+use zaki_application::{Selector, list, prepare_purge, purge};
 use zaki_desktop::Desk;
 use zaki_infra::{FsQuarantine, StdFileSystem};
 
@@ -220,8 +220,69 @@ fn a_row_with_something_left_to_restore_keeps_its_button() {
     assert_eq!(
         vivaldi["problem"],
         "Une partie du cache de Vivaldi a déjà été supprimée. 12\u{a0}fichiers ne peuvent plus \
-         être remis en place ; les autres, si."
+         être remis en place."
     );
+}
+
+/// Retire de la quarantaine d'exemple ce que `gone` choisit par son origine.
+fn lose(env: &DemoEnvironment, execution: usize, gone: &str) {
+    let listing = list(env, &FsQuarantine).unwrap();
+    let elements = listing.executions[execution].elements.as_ref().unwrap();
+    for element in elements {
+        let origin = element.state.planned.origin.to_string_lossy();
+        if origin.contains(gone) && element.in_quarantine.exists() {
+            std::fs::remove_file(&element.in_quarantine).unwrap();
+        }
+    }
+}
+
+/// Rien à supprimer : la phrase ne le propose pas.
+#[test]
+fn a_lost_rest_is_never_offered_for_deletion() {
+    let (bench, env) = bench();
+    lose(&env, 2, "Opera");
+    let opera = &aside(&bench)[0];
+    assert_eq!(
+        (&opera["restorable"], &opera["deletable"], &opera["problem"]),
+        (
+            &json!(false),
+            &json!(false),
+            &json!(
+                "Une partie du cache d'Opera a déjà été supprimée. 20\u{a0}fichiers à vérifier : \
+                 voir la liste."
+            )
+        )
+    );
+}
+
+/// Le dossier touché a disparu : le bouton reste pour l'autre, qui est intact.
+#[test]
+fn a_lost_folder_does_not_hide_the_button_of_the_other() {
+    let (bench, env) = bench();
+    let one = [Selector::Item(0)];
+    let mut prepared = prepare_purge("2", Some(&one), &env, &FsQuarantine).unwrap();
+    let plan = prepared.plan.take().unwrap();
+    assert!(!purge(prepared, plan.approve(), &mut |_, _| {}).has_failure());
+    lose(&env, 1, "Cache_Data");
+    let vivaldi = &aside(&bench)[1];
+    assert_eq!(vivaldi["restorable"], true);
+    assert_eq!(
+        vivaldi["problem"],
+        "Une partie du cache de Vivaldi a déjà été supprimée. 12\u{a0}fichiers à vérifier : voir \
+         la liste."
+    );
+}
+
+/// Opera range un même profil à deux endroits : c'en est un seul.
+#[test]
+fn an_opera_profile_in_two_places_is_counted_once() {
+    let (bench, env) = bench();
+    let opera = r"Opera Software\Opera Stable";
+    let (local, roaming) = (env.caches.local.unwrap(), env.caches.roaming.unwrap());
+    world::fake_browser(&local.join(opera), &roaming.join(opera), &["Default"], 1024).unwrap();
+    let exam = analyse(&bench);
+    let phrase = row(&exam, "opera.cache")["phrase"].as_str().unwrap();
+    assert!(phrase.starts_with("Copies de pages"), "{phrase}");
 }
 
 #[test]

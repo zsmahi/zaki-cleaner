@@ -109,18 +109,15 @@ fn row(
     let left = present.intersection(&stuck.items).count();
     let restorable = present.len() > left;
     let mut problems: Vec<String> = stuck.why.iter().cloned().collect();
-    if !problems.is_empty() {
-        // Avec d'autres fichiers, « le supprimer » supprimerait aussi ceux-là.
-        problems.push(match (restorable, left) {
-            (false, _) => {
+    if !problems.is_empty() && left > 0 {
+        problems.push(match (restorable, to_check, left) {
+            // Seulement si toute la ligne est perdue : le bouton la supprime entière.
+            (false, 0, _) => {
                 "Le reste ne peut plus être remis en place ; vous pouvez le supprimer.".to_owned()
             }
-            (true, 0 | 1) => format!(
-                "{} ne peut plus être remis en place ; les autres, si.",
-                screen_files(left)
-            ),
-            (true, _) => format!(
-                "{} ne peuvent plus être remis en place ; les autres, si.",
+            (_, _, 1) => format!("{} ne peut plus être remis en place.", screen_files(left)),
+            _ => format!(
+                "{} ne peuvent plus être remis en place.",
                 screen_files(left)
             ),
         });

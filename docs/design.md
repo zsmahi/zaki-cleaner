@@ -278,7 +278,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - L'écran de confirmation dit que la remise en place ne marche en général qu'avant de rouvrir le navigateur, et que des copies de pages visitées restent sur le disque jusqu'à la suppression définitive.
 - Pendant le déplacement, l'écran demande de ne pas ouvrir les navigateurs.
 - Le rapport nomme le navigateur ouvert entre-temps, ou qui a déjà refait son cache.
-- « Mis de côté » : si une autre partie de la ligne peut encore revenir, la phrase compte ce qui ne le peut plus et ne propose pas de tout supprimer.
+- « Mis de côté » : la phrase ne propose de supprimer que si toute la ligne est perdue ; sinon, elle compte ce qui ne peut plus revenir.
 
 ### Hors périmètre
 

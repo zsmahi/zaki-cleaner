@@ -305,6 +305,7 @@ async function confirm() {
   );
   const browsers = plan.rows.some((data) => data.browser);
   $("confirm-browsers").hidden = !browsers;
+  describe("move", "confirm-browsers", browsers);
   // Avec un navigateur, l'exception est écrite plus haut : rien ne dit ici que tout peut revenir.
   $("confirm-moved").textContent = browsers
     ? "Ces fichiers seront déplacés, pas supprimés."
@@ -332,12 +333,19 @@ async function setAside() {
   else tell(report, "cleaning", LEFT);
 }
 
+/** Fait lire la note `by` avec l'élément `id`. Sans `on`, l'attribut part : une note cachée serait lue quand même. */
+function describe(id, by, on) {
+  if (on) $(id).setAttribute("aria-describedby", by);
+  else $(id).removeAttribute("aria-describedby");
+}
+
 /** Une opération, de son écran d'avancement à son compte rendu. `browsers` : elle touche au cache d'un navigateur. */
 async function operate(title, command, args, browsers = false) {
   latest++; // une analyse en cours est arrêtée par Rust
   $("moving-title").textContent = title;
   $("moving-count").textContent = $("closing").textContent = "";
   $("moving-browsers").hidden = !browsers;
+  describe("moving-title", "moving-browsers", browsers);
   $("moving-bar").removeAttribute("value");
   show("moving");
   const timer = setInterval(async () => {

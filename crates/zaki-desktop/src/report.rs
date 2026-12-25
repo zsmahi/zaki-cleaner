@@ -196,7 +196,8 @@ pub fn set_aside(result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
                 (CacheLeft::Skipped(SkipReason::BrowserOpen), Some(words)) => {
                     format!("Le navigateur {} a été ouvert entre-temps.", words.tool)
                 }
-                _ => format!("Cache laissé : {}.", cache_left(left)),
+                (_, Some(words)) => format!("{} laissé : {}.", words.name, cache_left(left)),
+                (_, None) => format!("Cache laissé : {}.", cache_left(left)),
             };
             Note::same(text).then(&stays)
         }
@@ -260,7 +261,8 @@ pub fn put_back(
                     "{} Le reste ne peut plus être remis en place.",
                     words.partly_deleted()
                 ),
-                _ => format!("Cache laissé : {}.", cache_left(left)),
+                (_, Some(words)) => format!("{} laissé : {}.", words.name, cache_left(left)),
+                (_, None) => format!("Cache laissé : {}.", cache_left(left)),
             };
             Note::same(text).then(&stays)
         }
