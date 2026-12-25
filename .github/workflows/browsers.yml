@@ -1,0 +1,46 @@
+name: Navigateurs
+
+# Essai de bout en bout avec les vrais navigateurs (plan v0.4, tâche 15), sur des runners
+# jetables. À part de `ci.yml` : il est long et dépend du site des éditeurs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/zaki-domain/**'
+      - 'crates/zaki-application/**'
+      - 'crates/zaki-infra/**'
+      - 'crates/zaki-cli/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.github/scripts/e2e-common.ps1'
+      - '.github/scripts/e2e-browsers-windows.ps1'
+      - '.github/workflows/browsers.yml'
+
+# Le jeton que GitHub crée pour chaque travail ne peut que lire. Aucun autre secret.
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    strategy:
+      # L'échec d'un navigateur n'arrête pas les autres.
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge, brave, opera, vivaldi]
+    name: ${{ matrix.browser }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Construire zaki
+        shell: pwsh
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked -p zaki-cli
+          exit $LASTEXITCODE
+      - name: Essai de bout en bout
+        shell: pwsh
+        run: ./.github/scripts/e2e-browsers-windows.ps1 -Zaki target/debug/zaki.exe -Browser ${{ matrix.browser }}
