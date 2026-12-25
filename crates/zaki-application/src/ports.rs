@@ -274,7 +274,8 @@ pub trait LockedQuarantine {
 }
 
 /// Appelé après chaque élément traité, avec leur nombre et le total. Il ne rend rien :
-/// un avancement qui ne s'affiche pas n'arrête aucune commande.
+/// un avancement qui ne s'affiche pas n'arrête aucune commande. Rappelé avec le même nombre tant
+/// que la liste d'un dossier de cache s'écrit au journal : rien ne bouge encore.
 pub type Progress<'a> = &'a mut dyn FnMut(usize, usize);
 
 /// Une exécution ouverte.

@@ -34,10 +34,19 @@ struct Moving {
     active: bool,
     done: usize,
     total: usize,
+    /// La liste s'écrit au journal : le nombre ne change pas encore.
+    preparing: bool,
     /// L'utilisateur a voulu fermer la fenêtre pendant l'opération.
     closing: bool,
     /// La fenêtre se ferme : plus rien ne commence.
     closed: bool,
+}
+
+impl Moving {
+    fn step(&mut self, done: usize, total: usize) {
+        self.preparing = done == self.done && done < total;
+        (self.done, self.total) = (done, total);
+    }
 }
 
 /// Rend la main à la fin de l'opération, même interrompue par une panique.
@@ -378,8 +387,7 @@ impl Session {
         self.stop();
         let _working = lock(&self.working);
         let result = work(ready, &mut |done, total| {
-            let mut moving = lock(&self.moving);
-            (moving.done, moving.total) = (done, total);
+            lock(&self.moving).step(done, total);
         });
         match result {
             Err(refusal) => refusal.view(),
@@ -521,5 +529,26 @@ pub fn delete(session: State<'_, Session>, id: u64) -> Result<Value, &'static st
 #[tauri::command]
 pub fn moved(session: State<'_, Session>) -> Value {
     let moving = lock(&session.moving);
-    json!({ "done": moving.done, "total": moving.total, "closing": moving.closing })
+    json!({
+        "done": moving.done,
+        "total": moving.total,
+        "preparing": moving.preparing,
+        "closing": moving.closing,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Moving;
+
+    #[test]
+    fn same_count_again_means_preparing() {
+        let mut moving = Moving::default();
+        let mut step = |done| {
+            moving.step(done, 3);
+            moving.preparing
+        };
+        let seen = [0, 0, 1, 1, 2, 3].map(&mut step);
+        assert_eq!(seen, [true, true, false, true, false, false]);
+    }
 }

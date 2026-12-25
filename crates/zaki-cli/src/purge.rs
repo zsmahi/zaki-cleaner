@@ -16,7 +16,7 @@ use crate::render::{
     disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
     still_there, stopped_line, substitute, visible,
 };
-use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, report};
+use crate::summary::{LISTED, LOST, Line, PROGRESS_EVERY, Tally, files, progress, report};
 
 /// Code 0, 1 (refus), 3 (échec) ou 4 (abandon). Le verrou est tenu pendant la question.
 pub fn run(
@@ -34,10 +34,11 @@ pub fn run(
     let mut before = reconciled(&prepared.reconciled, quarantine);
     let mut after = String::new();
     if !prepared.excluded.is_empty() {
+        let lost = prepared.excluded.iter().filter(|item| lost(item)).count();
         let lines: Vec<Line> = prepared
             .excluded
             .iter()
-            .map(|item| excluded(item, quarantine))
+            .map(|item| excluded(item, lost > LISTED, quarantine))
             .collect();
         after = format!("Ne sera pas purgé :\n{}", report(&lines));
     }
@@ -162,7 +163,13 @@ fn totals(plan: &PurgePlan) -> String {
     text + &total.linked_line()
 }
 
-fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> Line {
+/// Introuvable depuis un arrêt : ce fichier n'a sans doute jamais été en quarantaine.
+fn lost(item: &ExcludedItem) -> bool {
+    item.reason == NotPurgeable::NotInQuarantine(ElementStatus::Missing)
+}
+
+/// `many_lost` : les introuvables d'un arrêt se comptent au lieu d'être listés.
+fn excluded(item: &ExcludedItem, many_lost: bool, quarantine: &impl Quarantine) -> Line {
     let place = display_path(&item.in_quarantine);
     let reason = match &item.reason {
         NotPurgeable::OtherFile => {
@@ -177,6 +184,7 @@ fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> Line {
         NotPurgeable::NotInQuarantine(ElementStatus::Restored) => {
             "restauré, pas en quarantaine".into()
         }
+        NotPurgeable::NotInQuarantine(ElementStatus::Missing) => LOST.into(),
         NotPurgeable::NotInQuarantine(_) => "pas en quarantaine : resté à sa place".into(),
         NotPurgeable::Unreadable(error) => format!("ÉCHEC, disque illisible : {}", visible(error)),
     };
@@ -185,7 +193,7 @@ fn excluded(item: &ExcludedItem, quarantine: &impl Quarantine) -> Line {
         NotPurgeable::AlreadyPurged
             | NotPurgeable::NotInQuarantine(_)
             | NotPurgeable::SubstituteRemoved
-    );
+    ) && (many_lost || !lost(item));
     Line {
         rule: item.rule_id.clone(),
         text: format!("{}  {} : {reason}", item.item, display_path(&item.origin)),
@@ -245,11 +253,12 @@ mod tests {
                 in_quarantine: "0".into(),
                 reason,
             };
-            excluded(&item, &FsQuarantine).counted
+            excluded(&item, false, &FsQuarantine).counted
         };
         for problem in [
             NotPurgeable::OtherFile,
             NotPurgeable::Missing,
+            NotPurgeable::NotInQuarantine(ElementStatus::Missing),
             NotPurgeable::Substitute,
             NotPurgeable::Unreadable("refusé".into()),
         ] {

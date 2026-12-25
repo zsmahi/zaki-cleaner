@@ -15,7 +15,7 @@ use crate::render::{
     browser_reason, cache_left, disk_space, display_path, duration, format_size, reconciled,
     refusal, say, still_there, stopped_line, substitute, unavailable, visible,
 };
-use crate::summary::{Line, PROGRESS_EVERY, files, progress, report};
+use crate::summary::{LISTED, LOST, Line, PROGRESS_EVERY, files, progress, report};
 
 /// Les exécutions, leurs éléments résumés par règle ; un problème est toujours listé.
 /// Code 0, 1 (refus) ou 3.
@@ -74,7 +74,7 @@ fn shown(
 }
 
 /// `every` : un élément par ligne ; sinon comptés par règle et par état, sauf ceux qui
-/// ont un problème.
+/// ont un problème. Au-delà de `LISTED`, les introuvables d'un arrêt se comptent aussi.
 fn execution_text(
     execution: &ExecutionSummary,
     every: bool,
@@ -98,8 +98,11 @@ fn execution_text(
         Ok(elements) => {
             let mut counts: BTreeMap<(&RuleId, &str), (usize, u64)> = BTreeMap::new();
             let mut listed = String::new();
+            let lost = |element: &ListedElement| element.state.status == ElementStatus::Missing;
+            let many_lost = elements.iter().filter(|e| lost(e)).count() > LISTED;
             for element in elements {
                 let (status, counted) = status(element, quarantine);
+                let counted = counted.or((many_lost && lost(element)).then_some(LOST));
                 let size = size(element);
                 match counted {
                     Some(label) if !every => {
@@ -163,7 +166,7 @@ fn status(element: &ListedElement, quarantine: &impl Quarantine) -> (String, Opt
         },
         ElementStatus::NotMoved => counted("resté à sa place"),
         ElementStatus::Restored => counted("restauré"),
-        ElementStatus::Missing => ("INTROUVABLE".into(), None),
+        ElementStatus::Missing => (LOST.into(), None),
         ElementStatus::KeptSubstitute => {
             let kind = quarantine.kind_of(&element.in_quarantine);
             (substitute(&element.in_quarantine, kind), None)
@@ -198,6 +201,10 @@ pub fn run(
     };
     let mut text = reconciled(&done.reconciled, quarantine);
     let _ = writeln!(text, "Exécution {execution} :");
+    let lost = |result: &RestoreResult| {
+        matches!(result, RestoreResult::NotRestorable(ElementStatus::Missing))
+    };
+    let many_lost = done.items.iter().filter(|item| lost(&item.result)).count() > LISTED;
     let lines: Vec<Line> = done
         .items
         .iter()
@@ -206,7 +213,7 @@ pub fn run(
             Line {
                 rule: item.rule_id.clone(),
                 text: format!("{}  {} : {label}", item.item, display_path(&item.origin)),
-                counted: counts(&item.result).then_some(label),
+                counted: (counts(&item.result) || many_lost && lost(&item.result)).then_some(label),
             }
         })
         .collect();
@@ -300,7 +307,7 @@ fn result(
             substitute(in_quarantine, quarantine.kind_of(in_quarantine))
         }
         RestoreResult::SubstituteRemoved => "substitut retiré".into(),
-        RestoreResult::NotRestorable(ElementStatus::Missing) => "INTROUVABLE".into(),
+        RestoreResult::NotRestorable(ElementStatus::Missing) => LOST.into(),
         RestoreResult::NotRestorable(
             ElementStatus::Pending
             | ElementStatus::RestorePending { .. }

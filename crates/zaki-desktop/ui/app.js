@@ -349,11 +349,12 @@ async function operate(title, command, args, browsers = false) {
   $("moving-bar").removeAttribute("value");
   show("moving");
   const timer = setInterval(async () => {
-    const { done, total, closing } = await invoke("moved");
+    const { done, total, preparing, closing } = await invoke("moved");
     if (total) {
       $("moving-bar").max = total;
-      $("moving-bar").value = done;
-      $("moving-count").textContent = `${number(done)} sur ${number(total)}`;
+      // Tant que la liste s'écrit, rien ne bouge : une barre à zéro semblerait bloquée.
+      if (done || !preparing) $("moving-bar").value = done;
+      $("moving-count").textContent = preparing ? "Préparation…" : `${number(done)} sur ${number(total)}`;
     }
     const wait = "La fenêtre pourra être fermée à la fin.";
     if (closing && !$("closing").textContent) $("closing").textContent = wait;

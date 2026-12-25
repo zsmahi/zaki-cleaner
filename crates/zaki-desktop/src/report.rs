@@ -329,7 +329,7 @@ pub fn not_deletable(reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note
         NotPurgeable::Unreadable(error) => {
             Note::same(format!("Illisible ({}) : laissé tel quel.", visible(error)))
         }
-        NotPurgeable::Missing => missing(),
+        NotPurgeable::Missing | NotPurgeable::NotInQuarantine(ElementStatus::Missing) => missing(),
         NotPurgeable::SubstituteRemoved
         | NotPurgeable::AlreadyPurged
         | NotPurgeable::NotInQuarantine(_) => return None,

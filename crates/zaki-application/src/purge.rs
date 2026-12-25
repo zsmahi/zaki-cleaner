@@ -52,6 +52,7 @@ impl ExcludedItem {
     fn is_failure(&self, named: &HashSet<u64>) -> bool {
         match self.reason {
             NotPurgeable::Missing | NotPurgeable::Substitute | NotPurgeable::Unreadable(_) => true,
+            NotPurgeable::NotInQuarantine(ElementStatus::Missing) => true,
             NotPurgeable::NotInQuarantine(_) => named.contains(&self.item),
             NotPurgeable::OtherFile
             | NotPurgeable::SubstituteRemoved
@@ -222,7 +223,6 @@ fn entry(state: &ElementState, store: &impl QuarantineStore) -> Result<PurgeEntr
                 Inspected::File { .. } | Inspected::NotAFile => NotPurgeable::Substitute,
             });
         }
-        ElementStatus::Missing => return Err(NotPurgeable::Missing),
         ElementStatus::Purged { .. } => return Err(NotPurgeable::AlreadyPurged),
         other => return Err(NotPurgeable::NotInQuarantine(other.clone())),
     };

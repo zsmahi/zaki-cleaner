@@ -128,7 +128,7 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 
 ### Confirmation d'un déplacement, avancement et rapport
 
-Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant un déplacement ou une suppression, la barre de progression du système, avec « 12 sur 61 ».
+Le même squelette que les résultats : titre et taille en haut, détail qui défile, boutons en bas, toujours en vue. À la confirmation, les cartes n'ont plus leur case ; « Mettre de côté » est loin de « Continuer », pour qu'un double-clic n'approuve rien. Pendant un déplacement ou une suppression, la barre de progression du système, avec « 12 sur 61 », ou « Préparation… » tant que rien ne bouge encore.
 
 ### Ligne d'une mise de côté
 

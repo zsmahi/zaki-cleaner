@@ -45,7 +45,8 @@ pub enum CacheLeft {
     Stopped,
 }
 
-/// Surveille un navigateur pendant une commande. Vu ouvert une fois, il le reste.
+/// Surveille un navigateur pendant une commande. Vu ouvert une fois, il le reste ; de même si un
+/// de ses dossiers ne se retrouve plus.
 #[derive(Default)]
 pub(crate) struct Watch {
     files_left: usize,
@@ -118,11 +119,13 @@ impl Browsers {
         let rule = rule.filter(|rule| rule.root.is_browser())?;
         let watch = self.watches.entry(rule.id.clone()).or_default();
         let Some(folder) = self.folders.of(rule.root, &finding.path, env) else {
-            // Sans son dossier, rien ne dit quels fichiers noter avec lui.
+            // Sans son dossier, rien ne dit quels fichiers noter avec lui. Ce navigateur s'arrête là :
+            // les suivants partiraient sans leur index.
             self.current = None;
-            return Some(CacheLeft::Skipped(SkipReason::Unreadable(
-                "dossier de cache introuvable".into(),
-            )));
+            let lost = || SkipReason::Unreadable("introuvable".into());
+            return Some(CacheLeft::Skipped(
+                watch.open.get_or_insert_with(lost).clone(),
+            ));
         };
         if self.current.as_ref() != Some(&folder.path) {
             self.current = Some(folder.path.clone());

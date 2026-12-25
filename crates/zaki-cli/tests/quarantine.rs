@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_cli::render::{display_path, duration};
-use zaki_cli::restore::{quarantine, run};
+use zaki_cli::restore::{quarantine, quarantine_execution, run};
 use zaki_domain::{Header, JOURNAL_SCHEMA, Planned, Record, RuleId, TargetIdentity};
 use zaki_infra::{FsQuarantine, JournalFile};
 
@@ -134,6 +134,11 @@ fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
 /// Journal de l'exécution 1 : l'élément 0 prévu, puis `end`. Rend sa place en
 /// quarantaine, vide.
 fn with_journal(bench: &Bench, end: &[Record]) -> PathBuf {
+    with_planned(bench, 1, end)
+}
+
+/// De même, avec `count` éléments prévus.
+fn with_planned(bench: &Bench, count: u64, end: &[Record]) -> PathBuf {
     let root = bench.env.quarantine();
     let mut builder = fs::DirBuilder::new();
     // Un dossier ouvert au groupe ferait refuser la quarantaine.
@@ -142,16 +147,16 @@ fn with_journal(bench: &Bench, end: &[Record]) -> PathBuf {
     builder.recursive(true).create(&root).unwrap();
     let mut journal = JournalFile::create(&root.join("1")).unwrap();
     let now = SystemTime::now();
-    let start = [
-        Record::Header(Header {
-            execution: "1".into(),
-            scanned_at: now,
-            approved_at: now,
-            schema: JOURNAL_SCHEMA,
-        }),
+    let header = Record::Header(Header {
+        execution: "1".into(),
+        scanned_at: now,
+        approved_at: now,
+        schema: JOURNAL_SCHEMA,
+    });
+    let planned = |item: u64| {
         Record::Planned(Planned {
-            item: 0,
-            origin: bench.env.root.join("x.tmp"),
+            item,
+            origin: bench.env.root.join(format!("x{item}.tmp")),
             identity: TargetIdentity {
                 volume: 1,
                 file: 1,
@@ -160,10 +165,11 @@ fn with_journal(bench: &Bench, end: &[Record]) -> PathBuf {
             },
             rule_id: RuleId("temp.user".into()),
             rule_version: 1,
-        }),
-    ];
-    for record in start.iter().chain(end) {
-        journal.append(record).unwrap();
+        })
+    };
+    journal.append(&header).unwrap();
+    for record in (0..count).map(planned).chain(end.iter().cloned()) {
+        journal.append(&record).unwrap();
     }
     files(bench, "1").join("0")
 }
@@ -202,6 +208,45 @@ fn problem_found_by_reconciliation_gives_code_three_once() {
     }
 }
 
+/// Un gros cache noté d'avance, un arrêt brutal, puis le navigateur l'a refait : un nombre, pas
+/// des milliers de lignes, à chaque commande. La liste entière reste à la demande.
+#[test]
+fn files_lost_after_a_crash_are_counted() {
+    let bench = bench(&[]);
+    with_planned(&bench, 60, &[]);
+    let lines = |output: &str| {
+        let counted = output.matches("60 fichiers").count();
+        (output.matches("INTROUVABLE").count(), counted)
+    };
+    let (code, output) = listing(&bench);
+    assert_eq!((code, lines(&output)), (3, (2, 2)), "{output}");
+    let (code, output) = listing(&bench);
+    assert_eq!((code, lines(&output)), (0, (1, 1)), "{output}");
+
+    let mut output = Vec::new();
+    let code = run("1", None, &bench.env, &FsQuarantine, &mut output);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!((code, lines(&output)), (3, (1, 1)), "{output}");
+
+    let (mut output, mut input) = (Vec::new(), &b""[..]);
+    let code = zaki_cli::purge::run(
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut input,
+        &mut output,
+    );
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!((code, lines(&output)), (3, (1, 1)), "{output}");
+    assert!(output.contains("Rien à purger"), "{output}");
+
+    let mut output = Vec::new();
+    quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(lines(&output), (60, 0), "{output}");
+}
+
 /// Rencontré : l'exécution ne peut pas être réconciliée. Code 3 tant que cela dure.
 #[test]
 fn problem_met_by_reconciliation_gives_code_three_each_time() {
@@ -238,7 +283,7 @@ fn substitute_is_described_then_removed() {
     assert!(shown.contains("vérifiez son contenu"), "{output}");
     assert!(shown.contains(&display_path(&place)), "{output}");
     assert!(
-        shown.contains(&display_path(&bench.env.root.join("x.tmp"))),
+        shown.contains(&display_path(&bench.env.root.join("x0.tmp"))),
         "{output}"
     );
     assert!(!output.contains("INATTENDU"), "{output}");

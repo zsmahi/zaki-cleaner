@@ -437,23 +437,23 @@ fn writing_the_list_reports_progress() {
     assert_eq!(steps, expected.iter().collect::<Vec<_>>());
 }
 
-/// Dossier de cache introuvable : rien ne dit quoi noter avec le fichier, il reste.
+/// Dossier de cache introuvable : rien ne dit quoi noter avec le fichier. Il reste, et les
+/// suivants aussi : ils partiraient peut-être sans leur index.
 #[test]
 fn file_without_its_cache_folder_stays() {
-    let files = [("/nav/Default/Autre/index", 1)];
+    let files = [
+        ("/nav/Default/Autre/index", 9),
+        FILES[1],
+        FILES[2],
+        FILES[6],
+    ];
     let mut bench = bench(&files, Browser::Closed);
     let report = bench.run(&files);
-    assert!(matches!(
-        results(&report)[0],
-        ItemResult::CacheLeft(CacheLeft::Skipped(SkipReason::Unreadable(_)))
-    ));
-    assert!(
-        !bench
-            .journal
-            .records
-            .iter()
-            .any(|r| matches!(r, Record::Planned(_)))
-    );
+    let lost = SkipReason::Unreadable("introuvable".into());
+    let left = ItemResult::CacheLeft(CacheLeft::Skipped(lost));
+    assert_eq!(results(&report), [left.clone(), left.clone(), left, DONE]);
+    let planned = |r: &&Record| matches!(r, Record::Planned(_));
+    assert_eq!(bench.journal.records.iter().filter(planned).count(), 1);
     bench.journal_is_true();
 }
 
@@ -491,7 +491,7 @@ fn journal_failure_around_the_list_stops_everything() {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fate {
     Untouched,
-    /// Le dernier, jamais tenté, effacé hors de Zaki : le cas des vrais navigateurs (essai n° 1).
+    /// Le dernier, le plus souvent jamais tenté, effacé hors de Zaki : le cas des vrais navigateurs (essai n° 1).
     OneErased,
     /// De même, ou emportés par une mise de côté plus récente dont il ne reste rien.
     AllErased,

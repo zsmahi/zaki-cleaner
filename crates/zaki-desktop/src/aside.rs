@@ -201,7 +201,8 @@ fn unusual(element: &ListedElement, quarantine: &impl Quarantine) -> Option<Stri
     }
 }
 
-/// Ce que la remise en ordre des journaux signale, une phrase par problème.
+/// Ce que la remise en ordre des journaux signale, une phrase par problème. Plusieurs introuvables
+/// d'un même arrêt n'en font qu'une : un cache de navigateur peut en laisser des milliers.
 pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
     let mut alerts = Vec::new();
     for execution in reconciled.iter().filter(|one| one.needs_attention()) {
@@ -228,18 +229,59 @@ pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
                     "Une mise de côté est laissée telle quelle, {why} : {folder}"
                 ));
             }
-            Ok(items) => alerts.extend(items.iter().filter_map(|item| {
-                let origin = display_path(&item.origin);
-                match item.record {
-                    Record::Missing { .. } | Record::RestoreMissing { .. } => {
-                        Some(format!("Fichier introuvable après un arrêt : {origin}"))
-                    }
-                    Record::KeptSubstitute { .. } => Some(substitute(&item.in_quarantine)),
-                    _ if item.not_a_file => Some(substitute(&item.in_quarantine)),
-                    _ => None,
+            Ok(items) => {
+                let lost = |record: &Record| matches!(record, Record::Missing { .. });
+                let count = items.iter().filter(|item| lost(&item.record)).count();
+                if count > 1 {
+                    alerts.push(format!(
+                        "{} introuvables après un arrêt, effacés ou changés depuis, par exemple par \
+                         un navigateur. Mise de côté : {folder}",
+                        screen_files(count)
+                    ));
                 }
-            })),
+                alerts.extend(items.iter().filter_map(|item| {
+                    let origin = display_path(&item.origin);
+                    match item.record {
+                        Record::Missing { .. } if count > 1 => None,
+                        Record::Missing { .. } | Record::RestoreMissing { .. } => {
+                            Some(format!("Fichier introuvable après un arrêt : {origin}"))
+                        }
+                        Record::KeptSubstitute { .. } => Some(substitute(&item.in_quarantine)),
+                        _ if item.not_a_file => Some(substitute(&item.in_quarantine)),
+                        _ => None,
+                    }
+                }))
+            }
         }
     }
     alerts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zaki_application::ReconciledItem;
+
+    /// Un seul introuvable est nommé ; des milliers ne font qu'une alerte, avec leur nombre.
+    #[test]
+    fn many_lost_files_are_one_alert() {
+        let shown = |count: u64| {
+            let item = |item| ReconciledItem {
+                record: Record::Missing { item },
+                origin: format!("f{item}").into(),
+                in_quarantine: "q".into(),
+                not_a_file: false,
+            };
+            let one = Reconciled {
+                execution: "1".into(),
+                outcome: Ok((0..count).map(item).collect()),
+            };
+            alerts(&[one], Path::new("quarantaine"))
+        };
+        let one = shown(1);
+        assert!(one.len() == 1 && one[0].contains("f0"), "{one:?}");
+        let many = shown(3000);
+        assert_eq!(many.len(), 1);
+        assert!(many[0].starts_with(&screen_files(3000)), "{many:?}");
+    }
 }
