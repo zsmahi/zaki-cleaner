@@ -37,6 +37,9 @@ impl Environment for WitnessEnvironment {
             _ => Vec::new(),
         }
     }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.allowed_roots(var)
+    }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         self.system.protected_paths()
     }

@@ -329,6 +329,9 @@ fn refused_quarantine_is_never_locked() {
         fn allowed_roots(&self, var: zaki_domain::RootVar) -> Vec<std::path::PathBuf> {
             self.0.allowed_roots(var)
         }
+        fn reserved(&self, var: zaki_domain::RootVar) -> Vec<std::path::PathBuf> {
+            self.allowed_roots(var)
+        }
         fn protected_paths(
             &self,
         ) -> Result<zaki_domain::ProtectedPaths, zaki_domain::InvalidProtectedPath> {

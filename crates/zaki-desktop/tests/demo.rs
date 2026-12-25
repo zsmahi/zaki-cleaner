@@ -17,6 +17,7 @@ fn every_root_is_inside_the_demo_folder() {
     let mut roots = vec![env.quarantine_dir().unwrap(), env.home_dir().unwrap()];
     for var in RootVar::ALL {
         roots.extend(env.allowed_roots(var));
+        roots.extend(env.reserved(var));
         roots.extend(env.resolve(var).ok());
     }
     assert!(roots.len() >= 4, "{roots:?}");

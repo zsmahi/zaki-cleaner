@@ -383,6 +383,15 @@ impl Environment for Paused {
     fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
         self.env.allowed_roots(var)
     }
+    fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        self.env.roots(var)
+    }
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        self.env.accepts(var, root)
+    }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.env.reserved(var)
+    }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         if self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
             self.reached.send(()).unwrap();

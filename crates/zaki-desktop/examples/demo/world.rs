@@ -55,6 +55,20 @@ impl Environment for DemoEnvironment {
             cache => self.caches.allowed(cache).into_iter().collect(),
         }
     }
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        if var.is_browser() {
+            return self.caches.accepts(var, root);
+        }
+        self.allowed_roots(var)
+            .iter()
+            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+    }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        if var.is_browser() {
+            return self.caches.reserved(var);
+        }
+        self.allowed_roots(var)
+    }
     /// Les vrais dossiers protégés, en plus : la démonstration n'y touche pas non plus.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         std::thread::sleep(self.pause);

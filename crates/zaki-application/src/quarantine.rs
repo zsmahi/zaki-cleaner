@@ -46,7 +46,7 @@ pub fn validate_quarantine_dir(env: &impl Environment) -> Result<PathBuf, Quaran
         return Err(QuarantineRefused::OutsideHome(quarantine));
     }
     for var in RootVar::ALL {
-        for root in env.allowed_roots(var) {
+        for root in env.reserved(var) {
             let overlaps = is_within(&quarantine, &root).ok_or_else(not_comparable)?
                 || is_within(&root, &quarantine).ok_or_else(not_comparable)?;
             if overlaps {
@@ -111,6 +111,9 @@ mod tests {
                 RootVar::UserTemp => self.allowed.clone(),
                 _ => self.absent_cache.clone().into_iter().collect(),
             }
+        }
+        fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+            self.allowed_roots(var)
         }
         fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
             ProtectedPaths::new(vec![], vec![])

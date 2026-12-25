@@ -56,6 +56,20 @@ pub trait Environment {
     fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue>;
     /// Liste blanche des racines, en chemins canoniques.
     fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf>;
+    /// Racines à parcourir : une seule, sauf pour un navigateur, qui en a par profil.
+    fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        vec![self.resolve(var)]
+    }
+    /// Second contrôle d'une racine rendue par `roots`. Égalité des chaînes : `Path ==`
+    /// confondrait `C:` et `c:`, ou `/tmp/` et `/tmp`.
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        let same = |allowed: &PathBuf| allowed.as_os_str() == root.as_os_str();
+        self.allowed_roots(var).iter().any(same)
+    }
+    /// Dossiers que la quarantaine ne doit pas recouvrir. Pour un navigateur, tout son
+    /// emplacement : ses profils ne sont pas lus pour cela. Sans valeur par défaut : une
+    /// enveloppe qui l'oublierait perdrait ce contrôle en silence.
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf>;
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath>;
     fn now(&self) -> SystemTime;
     /// Dossier de la quarantaine, canonique même s'il n'existe pas encore

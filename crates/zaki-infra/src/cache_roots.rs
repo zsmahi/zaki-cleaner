@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::{IssueKind, ScanIssue, SkipReason};
-use zaki_domain::{RootVar, is_within};
+use zaki_domain::{ProfileName, RootVar, is_within};
 
 use crate::env::canonical_ancestor;
 
@@ -27,6 +27,59 @@ struct Cache<'a> {
     base: Option<&'a Path>,
     folders: &'static [&'static str],
     variables: &'static [Variable],
+}
+
+#[derive(Clone, Copy)]
+enum Base {
+    Local,
+    Roaming,
+}
+
+/// Un emplacement fixe de navigateur : ses profils sont ses dossiers directs, et `caches`
+/// les seuls dossiers pris dans chacun.
+struct Place {
+    base: Base,
+    folders: &'static [&'static str],
+    caches: &'static [&'static str],
+}
+
+const BOTH: &[&str] = &["Cache", "Code Cache"];
+const OPERA: &[&str] = &["Opera Software", "Opera Stable"];
+
+/// Emplacements relevés avec les vrais navigateurs (plan v0.4, tâche 3) ; vide pour les
+/// autres racines. La liste des profils est dans le dernier.
+fn places(var: RootVar) -> &'static [Place] {
+    const fn local(folders: &'static [&'static str]) -> Place {
+        let base = Base::Local;
+        Place {
+            base,
+            folders,
+            caches: BOTH,
+        }
+    }
+    match var {
+        RootVar::Chrome => const { &[local(&["Google", "Chrome", "User Data"])] },
+        RootVar::Edge => const { &[local(&["Microsoft", "Edge", "User Data"])] },
+        RootVar::Brave => const { &[local(&["BraveSoftware", "Brave-Browser", "User Data"])] },
+        RootVar::Vivaldi => const { &[local(&["Vivaldi", "User Data"])] },
+        RootVar::Opera => &[
+            Place {
+                base: Base::Local,
+                folders: OPERA,
+                caches: &["Cache"],
+            },
+            Place {
+                base: Base::Roaming,
+                folders: OPERA,
+                caches: &["Code Cache"],
+            },
+        ],
+        RootVar::UserTemp
+        | RootVar::NpmCache
+        | RootVar::NugetHttp
+        | RootVar::VscodeVsix
+        | RootVar::PipHttp => &[],
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -52,12 +105,68 @@ impl CacheRoots {
         }
     }
 
+    /// Dossiers de cache des profils `names`, chacun vérifié à chaque niveau. Un dossier absent
+    /// est tu : un profil peut n'avoir encore aucun cache.
+    pub fn profile_roots(
+        &self,
+        var: RootVar,
+        names: &[ProfileName],
+    ) -> Vec<Result<PathBuf, ScanIssue>> {
+        let mut roots = Vec::new();
+        for (base, place) in self.located_places(var) {
+            for name in names {
+                for cache in place.caches {
+                    let mut folders = place.folders.to_vec();
+                    folders.extend([name.as_str(), cache]);
+                    let root = match fixed_folder(base, &folders) {
+                        Err((_, SkipReason::Absent)) => continue,
+                        Err((path, reason)) => Err(skipped(Some(path), reason)),
+                        Ok(root) => Ok(root),
+                    };
+                    // Deux casses du même nom, ou un même lien vu pour chaque cache.
+                    if !roots.contains(&root) {
+                        roots.push(root);
+                    }
+                }
+            }
+        }
+        roots
+    }
+
+    /// Second contrôle : le chemin réel, refait depuis l'emplacement fixe, un seul dossier au
+    /// nom permis et un dossier de cache fixe, est exactement `root`, casse comprise.
+    pub fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        let name = root
+            .parent()
+            .and_then(|profile| profile.file_name()?.to_str());
+        let Some(name) = name.and_then(ProfileName::new) else {
+            return false;
+        };
+        self.profile_roots(var, &[name])
+            .iter()
+            .flatten()
+            .any(|real| real.as_os_str() == root.as_os_str())
+    }
+
+    /// Emplacements entiers d'un navigateur, installé ou non. Seule la base est lue.
+    pub fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.located_places(var)
+            .filter_map(|(base, place)| expected(base, place.folders).ok())
+            .collect()
+    }
+
+    fn located_places(&self, var: RootVar) -> impl Iterator<Item = (&Path, &'static Place)> {
+        places(var).iter().filter_map(|place| {
+            let base = match place.base {
+                Base::Local => self.local.as_deref(),
+                Base::Roaming => self.roaming.as_deref(),
+            };
+            Some((base?, place))
+        })
+    }
+
     /// Racine du cache sous sa forme réelle, ou la raison d'écarter sa règle.
     pub fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
-        let skipped = |path, reason| ScanIssue {
-            path,
-            kind: IssueKind::Skipped(reason),
-        };
         let Some((cache, base)) = self.located(var) else {
             return Err(skipped(None, SkipReason::Absent));
         };
@@ -89,7 +198,12 @@ impl CacheRoots {
     fn cache(&self, var: RootVar) -> Option<Cache<'_>> {
         let (local, roaming) = (self.local.as_deref(), self.roaming.as_deref());
         Some(match var {
-            RootVar::UserTemp => return None,
+            RootVar::UserTemp
+            | RootVar::Chrome
+            | RootVar::Edge
+            | RootVar::Brave
+            | RootVar::Opera
+            | RootVar::Vivaldi => return None,
             RootVar::NpmCache => Cache {
                 base: local,
                 folders: &["npm-cache", "_cacache"],
@@ -141,6 +255,13 @@ impl CacheRoots {
                 _ => false,
             };
         (!same).then_some((variable, target))
+    }
+}
+
+fn skipped(path: Option<PathBuf>, reason: SkipReason) -> ScanIssue {
+    ScanIssue {
+        path,
+        kind: IssueKind::Skipped(reason),
     }
 }
 

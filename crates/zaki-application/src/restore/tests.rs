@@ -605,7 +605,8 @@ impl RootsEnv {
     fn state(&self, var: RootVar) -> (usize, RootState) {
         self.calls.set(self.calls.get() + 1);
         let rank = RootVar::ALL.iter().position(|v| *v == var).unwrap();
-        (rank, self.states[rank])
+        // Les navigateurs n'ont pas de racine unique : hors de la liste blanche.
+        (rank, *self.states.get(rank).unwrap_or(&RootState::Unlisted))
     }
 }
 
@@ -628,6 +629,9 @@ impl Environment for RootsEnv {
             (_, RootState::Unlisted) => Vec::new(),
             (rank, _) => vec![self.root(rank)],
         }
+    }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.allowed_roots(var)
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, zaki_domain::InvalidProtectedPath> {
         // Un dossier protégé sous une racine la fait refuser, sans protéger tout son contenu.

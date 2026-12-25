@@ -19,17 +19,36 @@ pub enum RootVar {
     VscodeVsix,
     /// Cache HTTP de pip.
     PipHttp,
+    /// Navigateurs : `Cache` et `Code Cache` de chaque profil, donc plusieurs racines.
+    Chrome,
+    Edge,
+    Brave,
+    Opera,
+    Vivaldi,
 }
 
 impl RootVar {
     /// Toutes les variables : la quarantaine est comparée à chacune de leurs racines.
-    pub const ALL: [RootVar; 5] = [
+    pub const ALL: [RootVar; 10] = [
         RootVar::UserTemp,
         RootVar::NpmCache,
         RootVar::NugetHttp,
         RootVar::VscodeVsix,
         RootVar::PipHttp,
+        RootVar::Chrome,
+        RootVar::Edge,
+        RootVar::Brave,
+        RootVar::Opera,
+        RootVar::Vivaldi,
     ];
+
+    /// Une racine par profil et par dossier de cache ; le navigateur doit être fermé.
+    pub fn is_browser(self) -> bool {
+        matches!(
+            self,
+            Self::Chrome | Self::Edge | Self::Brave | Self::Opera | Self::Vivaldi
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,9 +96,14 @@ mod root_var_tests {
                 RootVar::NugetHttp => 2,
                 RootVar::VscodeVsix => 3,
                 RootVar::PipHttp => 4,
+                RootVar::Chrome => 5,
+                RootVar::Edge => 6,
+                RootVar::Brave => 7,
+                RootVar::Opera => 8,
+                RootVar::Vivaldi => 9,
             })
             .collect();
         ranks.dedup();
-        assert_eq!(ranks, [0, 1, 2, 3, 4]);
+        assert_eq!(ranks, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     }
 }

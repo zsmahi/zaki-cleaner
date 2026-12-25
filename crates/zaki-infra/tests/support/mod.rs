@@ -63,6 +63,20 @@ impl Environment for TestEnvironment {
             Vec::new()
         }
     }
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        if var.is_browser() {
+            return self.caches.accepts(var, root);
+        }
+        self.allowed_roots(var)
+            .iter()
+            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+    }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        if var.is_browser() {
+            return self.caches.reserved(var);
+        }
+        self.allowed_roots(var)
+    }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         match &self.protected {
             Some(subtrees) => ProtectedPaths::new(Vec::new(), subtrees.clone()),

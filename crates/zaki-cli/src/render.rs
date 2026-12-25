@@ -25,8 +25,12 @@ const LINKS_UNKNOWN: &str =
 
 pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
     let mut out = String::new();
-    // Une règle écartée n'a rien examiné : jamais « 0 fichier », voir plus bas.
-    let examined = |rule: &&Rule| !report.skipped.iter().any(|s| s.rule_id == rule.id);
+    // Une règle écartée n'a rien examiné : jamais « 0 fichier », voir plus bas. Un seul
+    // profil écarté ne cache pas ce qui est trouvé dans les autres.
+    let examined = |rule: &&Rule| {
+        !report.skipped.iter().any(|s| s.rule_id == rule.id)
+            || report.findings.iter().any(|f| f.rule_id == rule.id)
+    };
     for rule in rules.iter().filter(examined) {
         let (count, size) = rule_totals(report, rule);
         let files = if count <= 1 { "fichier" } else { "fichiers" };

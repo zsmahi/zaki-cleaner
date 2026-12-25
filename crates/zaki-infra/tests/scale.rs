@@ -102,6 +102,9 @@ impl Environment for MeteredEnvironment {
             self.inner.allowed_roots(var)
         })
     }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.roots.measure(|| self.inner.reserved(var))
+    }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         self.protected.measure(|| self.inner.protected_paths())
     }

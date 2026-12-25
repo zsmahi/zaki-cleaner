@@ -206,7 +206,8 @@ fn missing_cache_skips_only_its_rule() {
     let temp = bench.env.root.join("a.tmp");
     write(&temp);
     let (_, vsix) = bench.fill(RootVar::VscodeVsix);
-    let report = bench.scan(&RootVar::ALL.map(rule));
+    let caches = RootVar::ALL.into_iter().filter(|var| !var.is_browser());
+    let report = bench.scan(&caches.map(rule).collect::<Vec<_>>());
     let paths: Vec<_> = report.findings.iter().map(|f| f.path.clone()).collect();
     assert_eq!(paths, vec![temp, vsix]);
     assert_eq!(report.issues, vec![]);

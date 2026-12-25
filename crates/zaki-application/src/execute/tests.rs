@@ -77,6 +77,9 @@ impl Environment for FakeEnv {
     fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
         vec![abs("/tmp")]
     }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        self.allowed_roots(var)
+    }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         ProtectedPaths::new(vec![abs("/")], vec![abs("/home/z/Documents")])
     }

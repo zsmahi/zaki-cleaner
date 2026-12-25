@@ -141,66 +141,66 @@ fn scan_into(
     let platform = env.platform();
     for rule in rules.iter().filter(|r| r.platforms.contains(&platform)) {
         watch(rule, seen)?;
-        let root = match env.resolve(rule.root) {
-            Ok(root) => root,
-            Err(ScanIssue {
-                path,
-                kind: IssueKind::Skipped(reason),
-            }) => {
-                report.skipped.push(SkippedRule {
-                    rule_id: rule.id.clone(),
+        for root in env.roots(rule.root) {
+            let root = match root {
+                Ok(root) => root,
+                Err(ScanIssue {
                     path,
-                    reason,
+                    kind: IssueKind::Skipped(reason),
+                }) => {
+                    report.skipped.push(SkippedRule {
+                        rule_id: rule.id.clone(),
+                        path,
+                        reason,
+                    });
+                    continue;
+                }
+                Err(issue) => {
+                    report.issues.push(issue);
+                    continue;
+                }
+            };
+            if !env.accepts(rule.root, &root) {
+                report.issues.push(ScanIssue {
+                    path: Some(root),
+                    kind: IssueKind::RootNotAllowed,
                 });
                 continue;
             }
-            Err(issue) => {
-                report.issues.push(issue);
+            if !protected.allows_root(&root) {
+                report.issues.push(ScanIssue {
+                    path: Some(root),
+                    kind: IssueKind::ProtectedRoot,
+                });
                 continue;
             }
-        };
-        // Égalité des chaînes : `Path ==` confondrait `C:` et `c:`, ou `/tmp/` et `/tmp`.
-        let allowed = env.allowed_roots(rule.root);
-        if !allowed.iter().any(|a| a.as_os_str() == root.as_os_str()) {
-            report.issues.push(ScanIssue {
-                path: Some(root),
-                kind: IssueKind::RootNotAllowed,
-            });
-            continue;
-        }
-        if !protected.allows_root(&root) {
-            report.issues.push(ScanIssue {
-                path: Some(root),
-                kind: IssueKind::ProtectedRoot,
-            });
-            continue;
-        }
-        let mut state = ControlFlow::Continue(());
-        // Écarté avant toute lecture, sauf un défaut à signaler : `evaluate` le dira.
-        let can_skip = |path: &Path, latest| {
-            protected.allows_target(path) && rule.too_recent(latest, now) == Ok(true)
-        };
-        fs.visit(&root, &can_skip, &mut |entry| {
-            match entry {
-                Visited::Other => {}
-                Visited::Recent => seen += 1,
-                Visited::Read(Ok(candidate)) => {
-                    seen += 1;
-                    match evaluate(rule, &candidate, &protected, now) {
-                        Ok(Some(finding)) => report.findings.push(finding),
-                        Ok(None) => {}
-                        Err(issue) => report.issues.push(ScanIssue {
-                            path: Some(candidate.path),
-                            kind: IssueKind::Evaluation(issue),
-                        }),
+            let mut state = ControlFlow::Continue(());
+            // Écarté avant toute lecture, sauf un défaut à signaler : `evaluate` le dira.
+            let can_skip = |path: &Path, latest| {
+                protected.allows_target(path) && rule.too_recent(latest, now) == Ok(true)
+            };
+            fs.visit(&root, &can_skip, &mut |entry| {
+                match entry {
+                    Visited::Other => {}
+                    Visited::Recent => seen += 1,
+                    Visited::Read(Ok(candidate)) => {
+                        seen += 1;
+                        match evaluate(rule, &candidate, &protected, now) {
+                            Ok(Some(finding)) => report.findings.push(finding),
+                            Ok(None) => {}
+                            Err(issue) => report.issues.push(ScanIssue {
+                                path: Some(candidate.path),
+                                kind: IssueKind::Evaluation(issue),
+                            }),
+                        }
                     }
+                    Visited::Read(Err(issue)) => report.issues.push(issue),
                 }
-                Visited::Read(Err(issue)) => report.issues.push(issue),
-            }
-            state = watch(rule, seen);
-            state
-        });
-        state?;
+                state = watch(rule, seen);
+                state
+            });
+            state?;
+        }
     }
     // Ordre total : (rule_id, path), puis l'identité si un chemin revient.
     report
@@ -285,6 +285,9 @@ mod tests {
         }
         fn allowed_roots(&self, _var: RootVar) -> Vec<PathBuf> {
             self.allowed.clone()
+        }
+        fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+            self.allowed_roots(var)
         }
         fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
             ProtectedPaths::new(self.protected_exact.clone(), vec![abs("/home/z/Documents")])
@@ -414,6 +417,59 @@ mod tests {
         // « b », vu deux fois : à l'analyse suivie, puis à l'autre.
         assert_eq!(fs.left.get(), 2);
         assert!(steps.iter().all(|(rule, _)| rule == "temp.user"));
+    }
+
+    /// Une règle à plusieurs racines : celle qui est écartée ou refusée n'arrête pas les autres.
+    #[test]
+    fn each_root_of_a_rule_stands_alone() {
+        struct Several(FakeEnv);
+        impl Environment for Several {
+            fn platform(&self) -> Platform {
+                self.0.platform()
+            }
+            fn resolve(&self, _: RootVar) -> Result<PathBuf, ScanIssue> {
+                unreachable!("les racines viennent de `roots`")
+            }
+            fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+                self.0.allowed_roots(var)
+            }
+            fn roots(&self, _: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+                let skipped = ScanIssue {
+                    path: Some(abs("/lien")),
+                    kind: IssueKind::Skipped(SkipReason::NotAFolder),
+                };
+                vec![Err(skipped), Ok(abs("/hors-liste")), Ok(abs("/tmp"))]
+            }
+            fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+                self.0.reserved(var)
+            }
+            fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+                self.0.protected_paths()
+            }
+            fn now(&self) -> SystemTime {
+                self.0.now()
+            }
+            fn quarantine_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.0.quarantine_dir()
+            }
+            fn home_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.0.home_dir()
+            }
+        }
+        let fs = FakeFs {
+            entries: vec![Ok(file("/tmp/a", 30, 1, Some(1)))],
+            ..FakeFs::default()
+        };
+        let env = Several(env("/tmp", &["/tmp"]));
+        let report = scan(&[rule(Platform::Linux)], &env, &fs);
+        assert_eq!((report.findings.len(), fs.calls.get()), (1, 1));
+        assert_eq!(kinds(&report), vec![IssueKind::RootNotAllowed]);
+        let skipped: Vec<_> = report
+            .skipped
+            .iter()
+            .map(|s| (&s.path, &s.reason))
+            .collect();
+        assert_eq!(skipped, [(&Some(abs("/lien")), &SkipReason::NotAFolder)]);
     }
 
     #[test]

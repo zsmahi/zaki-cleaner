@@ -1,0 +1,360 @@
+//! Racines des navigateurs, sur de faux profils fabriqués dans un dossier `tempfile`.
+//! Aucun vrai profil n'est lu : les bases `Local` et `Roaming` sont celles de l'essai.
+
+#![forbid(unsafe_code)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use zaki_application::{
+    Environment, IssueKind, QuarantineRefused, ScanIssue, SkipReason, validate_quarantine_dir,
+};
+use zaki_domain::{ProfileName, RootVar};
+
+mod support;
+use support::{TestEnvironment, link_dir};
+
+/// `(navigateur, base, emplacement, dossiers de cache)`, relevés avec les vrais
+/// navigateurs (plan v0.4, tâche 3). Opera est partagé entre les deux bases.
+const PLACES: [(RootVar, &str, &[&str], &[&str]); 6] = [
+    (
+        RootVar::Chrome,
+        "Local",
+        &["Google", "Chrome", "User Data"],
+        &["Cache", "Code Cache"],
+    ),
+    (
+        RootVar::Edge,
+        "Local",
+        &["Microsoft", "Edge", "User Data"],
+        &["Cache", "Code Cache"],
+    ),
+    (
+        RootVar::Brave,
+        "Local",
+        &["BraveSoftware", "Brave-Browser", "User Data"],
+        &["Cache", "Code Cache"],
+    ),
+    (
+        RootVar::Opera,
+        "Local",
+        &["Opera Software", "Opera Stable"],
+        &["Cache"],
+    ),
+    (
+        RootVar::Opera,
+        "Roaming",
+        &["Opera Software", "Opera Stable"],
+        &["Code Cache"],
+    ),
+    (
+        RootVar::Vivaldi,
+        "Local",
+        &["Vivaldi", "User Data"],
+        &["Cache", "Code Cache"],
+    ),
+];
+
+const BROWSERS: [RootVar; 5] = [
+    RootVar::Chrome,
+    RootVar::Edge,
+    RootVar::Brave,
+    RootVar::Opera,
+    RootVar::Vivaldi,
+];
+
+struct Bench {
+    _dir: tempfile::TempDir,
+    base: PathBuf,
+    env: TestEnvironment,
+}
+
+fn bench() -> Bench {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let mut env = TestEnvironment::new(&base);
+    for folder in ["root", "Local", "Roaming"] {
+        fs::create_dir(base.join(folder)).unwrap();
+    }
+    env.caches.local = Some(base.join("Local"));
+    env.caches.roaming = Some(base.join("Roaming"));
+    Bench {
+        _dir: dir,
+        base,
+        env,
+    }
+}
+
+impl Bench {
+    /// Dossiers de cache attendus d'un profil, sans rien créer.
+    fn caches(&self, browser: RootVar, profile: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for (_, base, folders, caches) in PLACES.iter().filter(|place| place.0 == browser) {
+            let mut place = self.base.join(base);
+            place.extend(*folders);
+            found.extend(caches.iter().map(|cache| place.join(profile).join(cache)));
+        }
+        found
+    }
+
+    fn fill(&self, browser: RootVar, profile: &str) -> Vec<PathBuf> {
+        let caches = self.caches(browser, profile);
+        for cache in &caches {
+            fs::create_dir_all(cache).unwrap();
+            fs::write(cache.join("index"), b"x").unwrap();
+        }
+        caches
+    }
+
+    fn roots(&self, browser: RootVar, profiles: &[&str]) -> Vec<Result<PathBuf, ScanIssue>> {
+        let names: Vec<_> = profiles
+            .iter()
+            .filter_map(|name| ProfileName::new(name))
+            .collect();
+        self.env.caches.profile_roots(browser, &names)
+    }
+}
+
+fn accepted(roots: Vec<Result<PathBuf, ScanIssue>>) -> Vec<PathBuf> {
+    roots.into_iter().map(|root| root.unwrap()).collect()
+}
+
+#[test]
+fn each_profile_gives_its_two_cache_folders() {
+    let bench = bench();
+    let mut expected = Vec::new();
+    for browser in BROWSERS {
+        let mut both = bench.fill(browser, "Default");
+        both.extend(bench.fill(browser, "Profile 1"));
+        both.sort();
+        expected.push(both);
+    }
+    for (browser, expected) in BROWSERS.into_iter().zip(expected) {
+        let mut roots = accepted(bench.roots(browser, &["Default", "Profile 1"]));
+        roots.sort();
+        assert_eq!(roots, expected, "{browser:?}");
+        assert!(roots.iter().all(|root| bench.env.accepts(browser, root)));
+        // Une seule racine n'existe pas pour un navigateur : rien n'est lu pour le dire.
+        assert!(bench.env.resolve(browser).is_err());
+        assert_eq!(bench.env.allowed_roots(browser), Vec::<PathBuf>::new());
+    }
+}
+
+/// Un profil sans cache, ou dont le dossier a disparu, n'est pas un problème.
+#[test]
+fn missing_folders_are_silent() {
+    let bench = bench();
+    let caches = bench.fill(RootVar::Chrome, "Default");
+    fs::remove_dir_all(&caches[1]).unwrap();
+    let roots = accepted(bench.roots(RootVar::Chrome, &["Default", "Disparu"]));
+    assert_eq!(roots, [caches[0].clone()]);
+}
+
+/// Deux casses du même dossier : une seule racine, sous la casse du disque.
+#[cfg(windows)]
+#[test]
+fn case_never_gives_a_folder_twice() {
+    let bench = bench();
+    let caches = bench.fill(RootVar::Edge, "Default");
+    let roots = accepted(bench.roots(RootVar::Edge, &["DEFAULT", "Default", "default"]));
+    assert_eq!(roots, caches);
+}
+
+/// Un lien ou une jonction à n'importe quel niveau sous la base : aucune racine par lui.
+#[test]
+fn link_at_any_level_is_refused() {
+    for (browser, base, folders, ends) in PLACES {
+        for end in ends {
+            let mut levels: Vec<&str> = folders.to_vec();
+            levels.extend(["Default", end]);
+            for depth in 1..=levels.len() {
+                let bench = bench();
+                bench.fill(browser, "Default");
+                let mut linked = bench.base.join(base);
+                linked.extend(&levels[..depth]);
+                let outside = bench.base.join("ailleurs");
+                fs::rename(&linked, &outside).unwrap();
+                link_dir(&outside, &linked);
+                let case = format!("{browser:?} {}", linked.display());
+                let roots = bench.roots(browser, &["Default"]);
+                let refused = roots.iter().any(|root| {
+                    let issue = root.as_ref().err();
+                    issue.is_some_and(|issue| {
+                        issue.kind == IssueKind::Skipped(SkipReason::NotAFolder)
+                            && issue.path.as_ref() == Some(&linked)
+                    })
+                });
+                assert!(refused, "{case} : {roots:?}");
+                for root in roots.iter().flatten() {
+                    assert!(!root.starts_with(&linked), "{case}");
+                    assert!(!root.starts_with(&outside), "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// Un fichier à la place du dossier de cache.
+#[test]
+fn file_in_place_of_a_cache_is_refused() {
+    let bench = bench();
+    let caches = bench.fill(RootVar::Brave, "Default");
+    fs::remove_dir_all(&caches[0]).unwrap();
+    fs::write(&caches[0], b"x").unwrap();
+    let roots = bench.roots(RootVar::Brave, &["Default"]);
+    assert_eq!(
+        roots[0].as_ref().unwrap_err().kind,
+        IssueKind::Skipped(SkipReason::NotAFolder)
+    );
+    assert_eq!(roots[1].as_ref().unwrap(), &caches[1]);
+}
+
+fn raw(place: &Path, end: &[&str]) -> PathBuf {
+    let separator = std::path::MAIN_SEPARATOR_STR;
+    let start = place.to_str().unwrap();
+    [&[start], end].concat().join(separator).into()
+}
+
+/// Second contrôle : `base\<un seul dossier>\<fin fixe>`, écrit comme sur le disque, et rien
+/// d'autre.
+#[test]
+fn only_the_fixed_shape_is_accepted() {
+    let bench = bench();
+    for browser in BROWSERS {
+        bench.fill(browser, "Default");
+        bench.fill(browser, "Profile 1");
+    }
+    for (browser, base, folders, ends) in PLACES {
+        let mut place = bench.base.join(base);
+        place.extend(folders);
+        for end in ends {
+            assert!(bench.env.accepts(browser, &place.join("Default").join(end)));
+            assert!(
+                bench
+                    .env
+                    .accepts(browser, &place.join("Profile 1").join(end))
+            );
+        }
+        let end = ends[0];
+        let other = if end == "Cache" { "cache2" } else { "Cache" };
+        let mut wrong = vec![
+            bench.base.clone(),
+            place.clone(),
+            place.join(end),
+            place.join("Default"),
+            place.join("Default").join(end).join("js"),
+            place.join("Default").join(other),
+            place.join("a").join("b").join(end),
+            place.join("..").join(end),
+            // En texte : `join` retire lui-même `..` d'un chemin `\\?\`.
+            raw(&place, &["Default", "..", "x", end]),
+            raw(&place, &["..", "User Data", "x", end]),
+            place.join("a.").join(end),
+            place.join("CON").join(end),
+            place.parent().unwrap().join("Default").join(end),
+            bench.base.join("Default").join(end),
+            PathBuf::from("Default").join(end),
+        ];
+        // Les mêmes dossiers, écrits autrement que sur le disque.
+        let real = place.join("Default").join(end);
+        let text = real.to_str().unwrap();
+        wrong.push(text.to_uppercase().into());
+        wrong.push(format!("{text}{}", std::path::MAIN_SEPARATOR).into());
+        #[cfg(windows)]
+        wrong.push(text.strip_prefix(r"\\?\").unwrap().into());
+        wrong.push(place.join("Absent").join(end));
+        for sensitive in [
+            "Cookies",
+            "Login Data",
+            "Bookmarks",
+            "History",
+            "Network",
+            "Service Worker",
+        ] {
+            wrong.push(place.join("Default").join(sensitive));
+        }
+        for path in wrong {
+            // Pour Opera, l'autre base accepte l'autre dossier, jamais ceux-ci.
+            assert!(
+                !bench.env.accepts(browser, &path),
+                "{browser:?} {}",
+                path.display()
+            );
+        }
+        for stranger in RootVar::ALL.into_iter().filter(|var| *var != browser) {
+            let path = place.join("Default").join(end);
+            assert!(
+                !bench.env.accepts(stranger, &path),
+                "{stranger:?} {}",
+                path.display()
+            );
+        }
+    }
+}
+
+/// Quel que soit le nom lu, la racine reste `base\<un seul dossier>\<fin fixe>` : un dossier
+/// voisin, plus haut ou plus bas n'est jamais rendu, même s'il existe.
+#[test]
+fn whatever_the_name_the_root_keeps_its_shape() {
+    let bench = bench();
+    let caches = bench.fill(RootVar::Chrome, "Default");
+    let place = caches[0].parent().unwrap().parent().unwrap().to_path_buf();
+    // Des dossiers `Cache` là où un nom hostile pourrait mener.
+    for trap in [
+        place.join("Cache"),
+        place.parent().unwrap().join("Cache"),
+        place.join("a/b/Cache"),
+    ] {
+        fs::create_dir_all(trap).unwrap();
+    }
+    let pieces = [
+        "", ".", "..", "/", r"\", ":", " ", "Default", "a", "b", "C:", "::$DATA",
+    ];
+    let mut found = 0;
+    for first in pieces {
+        for second in pieces {
+            for third in pieces {
+                let text = format!("{first}{second}{third}");
+                for root in bench.roots(RootVar::Chrome, &[&text]).into_iter().flatten() {
+                    assert!(caches.contains(&root), "{text:?} : {}", root.display());
+                    found += 1;
+                }
+            }
+        }
+    }
+    // « Default », seul, avec un vide à deux des trois places : deux caches à chaque fois.
+    assert_eq!(found, 6);
+}
+
+/// Aucun navigateur sans base, donc hors de Windows.
+#[test]
+fn no_base_means_no_browser() {
+    let caches = zaki_infra::CacheRoots::default();
+    for browser in BROWSERS {
+        assert_eq!(
+            caches.profile_roots(browser, &[ProfileName::new("Default").unwrap()]),
+            []
+        );
+        assert_eq!(caches.reserved(browser), Vec::<PathBuf>::new());
+        assert!(!caches.accepts(browser, Path::new("/Default/Cache")));
+    }
+}
+
+/// La quarantaine ne peut pas être chez un navigateur, installé ou non.
+#[test]
+fn quarantine_never_overlaps_a_browser() {
+    for (browser, base, folders, _) in PLACES {
+        let mut bench = bench();
+        let mut place = bench.base.join(base);
+        place.extend(folders);
+        for home in [place.clone(), place.join("Default")] {
+            bench.env.home = home;
+            let refused = validate_quarantine_dir(&bench.env);
+            assert_eq!(
+                refused,
+                Err(QuarantineRefused::OverlapsRoot(place.clone())),
+                "{browser:?}"
+            );
+        }
+    }
+}

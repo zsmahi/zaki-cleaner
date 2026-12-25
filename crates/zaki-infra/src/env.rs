@@ -72,6 +72,20 @@ impl Environment for SystemEnvironment {
         }
     }
 
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        if var.is_browser() {
+            return CacheRoots::system().accepts(var, root);
+        }
+        self.allowed_roots(var)
+            .iter()
+            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+    }
+    fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+        if var.is_browser() {
+            return CacheRoots::system().reserved(var);
+        }
+        self.allowed_roots(var)
+    }
     /// La quarantaine est un sous-arbre protégé : un scan n'y propose rien.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         let (exact, subtrees) = protected_folders();
@@ -244,6 +258,8 @@ fn protected_folders() -> (Vec<PathBuf>, Vec<PathBuf>) {
         .map(|name| std::path::Path::new("C:\\").join(name)),
     );
     subtrees.extend(user_folders());
+    // Cache commun aux programmes de Windows : Outlook peut y garder des pièces jointes.
+    subtrees.extend(dirs::data_local_dir().map(|l| l.join(r"Microsoft\Windows\INetCache")));
     (exact, subtrees)
 }
 
@@ -327,6 +343,19 @@ mod tests {
         }
         assert!(env.protected_paths().is_ok());
     }
+    /// Lecture du chemin seulement : rien n'y est listé.
+    #[cfg(windows)]
+    #[test]
+    fn inet_cache_is_protected() {
+        let protected = SystemEnvironment::new().protected_paths().unwrap();
+        let folder = dirs::data_local_dir()
+            .unwrap()
+            .join(r"Microsoft\Windows\INetCache");
+        assert!(!protected.allows_root(&folder));
+        assert!(!protected.allows_target(&folder.join("IE").join("x")));
+        assert!(protected.allows_root(&folder.with_file_name("Autre")));
+    }
+
     /// Le calcul d'avant la v0.4, qui relisait les doublons : la référence.
     fn reading_everything(paths: &[PathBuf]) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = paths

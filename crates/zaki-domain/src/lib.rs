@@ -6,6 +6,7 @@ mod evaluate;
 mod finding;
 mod journal;
 mod plan;
+mod profile;
 mod protected;
 mod purge;
 mod reconcile;
@@ -17,6 +18,7 @@ pub use evaluate::{EvaluationIssue, evaluate};
 pub use finding::{Candidate, Finding, TargetIdentity};
 pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, PURGE_SCHEMA, Planned, Record};
 pub use plan::{ApprovedPlan, CleaningPlan, PlanRefusal, PlanRefused};
+pub use profile::ProfileName;
 pub use protected::{InvalidProtectedPath, ProtectedPaths, is_within};
 pub use purge::{ApprovedPurge, Comparison, PurgeEntry, PurgePlan, Shown, compare_with_journal};
 pub use reconcile::{
