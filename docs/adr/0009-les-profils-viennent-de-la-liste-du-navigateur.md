@@ -8,7 +8,7 @@ Un navigateur a un cache par profil : une règle de navigateur a donc plusieurs 
 - Un profil n'est accepté que s'il est un dossier direct de l'emplacement fixe du navigateur : ni chemin absolu, ni `..`, ni séparateur dans le nom, ni lien, ni jonction.
 - Un profil rangé ailleurs, ou un dossier Firefox qui a un cache sans être dans les listes, est signalé et jamais touché.
 - Ces listes sont des entrées non fiables : n'importe quel programme de l'utilisateur peut les modifier. Elles peuvent seulement faire choisir un dossier parmi ceux que le code accepte déjà.
-- Rien n'est lu tant que le navigateur est ouvert. Le nom du profil et celui du compte ne sont ni affichés, ni conservés, ni écrits au journal.
+- À l'analyse, rien n'est lu tant que le navigateur est ouvert. À la remise en place, la présence des fichiers du dossier de cache est contrôlée avant de lire les processus ; rien n'est déplacé. Le nom du profil et celui du compte ne sont ni affichés, ni conservés, ni écrits au journal.
 - La base SQLite est lue par Zaki en lecture seule, puis ouverte en mémoire par `rusqlite` : SQLite n'accède jamais au dossier de Firefox, et n'y crée aucun fichier. `rusqlite` n'est pris que par `zaki-infra`.
 
 Ouvre une exception dans l'invariant 4 de `design.md` : la liste blanche d'un navigateur n'est plus entièrement écrite dans le code. Une liste falsifiée peut au pire désigner un autre dossier direct de l'emplacement fixe, où seuls `Cache`, `Code Cache` ou `cache2` seraient pris. L'égalité exacte, la liste noire et le double contrôle ne changent pas.

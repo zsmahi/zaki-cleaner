@@ -176,7 +176,7 @@ Action impossible sur une cible inchangée : verrouillage, droits, autre volume,
 _À éviter_ : erreur (seul), action ignorée
 
 **Restauration** :
-Retour d'un élément en quarantaine à son chemin d'origine revalidé, sans jamais écraser. Un cache de navigateur revient par dossier entier ou pas du tout.
+Retour d'un élément en quarantaine à son chemin d'origine revalidé, sans jamais écraser. Un dossier de cache de navigateur ne revient que s'il est encore entier, son index en dernier.
 _À éviter_ : récupération, annulation
 
 **Taille mise en quarantaine** :

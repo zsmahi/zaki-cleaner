@@ -751,7 +751,7 @@ fn noted_rule_never_changes_what_is_accepted() {
 }
 
 /// La racine de la règle notée est la seule lue quand elle convient. Un navigateur n'a pas de
-/// racine unique : rien n'y est encore remis en place.
+/// racine unique : sa remise passe par `cache_folder`.
 #[test]
 fn root_of_the_noted_rule_is_tried_first() {
     let rules = crate::builtin_rules().unwrap();

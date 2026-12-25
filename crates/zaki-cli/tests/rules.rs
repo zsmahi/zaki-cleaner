@@ -318,6 +318,121 @@ fn browser_opened_after_the_question_is_said() {
     assert!(bench.base.join(index).exists());
 }
 
+/// Purger une partie d'un cache condamne le reste : dit avant la question. Rien pour le cache
+/// entier, pour une partie d'une autre règle, ni si aucun fichier de ce cache n'est au plan ou
+/// si le reste était déjà condamné.
+#[cfg(windows)]
+#[test]
+fn purging_part_of_a_browser_cache_is_said_before_the_question() {
+    use zaki_application::Selector;
+    let bench = with_chrome();
+    let cache = r"Local\Google\Chrome\User Data\Default\Cache\a_0";
+    std::fs::write(bench.base.join(cache), b"page").unwrap();
+    std::fs::write(bench.base.join(cache).with_file_name("a_1"), b"page").unwrap();
+    std::fs::write(bench.env.root.join("b.tmp"), b"x").unwrap();
+    assert_eq!(bench.clean(&mut &b"oui\n"[..]).0, 0);
+    let answered = |items: Option<&[Selector]>, answer: &str| {
+        let mut output = Vec::new();
+        let quarantine = &zaki_infra::FsQuarantine;
+        let mut answer = answer.as_bytes();
+        let code =
+            zaki_cli::purge::run("1", items, &bench.env, quarantine, &mut answer, &mut output);
+        (code, String::from_utf8(output).unwrap())
+    };
+    let asked = |items: Option<&[Selector]>| {
+        let (code, output) = answered(items, "non\n");
+        assert_eq!(code, 4, "{output}");
+        output
+    };
+    let whole = asked(None);
+    let item = |name: &str| {
+        let line = whole.lines().find(|line| line.contains(name)).unwrap();
+        let number = line.split_whitespace().next().unwrap();
+        Selector::Item(number.parse().unwrap())
+    };
+    let said = "le reste ne pourra plus être remis en place";
+    let part = asked(Some(&[item("a_0")]));
+    assert!(part.contains(said), "{part}");
+    assert!(part.find(said) < part.find("Tapez"), "{part}");
+    for output in [
+        whole.clone(),
+        asked(Some(&[Selector::Rule("chrome.cache".into())])),
+        asked(Some(&[item("a.tmp")])),
+    ] {
+        assert!(!output.contains(said), "{output}");
+    }
+    // Le seul fichier de ce cache choisi a disparu : le plan n'a que celui de l'autre règle.
+    let Selector::Item(number) = item("a_0") else {
+        unreachable!()
+    };
+    let aside = bench.env.quarantine().join("1").join("files");
+    std::fs::remove_file(aside.join(number.to_string())).unwrap();
+    let other = asked(Some(&[item("a_0"), item("a.tmp")]));
+    assert!(!other.contains(said), "{other}");
+    // Une partie déjà purgée : le reste ne pouvait déjà plus revenir.
+    let (code, output) = answered(Some(&[item("a_1")]), "purger\n");
+    assert!(code == 0 && output.contains(said), "{output}");
+    let again = asked(Some(&[item("index")]));
+    assert!(!again.contains(said), "{again}");
+}
+
+/// Ouvert entre l'analyse et la question : son cache sera laissé, la question le dit. Elle dit
+/// aussi, ouvert ou non, que la remise en place ne marche en général qu'avant de le rouvrir.
+#[cfg(windows)]
+#[test]
+fn browser_opened_before_the_question_is_said() {
+    use zaki_application::{Environment, prepare, quarantine_volume};
+    use zaki_cli::clean::confirm_and_clean;
+    use zaki_infra::FsQuarantine;
+    let open = Some(vec!["chrome.exe".to_owned()]);
+    let left = "son cache sera laissé";
+    // Un fichier au plan, puis plus de 50 : le résumé.
+    for count in [0, 60] {
+        for (processes, said) in [
+            (Some(Vec::new()), None),
+            (open.clone(), Some("Navigateur ouvert")),
+            (
+                None,
+                Some("Impossible de savoir si le navigateur est ouvert"),
+            ),
+        ] {
+            let mut bench = with_chrome();
+            let cache = bench
+                .base
+                .join(r"Local\Google\Chrome\User Data\Default\Cache");
+            for n in 0..count {
+                std::fs::write(cache.join(format!("f_{n}")), b"page").unwrap();
+            }
+            let mut rules = rules_for(Platform::Windows).unwrap();
+            rules.retain(|rule| rule.id.0 == "chrome.cache");
+            let volume = quarantine_volume(&bench.env, &FsQuarantine).unwrap();
+            let report = scan(&rules, &bench.env, &StdFileSystem);
+            let prepared = prepare(&report, volume).unwrap();
+            bench.env.processes = processes;
+            let (env, mut output) = (&bench.env, Vec::new());
+            let (now, mut answer) = (env.now(), &b"non\n"[..]);
+            let code = confirm_and_clean(
+                prepared,
+                &rules,
+                env,
+                &FsQuarantine,
+                now,
+                &mut answer,
+                &mut output,
+            );
+            let output = String::from_utf8(output).unwrap();
+            assert_eq!(code, 4, "{output}");
+            assert!(
+                output.contains("avant de rouvrir le navigateur"),
+                "{output}"
+            );
+            assert_eq!(output.contains(left), said.is_some(), "{output}");
+            assert!(said.is_none_or(|said| output.contains(said)), "{output}");
+            assert!(!output.contains("tenu en écriture"), "{output}");
+        }
+    }
+}
+
 /// Un seul dossier laissé sur plusieurs : l'en-tête ne dit pas que tout Chrome est écarté.
 #[cfg(windows)]
 #[test]

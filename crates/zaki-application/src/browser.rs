@@ -341,6 +341,21 @@ impl<'a> Caches<'a> {
         })
     }
 
+    /// Purger `purged` condamne-t-il un reste, encore de côté et hors de `chosen`, qui pouvait
+    /// revenir ?
+    pub(crate) fn condemned(&self, chosen: &HashSet<u64>, purged: &HashSet<u64>) -> bool {
+        self.caches.iter().any(|cache| {
+            let has =
+                |items: &HashSet<u64>, state: &ElementState| items.contains(&state.planned.item);
+            !cache.partly_purged()
+                && cache.members.iter().any(|state| has(purged, state))
+                && cache
+                    .members
+                    .iter()
+                    .any(|state| in_quarantine(state) && !has(chosen, state))
+        })
+    }
+
     /// Les éléments d'un dossier se suivent, à la place du premier, ses index en dernier.
     pub(crate) fn sort(&self, selected: &mut Vec<&ElementState>) {
         let mut first = HashMap::new();

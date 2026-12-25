@@ -11,6 +11,8 @@ use zaki_domain::{
     PurgePlan, Record, RuleId, Seen, Shown, compare_with_journal,
 };
 
+use crate::browser::Caches;
+use crate::builtin_rules;
 use crate::command::{
     ExecutionRefused, Opened, OpenedExecution, Reconciled, Selector, open_execution, select,
 };
@@ -68,6 +70,8 @@ pub struct PreparedPurge<Q: Quarantine> {
     /// `None` : rien à purger, donc aucune question.
     pub plan: Option<PurgePlan>,
     pub excluded: Vec<ExcludedItem>,
+    /// La sélection laisse de côté une partie d'un cache de navigateur, qui ne reviendra plus.
+    pub partial_cache: bool,
     named: HashSet<u64>,
     /// Copie du plan montré : seule son approbation est acceptée.
     shown: Vec<PurgeEntry>,
@@ -181,6 +185,7 @@ pub fn prepare_purge<Q: Quarantine>(
                 | ElementStatus::Missing
         )
     })?;
+    let chosen: HashSet<u64> = selected.states.iter().map(|s| s.planned.item).collect();
     let mut entries = Vec::new();
     let mut excluded = Vec::new();
     for state in selected.states {
@@ -195,9 +200,16 @@ pub fn prepare_purge<Q: Quarantine>(
             }),
         }
     }
+    // Sans liste, tout ce qui est de côté est choisi : jamais une partie.
+    let partial_cache = items.is_some() && {
+        let purged = entries.iter().map(|entry| entry.shown.item).collect();
+        let rules = builtin_rules().unwrap_or_default();
+        Caches::group(&states, &execution.records, &rules, env).condemned(&chosen, &purged)
+    };
     Ok(PreparedPurge {
         reconciled,
         excluded,
+        partial_cache,
         named: selected.named,
         shown: entries.clone(),
         plan: PurgePlan::new(execution.name.clone(), entries),
@@ -267,6 +279,7 @@ pub fn purge<Q: Quarantine>(
         _locked, // lié en premier, donc rendu en dernier
         reconciled,
         plan: _,
+        partial_cache: _,
         excluded,
         named,
         shown,

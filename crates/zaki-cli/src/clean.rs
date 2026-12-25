@@ -197,10 +197,11 @@ fn every_file(
     let size = entries.iter().map(|entry| entry.identity.size).sum();
     let _ = write!(
         text,
-        "{}, taille {}. Rien n'est supprimé.\n\
+        "{}, taille {}. Rien n'est supprimé.\n{}\
          Tapez « oui » pour mettre ces fichiers en quarantaine : ",
         files(entries.len()),
-        format_size(size)
+        format_size(size),
+        browser_advice(shown.keys().copied(), rules)
     );
     text
 }
@@ -224,17 +225,30 @@ fn summary(shown: &BTreeMap<&RuleId, Tally>, rules: &[Rule], env: &impl Environm
     let _ = write!(
         text,
         "Total : {}.\n{}\
-         La place ne sera rendue qu'à la purge. Rien n'est supprimé.\n\
+         La place ne sera rendue qu'à la purge. Rien n'est supprimé.\n{}\
          Tapez « oui » pour mettre ces fichiers en quarantaine, « liste » ou \
          « liste <règle> » pour voir chaque fichier : ",
         total.line(),
-        total.linked_line()
+        total.linked_line(),
+        browser_advice(shown.keys().copied(), rules)
     );
     text
 }
 
-const BROWSER_ADVICE: &str = "Un cache de navigateur ne peut en général être remis en place \
-     qu'avant de rouvrir le navigateur.\n";
+/// La limite de la remise en place, si une de ces règles est celle d'un navigateur.
+fn browser_advice<'a>(mut ids: impl Iterator<Item = &'a RuleId>, rules: &[Rule]) -> &'static str {
+    if ids.any(|id| is_browser(id, rules)) {
+        "Un cache de navigateur ne peut en général être remis en place qu'avant de rouvrir le \
+         navigateur.\n"
+    } else {
+        ""
+    }
+}
+
+fn is_browser(id: &RuleId, rules: &[Rule]) -> bool {
+    let mut rules = rules.iter();
+    rules.any(|rule| rule.id == *id && rule.root.is_browser())
+}
 
 /// Ce que `clean` a fait. `rule_ids` : la règle de chaque élément, dans l'ordre du plan.
 fn report_text(
@@ -248,15 +262,9 @@ fn report_text(
     if let Some(name) = &cleaned.execution {
         let _ = writeln!(text, "Exécution {name} :");
     }
-    let moved_browser = cleaned
-        .report
-        .items
-        .iter()
-        .zip(&rule_ids)
-        .any(|((_, result), id)| {
-            let browser = |rule: &Rule| rule.id == *id && rule.root.is_browser();
-            *result == ItemResult::Done && rules.iter().any(browser)
-        });
+    let done = cleaned.report.items.iter().zip(&rule_ids);
+    let done = done.filter(|((_, result), _)| *result == ItemResult::Done);
+    let advice = browser_advice(done.map(|(_, id)| id), rules);
     let items = cleaned.report.items.iter().zip(rule_ids);
     let lines: Vec<Line> = items
         .map(|((path, result), rule)| {
@@ -291,9 +299,7 @@ fn report_text(
             let _ = writeln!(text, "Dossier de l'exécution : {folder}");
         }
         text.push_str("Les dossiers vidés restent à leur place.\n");
-        if moved_browser {
-            text.push_str(BROWSER_ADVICE);
-        }
+        text.push_str(advice);
         let _ = writeln!(text, "Pour les remettre en place : zaki restore {name}");
     }
     text
@@ -324,6 +330,16 @@ fn warnings<'a>(
     const HELD: &str = "un fichier tenu en écriture restera à sa place.";
     let planned = rules.iter().filter(|rule| shown.contains_key(&rule.id));
     let warning = |(id, tools): (&'a RuleId, Option<Vec<(&str, usize)>>)| {
+        if is_browser(id, rules) {
+            let text = match tools {
+                Some(_) => {
+                    "Navigateur ouvert, peut-être sans fenêtre visible : son cache sera laissé. \
+                     Quittez-le avant de continuer."
+                }
+                None => "Impossible de savoir si le navigateur est ouvert : son cache sera laissé.",
+            };
+            return (id, text.to_owned());
+        }
         let Some(tools) = tools else {
             let text = format!(
                 "Programmes en cours d'utilisation : vérification impossible. \

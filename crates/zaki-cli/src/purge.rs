@@ -45,6 +45,12 @@ pub fn run(
             .collect();
         after = format!("Ne sera pas purgé :\n{}", report(&lines));
     }
+    if prepared.partial_cache {
+        after.push_str(
+            "Une partie seulement d'un cache de navigateur : le reste ne pourra plus être remis \
+             en place.\n",
+        );
+    }
     let Some(plan) = prepared.plan.take() else {
         before.push_str(&after);
         before.push_str("Rien à purger.\n");

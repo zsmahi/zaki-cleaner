@@ -39,7 +39,8 @@ Navigateurs (Chrome, Edge, Brave, Opera, Vivaldi) : tout leur cache est pris, m�
 récent, si le navigateur est fermé ; sinon il est écarté et signalé. Il se remet en
 place par dossier entier, en général avant de rouvrir le navigateur. Un cache déplacé
 par un réglage, une option de lancement ou une stratégie d'entreprise n'est pas
-cherché, ni les versions Beta, Dev et Canary.
+cherché, ni les versions Beta, Dev et Canary ; l'une d'elles ouverte fait quand même
+écarter le navigateur.
 ";
 
 enum Command {

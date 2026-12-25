@@ -105,7 +105,7 @@ pub fn restore<Q: Quarantine>(
     progress: Progress,
 ) -> Result<RestoreReport, ExecutionRefused> {
     let Opened {
-        _locked, // lié en premier, donc rendu en dernier
+        _locked: locked, // lié en premier, donc rendu en dernier
         reconciled,
         execution: mut opened,
         states,
@@ -119,7 +119,7 @@ pub fn restore<Q: Quarantine>(
     if let Some(rule) = caches.partial(&selected.states) {
         return Err(ExecutionRefused::PartialCache(rule));
     }
-    caches.compare_newer(execution, &_locked);
+    caches.compare_newer(execution, &locked);
     caches.sort(&mut selected.states);
     let mut report = RestoreReport {
         reconciled,

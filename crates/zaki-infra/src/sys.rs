@@ -656,7 +656,8 @@ pub fn process_names() -> io::Result<Vec<String>> {
     }
     let error = io::Error::last_os_error();
     let end = i32::try_from(ERROR_NO_MORE_FILES).map_err(io::Error::other)?;
-    if error.raw_os_error() == Some(end) {
+    // Il y a toujours au moins ce programme : une liste vide est un échec.
+    if !names.is_empty() && error.raw_os_error() == Some(end) {
         Ok(names)
     } else {
         Err(error)
