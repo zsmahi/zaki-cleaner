@@ -90,9 +90,9 @@ struct MeteredEnvironment {
 
 impl zaki_application::Processes for MeteredEnvironment {
     fn names(&self) -> std::io::Result<Vec<String>> {
-        // La vraie liste est lue pour son coût ; celle de l'essai, sans navigateur, sert.
-        self.processes
-            .measure(|| SystemEnvironment::new().names())?;
+        // La vraie liste est lue pour son coût seulement : elle n'existe que sous Windows.
+        // Celle de l'essai, sans navigateur, sert.
+        let _ = self.processes.measure(|| SystemEnvironment::new().names());
         self.inner.names()
     }
 }
