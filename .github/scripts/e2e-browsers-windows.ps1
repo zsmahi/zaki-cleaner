@@ -482,10 +482,12 @@ function Get-ProfileTree([switch] $Outside) {
 }
 
 # Constat : rien de `Before` n'a changé ni disparu, et rien n'est apparu, sauf sous `Code Cache`
-# avec `NewCode`.
-function Test-SameTree($Before, $After, [string] $Text, [switch] $NewCode) {
-    $changed = @($Before.Keys | Where-Object { $After[$_] -cne $Before[$_] })
-    $new = @($After.Keys | Where-Object { -not $Before.Contains($_) -and -not ($NewCode -and $_.Contains('\Code Cache\')) })
+# avec `NewCode`. `NoFillers` : sans les faux fichiers de `Invoke-InterruptedClean`, réécrits à
+# chaque fois.
+function Test-SameTree($Before, $After, [string] $Text, [switch] $NewCode, [switch] $NoFillers) {
+    $filler = { $NoFillers -and $_ -match '\\Cache_Data\\e_\d{5}$' }
+    $changed = @($Before.Keys | Where-Object { $After[$_] -cne $Before[$_] -and -not (& $filler) })
+    $new = @($After.Keys | Where-Object { -not $Before.Contains($_) -and -not ($NewCode -and $_.Contains('\Code Cache\')) -and -not (& $filler) })
     foreach ($path in @($changed + $new) | Select-Object -First 20) { Add-Note "  - différent : ``$path``" }
     Add-Result ($Before.Count -gt 0 -and -not $changed.Count -and -not $new.Count) "$Text ($($Before.Count) fichiers et dossiers comparés)"
 }
@@ -548,7 +550,7 @@ function Test-LeftAlone([string] $Label) {
 # Lance `zaki clean`, puis `Interrupt` dès que le premier index est parti. De faux fichiers, rangés
 # entre les blocs (`data_*`) et les fichiers séparés (`f_*`), laissent le temps d'arriver au milieu :
 # index et blocs partis, fichiers séparés restés. C'est l'arrêt le plus gênant : l'index remis sera
-# sain, et citera des fichiers absents.
+# sain, et citerait des fichiers absents.
 $Fillers = 2000
 function Invoke-InterruptedClean([string[]] $Rules, [scriptblock] $Interrupt) {
     $folder = Join-Path (Get-CacheFolder $Profiles[0])[0] 'Cache_Data'
@@ -689,10 +691,24 @@ try {
         Test-Visit (Invoke-Visit $Profiles[1]) $Profiles[1] 'ensuite'
     }
 
-    # Limite acceptée à l'arrêt 3 : une mise de côté interrompue, ses restes effacés hors de Zaki,
-    # puis la remise de l'index. Un processus au nom du navigateur interrompt ; lui n'est pas ouvert.
+    # Mise de côté interrompue par un processus au nom du navigateur ; lui n'est pas ouvert. Rien n'est
+    # effacé : tout revient. Des restes sont effacés hors de Zaki : la remise est refusée, sinon
+    # l'index reviendrait citer des fichiers absents (essai n° 1 : page fausse sur les cinq).
+    Invoke-Part 'Mise de côté interrompue, rien d''effacé : remise complète' {
+        $before = Get-ProfileTree
+        $run = Invoke-InterruptedClean @($Rule) { Start-StandIn }
+        Stop-StandIn
+        $restore = Invoke-Zaki @('restore', (Split-Path $run.Folder -Leaf))
+        Add-Result ($restore.Code -eq 0) "remise acceptée : code $($restore.Code)"
+        Test-SameTree $before (Get-ProfileTree) 'tout est revenu, identique' -NoFillers
+        $left = @(Get-Files (Join-Path $run.Folder 'files')).Count
+        Add-Result ($left -eq 0) "plus rien de côté : $left fichier reste"
+        $visit = Invoke-Visit $Profiles[0]
+        Test-Visit $visit $Profiles[0] 'remis après une interruption'
+        Add-Result $visit.FromCache "$($Profiles[0]) se sert de l'ancien cache"
+    }
     foreach ($case in @{ Text = 'un fichier séparé sur deux'; Step = 2 }, @{ Text = 'tous les fichiers séparés'; Step = 1 }) {
-        Invoke-Part "Limite connue : index remis, $($case.Text) effacé" {
+        Invoke-Part "Mise de côté interrompue, $($case.Text) effacé : remise refusée" {
             $run = Invoke-InterruptedClean @($Rule) { Start-StandIn }
             Stop-StandIn
             $cache = (Get-CacheFolder $Profiles[0])[0]
@@ -702,15 +718,24 @@ try {
             $erased = 0
             for ($i = 0; $i -lt $own.Count; $i += $case.Step) { $own[$i].Delete(); $erased += 1 }
             Add-Result ($gone -eq 0 -and $erased -gt 0) "blocs restés : $gone ; $erased fichiers séparés effacés sur $($own.Count)"
+            $before = Get-ProfileTree
+            $aside = @(Get-Files (Join-Path $run.Folder 'files')).Count
             $restore = Invoke-Zaki @('restore', (Split-Path $run.Folder -Leaf))
             $index = Test-Path -LiteralPath (Join-Path $cache 'Cache_Data\index')
-            Add-Result ($restore.Code -eq 0 -and $index -and (& $blocks) -gt 0) "remise acceptée, index revenu $index, $(& $blocks) blocs revenus : code $($restore.Code)"
-            Test-Limit $Profiles[0] 'index remis'
+            Add-Result ($restore.Code -eq 3 -and -not $index -and $restore.Text.Contains('LAISSÉ en quarantaine, ce cache n''est plus entier')) "remise refusée, index revenu $index : code $($restore.Code)"
+            Test-SameTree $before (Get-ProfileTree) 'remise refusée : profils identiques'
+            Add-Result (@(Get-Files (Join-Path $run.Folder 'files')).Count -eq $aside) "les $aside fichiers sont encore de côté"
+            Test-Limit $Profiles[0] 'après le refus'
+            $before = Get-ProfileTree
+            $purge = Invoke-Zaki @('purge', (Split-Path $run.Folder -Leaf)) 'purger'
+            $left = @(Get-Files (Join-Path $run.Folder 'files')).Count
+            Add-Result ($purge.Code -eq 0 -and $left -eq 0) "suppression : code $($purge.Code), $left fichier reste"
+            Test-SameTree $before (Get-ProfileTree) 'suppression : profils identiques'
         }
     }
 
-    # Sans Zaki, dans tous les dossiers de cache, blocs et `Code Cache` compris.
-    Invoke-Part 'Limite connue : index en place, un fichier sur deux effacé partout' {
+    # Pour comparer, sans Zaki, dans tous les dossiers de cache, blocs et `Code Cache` compris.
+    Invoke-Part 'Sans Zaki : index en place, un fichier sur deux effacé partout' {
         foreach ($folder in Get-CacheFolder) {
             $files = @(Get-Files $folder | Where-Object Name -NotIn 'index', 'the-real-index' | Sort-Object FullName)
             for ($i = 0; $i -lt $files.Count; $i += 2) { $files[$i].Delete() }
