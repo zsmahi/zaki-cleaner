@@ -69,7 +69,7 @@ impl ExecutionReport {
     }
 
     /// Code 3 : un élément a échoué, est introuvable ou est un substitut conservé
-    /// (à traiter à la main), un cache de navigateur n'a pas été pris en entier, ou
+    /// (à traiter à la main), des fichiers d'un cache de navigateur ont été laissés sans être tentés, ou
     /// l'exécution s'est arrêtée.
     pub fn has_failure(&self) -> bool {
         self.stopped.is_some()

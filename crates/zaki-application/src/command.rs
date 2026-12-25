@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_domain::{
-    ApprovedPlan, ElementState, ElementStatus, Header, JOURNAL_SCHEMA, Record, Rule, Seen,
+    ApprovedPlan, ElementState, ElementStatus, Header, JOURNAL_SCHEMA, Record, Rule, RuleId, Seen,
     element_states,
 };
 
@@ -116,6 +116,8 @@ pub enum ExecutionRefused {
     UnknownElements(Vec<u64>),
     UnknownRule(String),
     ReversedRange(u64, u64),
+    /// Restauration seulement : une partie d'un cache de navigateur, qui revient entier.
+    PartialCache(RuleId),
 }
 
 /// Exécution ouverte, sa réconciliation faite, sous le verrou.

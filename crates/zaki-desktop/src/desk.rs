@@ -393,6 +393,10 @@ impl From<&ExecutionRefused> for Refusal {
             ExecutionRefused::NotReconciled => Self::because(
                 "Le journal de cette mise de côté n'a pas pu être remis en ordre : elle est laissée telle quelle.",
             ),
+            // L'interface remet toujours une mise de côté entière.
+            ExecutionRefused::PartialCache(_) => {
+                Self::because("Un cache de navigateur ne peut être remis en place qu'en entier.")
+            }
             ExecutionRefused::UnknownExecution(_)
             | ExecutionRefused::UnknownElements(_)
             | ExecutionRefused::UnknownRule(_)
@@ -456,7 +460,7 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
         }
         // Un seul de ses dossiers de cache, lui aussi.
         SkipReason::IndexMissing => {
-            "Un de ses dossiers de cache n'a pas d'index : laissé tel quel.".to_owned()
+            "L'index d'un de ses dossiers de cache est absent ou illisible : dossier laissé tel quel.".to_owned()
         }
         SkipReason::NotAFolder => {
             "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()

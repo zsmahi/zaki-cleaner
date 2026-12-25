@@ -260,7 +260,9 @@ pub fn browser_reason(reason: &SkipReason) -> String {
             "dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
             "dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
         ),
-        SkipReason::IndexMissing => "cache sans index, laissé tel quel".into(),
+        SkipReason::IndexMissing => {
+            "index du cache absent ou illisible, cache laissé tel quel".into()
+        }
         // Dites par l'appelant, avec le dossier.
         SkipReason::Absent
         | SkipReason::Moved { .. }
@@ -281,6 +283,15 @@ pub fn cache_left(left: &CacheLeft) -> String {
         }
         CacheLeft::Skipped(reason) => browser_reason(reason),
         CacheLeft::IndexBlocked => "l'index de ce cache n'a pas pu être déplacé".into(),
+        CacheLeft::PartlyPurged => "une partie de ce cache a déjà été supprimée : le reste ne \
+             peut plus être remis en place, vous pouvez le supprimer"
+            .into(),
+        CacheLeft::Incomplete => "ce cache n'est plus entier".into(),
+        CacheLeft::Newer => {
+            "une mise de côté plus récente a déjà pris ce cache, ou est illisible".into()
+        }
+        CacheLeft::Rebuilt => "le navigateur a déjà refait ce cache".into(),
+        CacheLeft::Stopped => "un autre fichier de ce cache n'a pas pu être remis en place".into(),
     }
 }
 

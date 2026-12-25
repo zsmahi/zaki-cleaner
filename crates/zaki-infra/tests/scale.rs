@@ -38,7 +38,7 @@ use support::TestEnvironment;
 enum Layout {
     /// Deux niveaux de 256 dossiers, comme le cache de npm.
     Tree,
-    /// Un seul dossier, comme le cache d'un navigateur.
+    /// Un seul dossier : celui des pages d'un profil de Chrome, avec son index.
     Flat,
 }
 
@@ -85,10 +85,14 @@ struct MeteredEnvironment {
     inner: TestEnvironment,
     protected: Meter,
     roots: Meter,
+    processes: Meter,
 }
 
 impl zaki_application::Processes for MeteredEnvironment {
     fn names(&self) -> std::io::Result<Vec<String>> {
+        // La vraie liste est lue pour son coût ; celle de l'essai, sans navigateur, sert.
+        self.processes
+            .measure(|| SystemEnvironment::new().names())?;
         self.inner.names()
     }
 }
@@ -108,6 +112,12 @@ impl Environment for MeteredEnvironment {
             }
             self.inner.allowed_roots(var)
         })
+    }
+    fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+        self.roots.measure(|| self.inner.roots(var))
+    }
+    fn accepts(&self, var: RootVar, root: &Path) -> bool {
+        self.roots.measure(|| self.inner.accepts(var, root))
     }
     fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
         self.roots.measure(|| self.inner.cache_folder(var, path))
@@ -206,6 +216,7 @@ struct Sample {
     on_disk: Reading,
     protected: Reading,
     roots: Reading,
+    processes: Reading,
 }
 
 struct Bench {
@@ -219,7 +230,7 @@ struct Bench {
 }
 
 impl Bench {
-    /// Dans le dernier des caches, `files` fichiers, rangés selon `layout`. Leur âge vient
+    /// Dans le cache de pip ou de Chrome, `files` fichiers, rangés selon `layout`. Leur âge vient
     /// de l'horloge de l'essai,
     /// avancée de 30 jours.
     fn new(files: usize, layout: Layout) -> Self {
@@ -227,7 +238,21 @@ impl Bench {
         let base = fs::canonicalize(dir.path()).unwrap();
         let mut env = TestEnvironment::new(&base);
         env.caches.local = Some(base.join("Local"));
-        let root = base.join("Local/pip/Cache/http-v2");
+        env.caches.roaming = Some(base.join("Roaming"));
+        let (rule, root) = match layout {
+            Layout::Tree => ("pip.http", "Local/pip/Cache/http-v2"),
+            Layout::Flat => (
+                "chrome.cache",
+                "Local/Google/Chrome/User Data/Default/Cache/Cache_Data",
+            ),
+        };
+        let root = base.join(root);
+        if let Layout::Flat = layout {
+            let list = root.ancestors().nth(3).unwrap();
+            fs::create_dir_all(list).unwrap();
+            let profiles = r#"{"profile":{"info_cache":{"Default":{}}}}"#;
+            fs::write(list.join("Local State"), profiles).unwrap();
+        }
         for index in 0..files {
             // Multiplicateur impair : répartit sans hasard, donc toujours pareil.
             let spread = u32::try_from(index).unwrap().wrapping_mul(2_654_435_761);
@@ -239,11 +264,15 @@ impl Bench {
                 Layout::Flat => root.clone(),
             };
             fs::create_dir_all(&folder).unwrap();
-            fs::write(folder.join(format!("{index:0>40}")), CONTENT).unwrap();
+            let name = match (layout, index) {
+                (Layout::Flat, 0) => "index".to_owned(),
+                _ => format!("{index:0>40}"),
+            };
+            fs::write(folder.join(name), CONTENT).unwrap();
         }
         let mut rules = builtin_rules().unwrap();
-        // La vraie règle de pip : la remise en place essaie d'abord la racine de la règle notée.
-        rules.retain(|rule| rule.id.0 == "pip.http");
+        // La vraie règle : la remise en place essaie d'abord la racine de la règle notée.
+        rules.retain(|r| r.id.0 == rule);
         assert_eq!(rules.len(), 1);
         rules[0].platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];
         Self {
@@ -253,6 +282,7 @@ impl Bench {
                 inner: env,
                 protected: Meter::default(),
                 roots: Meter::default(),
+                processes: Meter::default(),
             },
             quarantine: MeteredQuarantine::default(),
             rules,
@@ -265,6 +295,7 @@ impl Bench {
         self.quarantine.on_disk.take();
         self.env.protected.take();
         self.env.roots.take();
+        self.env.processes.take();
         let start = Instant::now();
         let result = action(self);
         self.samples.push(Sample {
@@ -274,6 +305,7 @@ impl Bench {
             on_disk: self.quarantine.on_disk.take(),
             protected: self.env.protected.take(),
             roots: self.env.roots.take(),
+            processes: self.env.processes.take(),
         });
         result
     }
@@ -419,7 +451,7 @@ fn measure() {
     }
     let _guard = support::no_spawn();
     println!(
-        "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels) | racines s (appels)"
+        "fichiers | commande       | médiane s (min à max) | journal s (ajouts) | contrôle du journal s (appels) | liste protégée s (appels) | racines s (appels) | processus s (lectures)"
     );
     for (files, layout) in sizes {
         let mut passes = Vec::new();
@@ -441,7 +473,7 @@ fn measure() {
             let max = totals.iter().copied().fold(0.0, f64::max);
             let sample = &passes[0][index];
             println!(
-                "{files:>8} | {:<14} | {:>8.2} ({min:.2} à {max:.2}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({})",
+                "{files:>8} | {:<14} | {:>8.2} ({min:.2} à {max:.2}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({}) | {:>8.2} ({})",
                 sample.command,
                 median(totals),
                 median(column(|sample| sample.journal.time)),
@@ -452,6 +484,8 @@ fn measure() {
                 sample.protected.calls,
                 median(column(|sample| sample.roots.time)),
                 sample.roots.calls,
+                median(column(|sample| sample.processes.time)),
+                sample.processes.calls,
             );
         }
         println!("{files:>8} | journal après clean : {journal_bytes} octets");

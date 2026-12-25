@@ -12,8 +12,8 @@ use zaki_application::{
 use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
-    browser_reason, disk_space, display_path, duration, format_size, reconciled, refusal, say,
-    still_there, stopped_line, substitute, unavailable, visible,
+    browser_reason, cache_left, disk_space, display_path, duration, format_size, reconciled,
+    refusal, say, still_there, stopped_line, substitute, unavailable, visible,
 };
 use crate::summary::{Line, PROGRESS_EVERY, files, progress, report};
 
@@ -259,6 +259,7 @@ fn counts(result: &RestoreResult) -> bool {
         RestoreResult::Restored { modified } => !modified,
         RestoreResult::AlreadyRestored
         | RestoreResult::SubstituteRemoved
+        | RestoreResult::CacheLeft(_)
         | RestoreResult::NotStarted => true,
         RestoreResult::NotRestorable(status) => matches!(
             status,
@@ -290,6 +291,9 @@ fn result(
             "REFUSÉ, dossier attendu indisponible : {}",
             display_path(expected)
         ),
+        RestoreResult::CacheLeft(left) => {
+            format!("LAISSÉ en quarantaine, {}", cache_left(left))
+        }
         RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
         RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {

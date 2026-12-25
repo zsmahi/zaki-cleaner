@@ -22,6 +22,8 @@ pub(crate) enum Browser {
     Closed,
     /// Dès que ce nombre de fichiers est en quarantaine.
     OpenFrom(usize),
+    /// Dès qu'il n'y a plus que ce nombre de fichiers en quarantaine.
+    OpenUnder(usize),
     /// Liste des processus illisible dès ce nombre.
     UnreadableFrom(usize),
 }
@@ -31,6 +33,7 @@ pub(crate) struct BrowserEnv {
     pub(crate) disk: Rc<RefCell<Disk>>,
     pub(crate) browser: Cell<Browser>,
     pub(crate) unusable: Option<PathBuf>,
+    pub(crate) protected: Option<PathBuf>,
     /// Lectures des processus.
     pub(crate) looks: Cell<usize>,
 }
@@ -41,6 +44,7 @@ impl BrowserEnv {
             disk: disk.clone(),
             browser: Cell::new(browser),
             unusable: None,
+            protected: None,
             looks: Cell::new(0),
         }
     }
@@ -54,6 +58,7 @@ impl crate::Processes for BrowserEnv {
         let open = match self.browser.get() {
             Browser::Closed => false,
             Browser::OpenFrom(count) => aside >= count,
+            Browser::OpenUnder(count) => aside <= count,
             Browser::UnreadableFrom(count) if aside >= count => {
                 return Err(std::io::Error::other("refusé"));
             }
@@ -69,7 +74,13 @@ impl Environment for BrowserEnv {
         Platform::Linux
     }
     fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
-        assert!(!var.is_browser(), "un navigateur n'a pas de racine unique");
+        // Pas de racine unique, comme dans le vrai environnement.
+        if var.is_browser() {
+            return Err(ScanIssue {
+                path: None,
+                kind: crate::IssueKind::Skipped(SkipReason::Absent),
+            });
+        }
         Self::INNER().resolve(var)
     }
     fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
@@ -94,7 +105,11 @@ impl Environment for BrowserEnv {
         Self::INNER().reserved(var)
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
-        Self::INNER().protected_paths()
+        match &self.protected {
+            // L'ancêtre d'un chemin protégé n'est pas une racine acceptée.
+            Some(path) => ProtectedPaths::new(vec![path.clone()], Vec::new()),
+            None => Self::INNER().protected_paths(),
+        }
     }
     fn now(&self) -> SystemTime {
         now()
@@ -356,4 +371,388 @@ fn halt_in_the_middle_is_reconciled() {
         reconcile_all(&bench.store, &records, &mut bench.journal).unwrap();
         bench.journal_is_true();
     }
+}
+
+// Remise en place.
+
+use crate::command::ExecutionRefused;
+use crate::command::tests::{FakeQuarantine, Stored};
+use crate::restore::tests::{finished, records};
+use crate::{RestoreReport, RestoreResult, Selector, restore};
+
+/// Tous les fichiers de `files`, mis de côté par une exécution « 1 » terminée.
+fn aside(files: &[(&str, u128)]) -> Stored {
+    let numbered = files.iter().zip(0..);
+    let items: Vec<_> = numbered
+        .map(|((path, file), n)| (n, *path, *file))
+        .collect();
+    let stored = finished(&items);
+    for record in stored.records.borrow_mut().iter_mut() {
+        if let Record::Planned(planned) = record
+            && planned.origin.starts_with(abs("/nav"))
+        {
+            planned.rule_id = chrome().id;
+        }
+    }
+    stored
+}
+
+fn put_back(
+    quarantine: &FakeQuarantine,
+    env: &BrowserEnv,
+    items: Option<&[Selector]>,
+) -> Result<RestoreReport, ExecutionRefused> {
+    restore("1", items, env, &quarantine, &mut |_, _| {})
+}
+
+/// `(numéro, issue)` dans l'ordre où les éléments ont été traités.
+fn outcomes(report: &RestoreReport) -> Vec<(u64, RestoreResult)> {
+    let one = |item: &crate::RestoredItem| (item.item, item.result.clone());
+    report.items.iter().map(one).collect()
+}
+
+const BACK: RestoreResult = RestoreResult::Restored { modified: false };
+
+fn left(reason: CacheLeft) -> RestoreResult {
+    RestoreResult::CacheLeft(reason)
+}
+
+#[test]
+fn whole_folders_come_back_index_last() {
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES));
+    let env = BrowserEnv::new(&disk, Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let order = [1, 2, 0, 5, 3, 4, 6].map(|item| (item, BACK));
+    assert_eq!(outcomes(&report), order);
+    assert!(!report.has_failure());
+    assert!(disk.borrow().quarantine.is_empty());
+    // Recommencer ne change rien.
+    let again = put_back(&quarantine, &env, None).unwrap();
+    assert!(!again.has_failure());
+}
+
+/// Chaque raison de refuser le premier dossier : rien n'en bouge, rien au journal pour lui.
+/// L'autre dossier et l'autre règle reviennent.
+#[test]
+fn refused_folder_stays_whole_and_the_rest_comes_back() {
+    type Spoil = fn(&Stored, &mut BrowserEnv);
+    let cases: [(CacheLeft, Spoil); 7] = [
+        (CacheLeft::Rebuilt, |stored, _| {
+            let index = abs(FILES[0].0);
+            let new = crate::execute::tests::identity(90);
+            stored.disk.borrow_mut().origin.insert(index, new);
+        }),
+        // Un autre fichier que l'index suffit.
+        (CacheLeft::Rebuilt, |stored, _| {
+            let other = abs(FILES[2].0);
+            let new = crate::execute::tests::identity(90);
+            stored.disk.borrow_mut().origin.insert(other, new);
+        }),
+        (CacheLeft::PartlyPurged, |stored, _| {
+            let identity = crate::execute::tests::identity(FILES[1].1);
+            let mut records = stored.records.borrow_mut();
+            records.push(Record::SchemaRaised);
+            records.push(Record::PurgePlanned { item: 1, identity });
+            records.push(Record::Purged { item: 1 });
+            stored.disk.borrow_mut().quarantine.remove(&1);
+        }),
+        // Disparu de la quarantaine sans que le journal le sache.
+        (CacheLeft::Incomplete, |stored, _| {
+            stored.disk.borrow_mut().quarantine.remove(&2);
+        }),
+        // Remplacé par autre chose qu'un fichier.
+        (CacheLeft::Incomplete, |stored, _| {
+            stored.disk.borrow_mut().quarantine.remove(&2);
+            stored.disk.borrow_mut().substitutes.insert(2);
+        }),
+        (CacheLeft::Skipped(SkipReason::NotAFolder), |_, env| {
+            env.unusable = Some(abs("/nav/Default/Cache"));
+        }),
+        // L'élément 0 aussi disparaît : l'index manque.
+        (CacheLeft::Incomplete, |stored, _| {
+            stored.disk.borrow_mut().quarantine.remove(&0);
+        }),
+    ];
+    for (reason, spoil) in cases {
+        let stored = aside(&FILES);
+        let mut env = BrowserEnv::new(&stored.disk, Browser::Closed);
+        spoil(&stored, &mut env);
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+        let before = disk.borrow().quarantine.len();
+        let report = put_back(&quarantine, &env, None).unwrap();
+        for (item, result) in outcomes(&report) {
+            let expected = match item {
+                1 if reason == CacheLeft::PartlyPurged => {
+                    RestoreResult::NotRestorable(ElementStatus::Purged { found_gone: false })
+                }
+                0..=2 => left(reason.clone()),
+                _ => BACK,
+            };
+            assert_eq!(result, expected, "{item} {reason:?}");
+        }
+        assert!(report.has_failure(), "code 3");
+        assert_eq!(disk.borrow().quarantine.len(), before - 4, "{reason:?}");
+        let touched =
+            |record: &Record| matches!(record, Record::RestorePlanned { item: 0..=2, .. });
+        assert!(!records(&quarantine).iter().any(touched));
+    }
+}
+
+/// Navigateur ouvert, ou processus illisibles : ses deux dossiers restent, l'autre règle revient.
+#[test]
+fn open_browser_gets_nothing_back() {
+    for (browser, reason) in [
+        (Browser::OpenFrom(0), SkipReason::BrowserOpen),
+        (Browser::UnreadableFrom(0), SkipReason::ProcessesUnreadable),
+    ] {
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES));
+        let env = BrowserEnv::new(&disk, browser);
+        let report = put_back(&quarantine, &env, None).unwrap();
+        let stays = left(CacheLeft::Skipped(reason));
+        for (item, result) in outcomes(&report) {
+            assert_eq!(result, if item == 6 { BACK } else { stays.clone() });
+        }
+        assert!(report.has_failure());
+        assert_eq!(disk.borrow().quarantine.len(), 6);
+    }
+}
+
+/// Ouvert pendant la remise : vu avant l'index, qui reste de côté. Navigateur refermé sans
+/// avoir rien écrit, la même commande termine.
+#[test]
+fn browser_opened_before_the_index_then_closed() {
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    let env = BrowserEnv::new(&disk, Browser::OpenUnder(1));
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let open = left(CacheLeft::Skipped(SkipReason::BrowserOpen));
+    assert_eq!(outcomes(&report), [(1, BACK), (2, BACK), (0, open)]);
+    env.browser.set(Browser::Closed);
+    // Nommer ce qui reste, c'est nommer tout ce qui est encore de côté.
+    let rest = put_back(&quarantine, &env, Some(&[Selector::Item(0)])).unwrap();
+    assert_eq!(outcomes(&rest), [(0, BACK)]);
+    // De même en relançant sans rien nommer.
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    let env = BrowserEnv::new(&disk, Browser::OpenUnder(1));
+    put_back(&quarantine, &env, None).unwrap();
+    env.browser.set(Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let already = RestoreResult::AlreadyRestored;
+    assert_eq!(
+        outcomes(&report),
+        [(1, already.clone()), (2, already), (0, BACK)]
+    );
+    assert!(!report.has_failure());
+}
+
+/// Un fichier qui ne revient pas arrête son dossier, sans l'index ; les autres reviennent.
+#[test]
+fn failure_in_the_middle_keeps_the_index_aside() {
+    let mut files = FILES;
+    files[1].0 = "/nav/Default/Cache/Cache_Data/z/f_0";
+    files.swap(1, 2);
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&files));
+    let link = abs("/nav/Default/Cache/Cache_Data/z");
+    disk.borrow_mut().link_dirs.insert(link);
+    let env = BrowserEnv::new(&disk, Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let done = outcomes(&report);
+    assert_eq!(done[0], (1, BACK));
+    assert!(matches!(done[1], (2, RestoreResult::Failed(_))), "{done:?}");
+    assert_eq!(done[2], (0, left(CacheLeft::Stopped)));
+    assert!(done[3..].iter().all(|(_, result)| *result == BACK));
+    assert_eq!(disk.borrow().quarantine.len(), 2);
+}
+
+/// Arrêt brutal après chaque étape : la commande suivante réconcilie, puis termine.
+#[test]
+fn halt_while_putting_back_is_resumed() {
+    for step in ["open_destination", "move_out"] {
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES));
+        let env = BrowserEnv::new(&disk, Browser::Closed);
+        quarantine.halt_after.set(Some(step));
+        let halted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            put_back(&quarantine, &env, None).map(|_| ())
+        }));
+        assert!(halted.is_err());
+        quarantine.halt_after.set(None);
+        let report = put_back(&quarantine, &env, None).unwrap();
+        assert!(!report.has_failure(), "{step}: {:?}", outcomes(&report));
+        assert!(disk.borrow().quarantine.is_empty());
+        assert_eq!(disk.borrow().origin.len(), FILES.len());
+    }
+}
+
+/// Une partie d'un dossier : refusé avant toute action. Le dossier entier, la règle ou un
+/// fichier d'une autre règle passent.
+#[test]
+fn part_of_a_folder_is_refused() {
+    let item = Selector::Item;
+    for (selection, whole) in [
+        (vec![item(1)], false),
+        (vec![item(0)], false),
+        (vec![Selector::Range(1, 5)], false),
+        (vec![item(6), item(3), item(4)], false),
+        (vec![item(2), item(0), item(1)], true),
+        (vec![Selector::Range(0, 2)], true),
+        (vec![Selector::Rule("chrome.cache".into())], true),
+        (vec![item(6)], true),
+    ] {
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES));
+        let env = BrowserEnv::new(&disk, Browser::Closed);
+        let result = put_back(&quarantine, &env, Some(&selection));
+        if whole {
+            assert!(!result.unwrap().has_failure(), "{selection:?}");
+        } else {
+            let refused = ExecutionRefused::PartialCache(chrome().id);
+            assert_eq!(result.unwrap_err(), refused, "{selection:?}");
+            assert_eq!(disk.borrow().quarantine.len(), FILES.len());
+        }
+    }
+}
+
+/// Le journal n'est pas fiable : une autre règle notée ne contourne pas les conditions.
+#[test]
+fn noted_rule_does_not_bypass_the_conditions() {
+    let stored = aside(&FILES[..3]);
+    for record in stored.records.borrow_mut().iter_mut() {
+        if let Record::Planned(planned) = record {
+            planned.rule_id = RuleId("temp.user".into());
+        }
+    }
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+    let env = BrowserEnv::new(&disk, Browser::OpenFrom(0));
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let open = left(CacheLeft::Skipped(SkipReason::BrowserOpen));
+    assert!(outcomes(&report).iter().all(|(_, result)| *result == open));
+    let refused = put_back(&quarantine, &env, Some(&[Selector::Item(1)]));
+    assert!(matches!(refused, Err(ExecutionRefused::PartialCache(_))));
+}
+
+/// Remise coupée avant l'index, puis un fichier déjà revenu disparaît ou est remplacé : l'index
+/// ne revient pas seul.
+#[test]
+fn resumed_cache_must_still_hold_what_came_back() {
+    for replaced in [false, true] {
+        let stored = aside(&FILES[..3]);
+        let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+        let env = BrowserEnv::new(&disk, Browser::OpenUnder(1));
+        put_back(&quarantine, &env, None).unwrap();
+        env.browser.set(Browser::Closed);
+        let origin = abs(FILES[1].0);
+        disk.borrow_mut().origin.remove(&origin).unwrap();
+        if replaced {
+            let other = crate::execute::tests::identity(90);
+            disk.borrow_mut().origin.insert(origin, other);
+        }
+        let report = put_back(&quarantine, &env, None).unwrap();
+        let index = outcomes(&report).pop().unwrap();
+        assert_eq!(index, (0, left(CacheLeft::Incomplete)));
+        assert!(report.has_failure());
+    }
+}
+
+/// Une exécution plus récente a vidé le même dossier, ou ne se lit pas : l'ancienne, qui peut
+/// n'en avoir pris qu'une partie, ne revient pas. Dans l'autre sens, rien ne gêne.
+#[test]
+fn older_cache_never_replaces_a_newer_one() {
+    type Newer = Option<Stored>;
+    let newer: [(Newer, bool); 3] = [
+        (Some(aside(&FILES[..2])), true),
+        (None, true),
+        // Un autre dossier seulement.
+        (Some(aside(&FILES[3..])), false),
+    ];
+    for (newer, refused) in newer {
+        let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+        quarantine.executions.borrow_mut().insert("2".into(), newer);
+        let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+        let report = put_back(&quarantine, &env, None).unwrap();
+        let expected = if refused {
+            left(CacheLeft::Newer)
+        } else {
+            BACK
+        };
+        assert!(
+            outcomes(&report)
+                .iter()
+                .all(|(_, result)| *result == expected)
+        );
+    }
+    let (quarantine, _) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    let older = Some(aside(&FILES[..2]));
+    quarantine.executions.borrow_mut().insert("0".into(), older);
+    let env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+    assert!(!put_back(&quarantine, &env, None).unwrap().has_failure());
+}
+
+/// Gros dossier : le navigateur ouvert en route est vu au plus tard un intervalle après.
+#[test]
+fn browser_opened_while_a_big_folder_comes_back() {
+    let owned = many(3 * RECHECK_EVERY);
+    let files: Vec<(&str, u128)> = owned.iter().map(|(p, f)| (p.as_str(), *f)).collect();
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&files));
+    let opened = files.len() - RECHECK_EVERY - 50;
+    let env = BrowserEnv::new(&disk, Browser::OpenUnder(opened));
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let back = outcomes(&report).iter().filter(|(_, r)| *r == BACK).count();
+    assert_eq!(back, 2 * RECHECK_EVERY);
+    assert!(report.has_failure());
+}
+
+/// Introuvable ou remplacé d'après le journal lui-même : le dossier n'est plus entier.
+#[test]
+fn unsettled_item_in_the_journal_keeps_the_folder() {
+    let stored = aside(&FILES[..3]);
+    let identity = crate::execute::tests::identity(FILES[1].1);
+    stored.disk.borrow_mut().quarantine.remove(&1);
+    let planned = Record::RestorePlanned { item: 1, identity };
+    let missing = Record::RestoreMissing { item: 1 };
+    stored.records.borrow_mut().extend([planned, missing]);
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
+    let env = BrowserEnv::new(&disk, Browser::Closed);
+    let report = put_back(&quarantine, &env, None).unwrap();
+    let gone = RestoreResult::NotRestorable(ElementStatus::Missing);
+    let incomplete = left(CacheLeft::Incomplete);
+    let expected = [(1, gone), (2, incomplete.clone()), (0, incomplete)];
+    assert_eq!(outcomes(&report), expected);
+}
+
+/// Origine ou quarantaine illisible, ou règle du navigateur absente : dans le doute, rien.
+#[test]
+fn doubt_keeps_the_folder() {
+    let stored = aside(&FILES[..3]);
+    let records = stored.records.borrow().clone();
+    let states = element_states(&records).unwrap();
+    let env = BrowserEnv::new(&stored.disk, Browser::Closed);
+    let mut store = FakeStore::new(&Log::default(), &[]);
+    store.disk = stored.disk.clone();
+    let leave = |rules: &[Rule], store: &FakeStore| {
+        Caches::group(&states, &records, rules, &env).leave(&states[1], rules, &env, store)
+    };
+    assert_eq!(leave(&[chrome()], &store), None);
+    let unknown = CacheLeft::Skipped(SkipReason::ProcessesUnreadable);
+    assert_eq!(leave(&[], &store), Some(unknown));
+    store.unreadable_origins = true;
+    let left = leave(&[chrome()], &store);
+    assert!(matches!(
+        left,
+        Some(CacheLeft::Skipped(SkipReason::Unreadable(_)))
+    ));
+}
+
+/// Racine protégée : rien n'en part, rien n'y revient.
+#[test]
+fn protected_cache_folder_is_refused() {
+    let hidden = Some(abs("/nav/Default/Cache/Cache_Data/z"));
+    let mut bench = bench(&FILES[..3], Browser::Closed);
+    bench.env.protected = hidden.clone();
+    let protected = ItemResult::Ignored(zaki_domain::IgnoreReason::Protected);
+    assert_eq!(results(&bench.run(&FILES[..3]))[0], protected);
+    assert!(bench.store.disk.borrow().quarantine.is_empty());
+    let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
+    let mut env = BrowserEnv::new(&disk, Browser::Closed);
+    env.protected = hidden;
+    let report = put_back(&quarantine, &env, None).unwrap();
+    assert_eq!(outcomes(&report)[0], (1, RestoreResult::Refused));
+    assert_eq!(disk.borrow().quarantine.len(), 3);
 }

@@ -254,11 +254,16 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Après la confirmation, juste avant son premier fichier : rouvert, son cache reste en place et le rapport le dit.
 - Pendant le déplacement : les processus sont relus régulièrement, et dès qu'un fichier est bloqué. Navigateur vu ouvert : plus rien n'est pris chez lui, les autres règles continuent, code 3. La fréquence est fixée par une mesure : tous les 200 fichiers, environ une seconde, et au début de chaque dossier de cache.
 - L'index du cache part en premier ; s'il est bloqué, rien d'autre n'est pris dans ce dossier, code 3.
-- Un dossier de cache qui a des fichiers sans leur index est laissé et signalé dès l'analyse : son format est inconnu, ou il a déjà été pris en partie.
+- Un dossier de cache qui a des fichiers sans leur index, absent ou illisible, est laissé et signalé dès l'analyse : son format est inconnu, ou il a déjà été pris en partie.
 
 ### Remise en place
 
 - Le dossier de cache entier ou rien : navigateur fermé, index pas recréé, aucun élément déjà purgé. L'index est remis en dernier. Sinon, rien n'est déplacé dans ce dossier, la raison est donnée, code 3 ; les autres règles de l'exécution sont remises normalement.
+- Tout le dossier est contrôlé avant son premier fichier : chacun présent en quarantaine, et chaque place d'origine libre. Un seul fichier refait par le navigateur suffit à refuser.
+- Un fichier déjà revenu, ou resté à sa place, doit y être encore, inchangé.
+- Si une mise de côté plus récente a pris des fichiers du même dossier, ou est illisible, l'ancienne n'est pas remise : interrompue, elle n'en a peut-être pris qu'une partie, et son index citerait des fichiers absents. Elle peut être supprimée.
+- Le dossier et le profil doivent être à leur emplacement fixe, sans lien. La liste des profils n'est pas relue : elle peut avoir changé, et la remise ne fait que rendre des fichiers pris là.
+- Un fichier qui ne revient pas, ou le navigateur ouvert en route : ce dossier s'arrête et son index reste de côté. La même commande, relancée, termine ce qui reste si les conditions sont de nouveau réunies.
 - Nommer seulement une partie d'un dossier de cache à `zaki restore` est refusé, code 1 : rien n'est touché.
 - Après une suppression partielle (`zaki purge` avec des numéros, ou une suppression interrompue ou en échec), la ligne de « Mis de côté » garde le nombre de fichiers et la place qui restent. « Supprimer définitivement… », ou `zaki purge <exécution>`, prend tout le reste.
 - La remise en place de ce cache est alors refusée : « Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer. » Si la ligne n'a rien d'autre à remettre, cette phrase remplace le bouton « Remettre en place ».

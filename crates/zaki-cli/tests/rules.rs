@@ -255,6 +255,43 @@ fn no_personal_name_in_the_journal() {
     }
 }
 
+/// Une partie : code 1, avec la règle à désigner. Navigateur ouvert : code 3, avec la raison,
+/// et l'autre règle revient.
+#[cfg(windows)]
+#[test]
+fn browser_cache_is_put_back_whole_or_not_at_all() {
+    use zaki_application::Selector;
+    let mut bench = with_chrome();
+    let code_cache = bench
+        .base
+        .join(r"Local\Google\Chrome\User Data\Default\Cache\a_0");
+    std::fs::write(code_cache, b"page").unwrap();
+    assert_eq!(bench.clean(&mut &b"oui\n"[..]).0, 0);
+    let put_back = |bench: &support::Bench, items: Option<&[Selector]>| {
+        let mut output = Vec::new();
+        let quarantine = &zaki_infra::FsQuarantine;
+        let code = zaki_cli::restore::run("1", items, &bench.env, quarantine, &mut output);
+        (code, String::from_utf8(output).unwrap())
+    };
+    let (code, output) = put_back(&bench, Some(&[Selector::Item(0)]));
+    assert_eq!(code, 1, "{output}");
+    assert!(
+        output.contains("Désignez toute la règle : chrome.cache"),
+        "{output}"
+    );
+    bench.env.processes = Some(vec!["chrome.exe".into()]);
+    let (code, output) = put_back(&bench, None);
+    assert_eq!(code, 3, "{output}");
+    assert!(
+        output.contains("LAISSÉ en quarantaine, navigateur ouvert"),
+        "{output}"
+    );
+    assert!(output.contains("a.tmp : restauré"), "{output}");
+    bench.env.processes = Some(Vec::new());
+    let (code, output) = put_back(&bench, None);
+    assert_eq!(code, 0, "{output}");
+}
+
 /// Navigateur ouvert entre l'analyse et le premier fichier : dit, laissé, code 3.
 #[cfg(windows)]
 #[test]

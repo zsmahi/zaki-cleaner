@@ -234,6 +234,9 @@ pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<N
             let expected = display_path(expected);
             Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
         }
+        RestoreResult::CacheLeft(left) => {
+            Note::same(format!("Cache laissé : {}.", cache_left(left))).then(&stays)
+        }
         RestoreResult::Failed(failure) => cause(failure).then(&stays),
         RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => missing(),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {

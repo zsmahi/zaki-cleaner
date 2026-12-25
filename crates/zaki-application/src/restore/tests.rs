@@ -732,7 +732,7 @@ fn noted_rule_never_changes_what_is_accepted() {
             for rule_id in &noted {
                 planned.rule_id = rule_id.clone();
                 let case = format!("{:?} {origin} {rule_id:?} {}", env.states, env.nested);
-                match (&before, destination_check(&planned, &env, &rules)) {
+                match (&before, destination_check(&planned, None, &env, &rules)) {
                     (Ok(before), Ok(now)) => {
                         // Emboîtées et acceptées toutes deux, l'une ou l'autre convient.
                         if !env.nested {
@@ -766,7 +766,26 @@ fn root_of_the_noted_rule_is_tried_first() {
             unreachable!()
         };
         planned.rule_id = rule.id.clone();
-        assert!(destination_check(&planned, &env, &rules).is_ok());
+        assert!(destination_check(&planned, None, &env, &rules).is_ok());
         assert_eq!(env.calls.get(), 2, "{:?}", rule.id);
     }
+}
+
+/// Le dossier de cache est contrôlé de nouveau pour chaque fichier : devenu un lien en route,
+/// il ne reçoit rien.
+#[test]
+fn cache_folder_is_checked_again_for_each_file() {
+    use crate::browser::tests::{Browser, BrowserEnv, FILES, chrome};
+    let Record::Planned(planned) = planned(0, FILES[0].0, FILES[0].1) else {
+        unreachable!()
+    };
+    let mut env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+    let check = |env: &BrowserEnv| {
+        destination_check(&planned, Some(RootVar::Chrome), env, &[chrome()]).map(|check| check.root)
+    };
+    let folder = abs("/nav/Default/Cache");
+    assert_eq!(check(&env).unwrap(), folder);
+    env.unusable = Some(folder);
+    let left = RestoreResult::CacheLeft(CacheLeft::Skipped(SkipReason::NotAFolder));
+    assert_eq!(check(&env).unwrap_err(), left);
 }

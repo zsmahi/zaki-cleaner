@@ -168,6 +168,8 @@ pub(crate) struct FakeStore {
     really_protected: Vec<PathBuf>,
     /// Origines qu'un programme tient ouvertes : elles ne peuvent pas être déplacées.
     pub(crate) locked: Vec<PathBuf>,
+    /// Les origines ne se lisent pas.
+    pub(crate) unreadable_origins: bool,
     /// La quarantaine ne se lit pas (antivirus, droits).
     unreadable: Cell<bool>,
     pub(crate) purge_fault: PurgeFault,
@@ -192,6 +194,7 @@ impl FakeStore {
             sync_fails: false,
             really_protected: Vec::new(),
             locked: Vec::new(),
+            unreadable_origins: false,
             unreadable: Cell::new(false),
             purge_fault: PurgeFault::None,
             moved: Cell::new(false),
@@ -299,6 +302,9 @@ impl QuarantineStore for FakeStore {
         Ok(seen)
     }
     fn seen_at(&self, path: &Path) -> io::Result<Seen> {
+        if self.unreadable_origins {
+            return Err(io::Error::other("lecture refusée"));
+        }
         Ok(self
             .disk
             .borrow()
@@ -938,4 +944,18 @@ fn two_syncs_per_file_in_order() {
     assert_eq!(steps[0], "append+sync Header");
     assert_eq!(steps[1..10], [file(0), file(1), file(2)].concat());
     assert_eq!(steps[10..], ["append+sync Finished"]);
+}
+
+/// Dossier de cache devenu un lien depuis le contrôle d'ensemble : pas de racine pour ce fichier.
+#[test]
+fn unusable_cache_folder_is_no_root() {
+    use crate::browser::tests::{self, Browser, BrowserEnv, chrome};
+    let mut env = BrowserEnv::new(&Rc::default(), Browser::Closed);
+    let (target, folder) = (abs(tests::FILES[0].0), abs("/nav/Default/Cache"));
+    assert_eq!(
+        accepted_root(&chrome(), &target, &env),
+        Some(folder.clone())
+    );
+    env.unusable = Some(folder);
+    assert_eq!(accepted_root(&chrome(), &target, &env), None);
 }

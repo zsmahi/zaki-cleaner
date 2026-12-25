@@ -504,6 +504,13 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
         ExecutionRefused::ReversedRange(first, last) => {
             format!("Plage inversée : {first}-{last}")
         }
+        ExecutionRefused::PartialCache(rule) => {
+            let rule = visible(&rule.0);
+            format!(
+                "Rien n'est fait : un cache de navigateur se remet en place entier. \
+                 Désignez toute la règle : {rule}"
+            )
+        }
     }
 }
 

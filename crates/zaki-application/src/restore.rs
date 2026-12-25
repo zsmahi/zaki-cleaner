@@ -11,6 +11,7 @@ use zaki_domain::{
     is_within,
 };
 
+use crate::browser::{CacheLeft, Caches};
 use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
 use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
 use crate::rules::builtin_rules;
@@ -33,6 +34,8 @@ pub enum RestoreResult {
         expected: PathBuf,
         reason: SkipReason,
     },
+    /// Fichier d'un cache de navigateur qui ne peut pas revenir entier : rien n'est écrit.
+    CacheLeft(CacheLeft),
     /// Échec explicite ; l'élément reste en quarantaine.
     Failed(Failure),
     /// Absent de la quarantaine.
@@ -92,7 +95,8 @@ impl RestoreReport {
 /// tous ceux qui ont quitté leur place. Commence comme toute commande : dossier
 /// validé, verrou, réconciliation ; puis, pour chaque élément : destination
 /// revalidée, `RestorePlanned` synchronisé, dossiers manquants recréés et notés,
-/// déplacement sans écrasement, synchronisation, issue synchronisée.
+/// déplacement sans écrasement, synchronisation, issue synchronisée. Un dossier de cache de
+/// navigateur revient entier, son index en dernier, ou pas du tout (`Caches`).
 pub fn restore<Q: Quarantine>(
     execution: &str,
     items: Option<&[Selector]>,
@@ -107,15 +111,22 @@ pub fn restore<Q: Quarantine>(
         states,
     } = open_execution(execution, env, quarantine)?;
     // Sans liste, ceux qui ont quitté leur place.
-    let selected = select(&states, items, |status| *status != ElementStatus::NotMoved)?;
+    let mut selected = select(&states, items, |status| *status != ElementStatus::NotMoved)?;
+    // Pour l'ordre des racines et les programmes des navigateurs : sans elles, le contrôle des
+    // chemins reste le même et aucun cache de navigateur ne revient.
+    let rules = builtin_rules().unwrap_or_default();
+    let mut caches = Caches::group(&states, &opened.records, &rules, env);
+    if let Some(rule) = caches.partial(&selected.states) {
+        return Err(ExecutionRefused::PartialCache(rule));
+    }
+    caches.compare_newer(execution, &_locked);
+    caches.sort(&mut selected.states);
     let mut report = RestoreReport {
         reconciled,
         items: Vec::new(),
         named: selected.named,
         stopped: None,
     };
-    // Pour l'ordre des racines seulement : sans elles, le contrôle reste le même.
-    let rules = builtin_rules().unwrap_or_default();
     let total = selected.states.len();
     for state in selected.states {
         let planned = &state.planned;
@@ -125,16 +136,23 @@ pub fn restore<Q: Quarantine>(
             match &state.status {
                 ElementStatus::Restored => RestoreResult::AlreadyRestored,
                 ElementStatus::InQuarantine { identity } => {
-                    let (result, stop) = restore_one(
-                        planned,
-                        identity,
-                        env,
-                        &rules,
-                        &opened.store,
-                        &mut opened.journal,
-                    );
-                    report.stopped = stop.map(|error| error.to_string());
-                    result
+                    if let Some(left) = caches.leave(state, &rules, env, &opened.store) {
+                        RestoreResult::CacheLeft(left)
+                    } else {
+                        let (result, stop) = restore_one(
+                            planned,
+                            identity,
+                            caches.var(planned.item),
+                            env,
+                            &rules,
+                            &opened.store,
+                            &mut opened.journal,
+                        );
+                        report.stopped = stop.map(|error| error.to_string());
+                        let back = matches!(result, RestoreResult::Restored { .. });
+                        caches.after(planned.item, back);
+                        result
+                    }
                 }
                 ElementStatus::KeptSubstitute
                     if matches!(
@@ -163,13 +181,14 @@ pub fn restore<Q: Quarantine>(
 fn restore_one<S: QuarantineStore>(
     planned: &Planned,
     expected: &TargetIdentity,
+    browser: Option<RootVar>,
     env: &impl Environment,
     rules: &[Rule],
     store: &S,
     journal: &mut impl Journal,
 ) -> (RestoreResult, Option<io::Error>) {
     let item = planned.item;
-    let check = match destination_check(planned, env, rules) {
+    let check = match destination_check(planned, browser, env, rules) {
         Ok(check) => check,
         Err(refused) => return (refused, None),
     };
@@ -227,6 +246,7 @@ fn restore_one<S: QuarantineStore>(
 /// journal ne fait jamais écrire ailleurs.
 fn destination_check(
     planned: &Planned,
+    browser: Option<RootVar>,
     env: &impl Environment,
     rules: &[Rule],
 ) -> Result<RootCheck, RestoreResult> {
@@ -236,6 +256,20 @@ fn destination_check(
     // (`allows_root`) : gardé si cette règle change.
     if !protected.allows_target(origin) {
         return Err(RestoreResult::Refused);
+    }
+    // Dans un cache de navigateur : son dossier, contrôlé de nouveau pour ce fichier.
+    if let Some(var) = browser {
+        let folder = env
+            .cache_folder(var, origin)
+            .ok_or(RestoreResult::Refused)?;
+        if let Some(reason) = folder.unusable {
+            return Err(RestoreResult::CacheLeft(CacheLeft::Skipped(reason)));
+        }
+        let root = folder.path;
+        return match protected.allows_root(&root) {
+            true => Ok(RootCheck { root, protected }),
+            false => Err(RestoreResult::Refused),
+        };
     }
     // Le journal n'est pas fiable : sa règle ne donne que la première racine essayée. Si elle
     // ne convient pas, toutes sont relues dans l'ordre fixe, qui seul donne la raison du refus.

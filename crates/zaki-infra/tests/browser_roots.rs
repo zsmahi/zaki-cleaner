@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zaki_application::{
-    CacheFolder, CacheLeft, CleanReport, Environment, IssueKind, ItemResult, QuarantineRefused,
-    ScanIssue, SkipReason, builtin_rules, clean, prepare, quarantine_volume, scan,
+    CacheFolder, CacheLeft, CleanReport, Environment, ExecutionRefused, IssueKind, ItemResult,
+    QuarantineRefused, RestoreReport, RestoreResult, ScanIssue, Selector, SkipReason,
+    builtin_rules, clean, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
     validate_quarantine_dir,
 };
 use zaki_domain::{CleaningPlan, Platform, ProfileName, RootVar, Rule, is_cache_index};
@@ -808,6 +809,10 @@ fn cache_folder_of_a_file() {
             }
         }
     }
+    // Une autre casse que celle du disque n'est pas le dossier.
+    let other_case = bench.caches(RootVar::Chrome, "default")[0].join("index");
+    let folder = bench.env.cache_folder(RootVar::Chrome, &other_case);
+    assert!(folder.unwrap().unusable.is_some());
     let system = bench.caches(RootVar::Chrome, "NUL")[0].join("index");
     assert_eq!(bench.env.cache_folder(RootVar::Chrome, &system), None);
 }
@@ -836,4 +841,179 @@ fn folder_replaced_by_a_link_is_left() {
         assert_eq!(result, expected, "{}", path.display());
     }
     assert!(elsewhere.join("Cache_Data").join("index").exists());
+}
+
+fn put_back(bench: &Bench, items: Option<&[Selector]>) -> Result<RestoreReport, ExecutionRefused> {
+    restore("1", items, &bench.env, &FsQuarantine, &mut |_, _| {})
+}
+
+/// Supprime pour de bon, dans la quarantaine de l'essai, les éléments choisis.
+fn delete(bench: &Bench, items: Option<&[Selector]>) {
+    let mut prepared = prepare_purge("1", items, &bench.env, &FsQuarantine).unwrap();
+    let plan = prepared.plan.take().unwrap();
+    let report = purge(prepared, plan.approve(), &mut |_, _| {});
+    assert!(!report.has_failure(), "{report:?}");
+}
+
+/// Chaque issue de ce dossier est `expected`.
+fn all_in(report: &RestoreReport, folder: &Path, expected: &RestoreResult) {
+    let mut items = report
+        .items
+        .iter()
+        .filter(|item| item.origin.starts_with(folder))
+        .peekable();
+    assert!(items.peek().is_some());
+    for item in items {
+        assert_eq!(item.result, *expected, "{}", item.origin.display());
+    }
+}
+
+const BACK: RestoreResult = RestoreResult::Restored { modified: false };
+
+/// Aller et retour pour les cinq navigateurs : chaque fichier revient avec son contenu.
+#[test]
+fn whole_cache_comes_back() {
+    let _guard = support::no_spawn();
+    for browser in BROWSERS {
+        let bench = bench();
+        let files = real_cache(&bench, browser);
+        let before: Vec<Vec<u8>> = files.iter().map(|file| fs::read(file).unwrap()).collect();
+        assert!(!clean_all(&bench, &only(browser)).has_failure());
+        let report = put_back(&bench, None).unwrap();
+        assert!(!report.has_failure(), "{browser:?} {report:?}");
+        assert_eq!(report.items.len(), files.len());
+        for cache in bench.caches(browser, "Default") {
+            let inside = report
+                .items
+                .iter()
+                .filter(|item| item.origin.starts_with(&cache));
+            let ranks: Vec<bool> = inside
+                .map(|item| is_cache_index(&cache, &item.origin))
+                .collect();
+            assert!(ranks.is_sorted() && ranks.ends_with(&[true]), "{ranks:?}");
+        }
+        for (file, before) in files.iter().zip(before) {
+            assert_eq!(fs::read(file).unwrap(), before);
+        }
+    }
+}
+
+/// Navigateur rouvert : son nouvel index reste intact, l'ancien cache reste de côté entier, et
+/// se supprime. L'autre dossier du profil revient.
+#[test]
+fn rebuilt_cache_is_never_mixed() {
+    let _guard = support::no_spawn();
+    let bench = bench();
+    real_cache(&bench, RootVar::Chrome);
+    clean_all(&bench, &only(RootVar::Chrome));
+    let [pages, code] = &bench.caches(RootVar::Chrome, "Default")[..] else {
+        panic!("deux dossiers attendus")
+    };
+    let index = pages.join("Cache_Data").join("index");
+    fs::write(&index, b"nouveau").unwrap();
+    let report = put_back(&bench, None).unwrap();
+    all_in(
+        &report,
+        pages,
+        &RestoreResult::CacheLeft(CacheLeft::Rebuilt),
+    );
+    all_in(&report, code, &BACK);
+    assert!(report.has_failure());
+    assert_eq!(fs::read(&index).unwrap(), b"nouveau");
+    assert_eq!(fs::read_dir(pages.join("Cache_Data")).unwrap().count(), 1);
+    delete(&bench, None);
+    assert_eq!(fs::read(&index).unwrap(), b"nouveau");
+}
+
+/// Deux mises de côté du même cache : la seconde seule peut revenir.
+#[test]
+fn only_the_newest_copy_of_a_cache_comes_back() {
+    let _guard = support::no_spawn();
+    let bench = bench();
+    for _ in 0..2 {
+        real_cache(&bench, RootVar::Chrome);
+        assert!(!clean_all(&bench, &only(RootVar::Chrome)).has_failure());
+    }
+    let report = put_back(&bench, None).unwrap();
+    let refused = RestoreResult::CacheLeft(CacheLeft::Newer);
+    assert!(
+        report.items.iter().all(|item| item.result == refused),
+        "{report:?}"
+    );
+    let report = restore("2", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    assert!(!report.has_failure(), "{report:?}");
+}
+
+/// Après une suppression partielle : la remise est refusée, le reste se supprime.
+#[test]
+fn partly_deleted_cache_can_only_be_deleted() {
+    let _guard = support::no_spawn();
+    let bench = bench();
+    real_cache(&bench, RootVar::Edge);
+    clean_all(&bench, &only(RootVar::Edge));
+    // L'élément 0 est le premier index du premier dossier.
+    delete(&bench, Some(&[Selector::Item(1)]));
+    let report = put_back(&bench, None).unwrap();
+    let refused = RestoreResult::CacheLeft(CacheLeft::PartlyPurged);
+    let left = report
+        .items
+        .iter()
+        .filter(|item| item.result == refused)
+        .count();
+    assert_eq!(left, 3);
+    assert_eq!(
+        report
+            .items
+            .iter()
+            .filter(|item| item.result == BACK)
+            .count(),
+        4
+    );
+    delete(&bench, None);
+    let files = bench.env.quarantine().join("1").join("files");
+    assert_eq!(fs::read_dir(files).unwrap().count(), 0);
+}
+
+/// Dossier de cache ou profil disparu ou devenu un lien : rien n'est recréé ni écrit à travers.
+#[test]
+fn folder_no_longer_accepted_gets_nothing_back() {
+    let _guard = support::no_spawn();
+    for reason in [SkipReason::Absent, SkipReason::NotAFolder] {
+        let bench = bench();
+        real_cache(&bench, RootVar::Vivaldi);
+        clean_all(&bench, &only(RootVar::Vivaldi));
+        let caches = bench.caches(RootVar::Vivaldi, "Default");
+        let profile = caches[0].parent().unwrap();
+        let elsewhere = bench.base.join("ailleurs");
+        fs::rename(profile, &elsewhere).unwrap();
+        if reason == SkipReason::NotAFolder {
+            link_dir(&elsewhere, profile);
+        }
+        let report = put_back(&bench, None).unwrap();
+        let left = RestoreResult::CacheLeft(CacheLeft::Skipped(reason));
+        assert!(
+            report.items.iter().all(|item| item.result == left),
+            "{report:?}"
+        );
+        assert_eq!(
+            fs::read_dir(elsewhere.join("Cache").join("Cache_Data"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+}
+
+/// Une partie nommée : refusée avant toute action.
+#[test]
+fn part_of_a_cache_is_refused() {
+    let bench = bench();
+    real_cache(&bench, RootVar::Brave);
+    clean_all(&bench, &only(RootVar::Brave));
+    let refused = put_back(&bench, Some(&[Selector::Item(0)])).unwrap_err();
+    assert!(matches!(refused, ExecutionRefused::PartialCache(rule) if rule.0 == "brave.cache"));
+    let files = bench.env.quarantine().join("1").join("files");
+    assert_eq!(fs::read_dir(files).unwrap().count(), 8);
+    let whole = Selector::Rule("brave.cache".into());
+    assert!(!put_back(&bench, Some(&[whole])).unwrap().has_failure());
 }
