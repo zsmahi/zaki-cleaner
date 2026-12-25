@@ -15,9 +15,10 @@ use crate::render::{
     browser_reason, cache_left, disk_space, display_path, duration, format_size, reconciled,
     refusal, say, still_there, stopped_line, substitute, unavailable, visible,
 };
-use crate::summary::{LISTED, LOST, Line, PROGRESS_EVERY, files, progress, report};
+use crate::summary::{LOST, Line, PROGRESS_EVERY, files, many_lost, progress, report};
 
-/// Les exécutions, leurs éléments résumés par règle ; un problème est toujours listé.
+/// Les exécutions, leurs éléments résumés par règle ; un problème est toujours listé, sauf
+/// les introuvables d'un arrêt s'ils sont nombreux (`many_lost`).
 /// Code 0, 1 (refus) ou 3.
 pub fn quarantine(
     env: &impl Environment,
@@ -74,7 +75,7 @@ fn shown(
 }
 
 /// `every` : un élément par ligne ; sinon comptés par règle et par état, sauf ceux qui
-/// ont un problème. Au-delà de `LISTED`, les introuvables d'un arrêt se comptent aussi.
+/// ont un problème. Les introuvables d'un arrêt se comptent aussi s'ils sont nombreux (`many_lost`).
 fn execution_text(
     execution: &ExecutionSummary,
     every: bool,
@@ -99,10 +100,12 @@ fn execution_text(
             let mut counts: BTreeMap<(&RuleId, &str), (usize, u64)> = BTreeMap::new();
             let mut listed = String::new();
             let lost = |element: &ListedElement| element.state.status == ElementStatus::Missing;
-            let many_lost = elements.iter().filter(|e| lost(e)).count() > LISTED;
+            let gone = elements.iter().filter(|element| lost(element));
+            let many = many_lost(gone.map(|element| &element.state.planned.rule_id));
             for element in elements {
                 let (status, counted) = status(element, quarantine);
-                let counted = counted.or((many_lost && lost(element)).then_some(LOST));
+                let many = many.contains(&element.state.planned.rule_id);
+                let counted = counted.or((many && lost(element)).then_some(LOST));
                 let size = size(element);
                 match counted {
                     Some(label) if !every => {
@@ -204,16 +207,18 @@ pub fn run(
     let lost = |result: &RestoreResult| {
         matches!(result, RestoreResult::NotRestorable(ElementStatus::Missing))
     };
-    let many_lost = done.items.iter().filter(|item| lost(&item.result)).count() > LISTED;
+    let gone = done.items.iter().filter(|item| lost(&item.result));
+    let many = many_lost(gone.map(|item| &item.rule_id));
     let lines: Vec<Line> = done
         .items
         .iter()
         .map(|item| {
             let label = result(&item.result, &item.in_quarantine, quarantine);
+            let many = many.contains(&item.rule_id);
             Line {
                 rule: item.rule_id.clone(),
                 text: format!("{}  {} : {label}", item.item, display_path(&item.origin)),
-                counted: (counts(&item.result) || many_lost && lost(&item.result)).then_some(label),
+                counted: (counts(&item.result) || many && lost(&item.result)).then_some(label),
             }
         })
         .collect();

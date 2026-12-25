@@ -354,7 +354,13 @@ async function operate(title, command, args, browsers = false) {
       $("moving-bar").max = total;
       // Tant que la liste s'écrit, rien ne bouge : une barre à zéro semblerait bloquée.
       if (done || !preparing) $("moving-bar").value = done;
-      $("moving-count").textContent = preparing ? "Préparation…" : `${number(done)} sur ${number(total)}`;
+      const count = $("moving-count");
+      const text = preparing ? "Préparation…" : `${number(done)} sur ${number(total)}`;
+      if (count.textContent !== text) {
+        // Lu à voix haute : l'attente, pas chaque nombre.
+        count.ariaLive = preparing ? "polite" : "off";
+        count.textContent = text;
+      }
     }
     const wait = "La fenêtre pourra être fermée à la fin.";
     if (closing && !$("closing").textContent) $("closing").textContent = wait;

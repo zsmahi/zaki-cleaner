@@ -538,7 +538,7 @@ pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
                 if let Some(count) = lost {
                     let _ = writeln!(
                         out,
-                        "  {} {LOST}S après un arrêt, effacés ou changés depuis. \
+                        "  {} {LOST}S après un arrêt, sans doute effacés ou changés depuis. \
                          Leur liste : zaki quarantine {}",
                         files(count),
                         execution.execution

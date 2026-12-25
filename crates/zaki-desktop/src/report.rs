@@ -394,4 +394,15 @@ mod tests {
         assert_eq!(report.view["done"], "3\u{a0}fichiers mis de côté");
         assert_eq!(report.view["stopped"], "Tout s'est arrêté : disque plein.");
     }
+
+    /// Introuvable au journal ou sur le disque : la boîte de suppression le dit.
+    #[test]
+    fn lost_file_is_said_before_deleting() {
+        let lost = NotPurgeable::NotInQuarantine(ElementStatus::Missing);
+        for reason in [lost, NotPurgeable::Missing] {
+            assert!(not_deletable(&reason, Path::new("q")).is_some());
+        }
+        let back = NotPurgeable::NotInQuarantine(ElementStatus::Restored);
+        assert!(not_deletable(&back, Path::new("q")).is_none());
+    }
 }

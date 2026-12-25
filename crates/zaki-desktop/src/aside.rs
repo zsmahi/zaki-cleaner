@@ -234,8 +234,8 @@ pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
                 let count = items.iter().filter(|item| lost(&item.record)).count();
                 if count > 1 {
                     alerts.push(format!(
-                        "{} introuvables après un arrêt, effacés ou changés depuis, par exemple par \
-                         un navigateur. Mise de côté : {folder}",
+                        "{} introuvables après un arrêt, sans doute effacés ou changés depuis, par \
+                         exemple par un navigateur. Mise de côté : {folder}",
                         screen_files(count)
                     ));
                 }
@@ -265,23 +265,32 @@ mod tests {
     /// Un seul introuvable est nommé ; des milliers ne font qu'une alerte, avec leur nombre.
     #[test]
     fn many_lost_files_are_one_alert() {
-        let shown = |count: u64| {
-            let item = |item| ReconciledItem {
-                record: Record::Missing { item },
+        let shown = |count: u64, others: &[Record]| {
+            let lost = (0..count).map(|item| Record::Missing { item });
+            let item = |(item, record)| ReconciledItem {
+                record,
                 origin: format!("f{item}").into(),
                 in_quarantine: "q".into(),
                 not_a_file: false,
             };
             let one = Reconciled {
                 execution: "1".into(),
-                outcome: Ok((0..count).map(item).collect()),
+                outcome: Ok(lost.chain(others.to_vec()).enumerate().map(item).collect()),
             };
             alerts(&[one], Path::new("quarantaine"))
         };
-        let one = shown(1);
+        let one = shown(1, &[]);
         assert!(one.len() == 1 && one[0].contains("f0"), "{one:?}");
-        let many = shown(3000);
+        let many = shown(3000, &[]);
         assert_eq!(many.len(), 1);
         assert!(many[0].starts_with(&screen_files(3000)), "{many:?}");
+        // Un fichier qui a vraiment été de côté, ou un substitut, garde son alerte.
+        let others = [
+            Record::RestoreMissing { item: 3000 },
+            Record::KeptSubstitute { item: 3001 },
+        ];
+        let mixed = shown(3000, &others);
+        assert_eq!(mixed.len(), 3, "{mixed:?}");
+        assert!(mixed[1].contains("f3000"), "{mixed:?}");
     }
 }

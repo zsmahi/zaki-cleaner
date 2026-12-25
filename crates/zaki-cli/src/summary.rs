@@ -1,6 +1,6 @@
 //! Résumés par règle, au-delà de `LISTED` fichiers : plan, compte rendu, avancement.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
@@ -11,8 +11,20 @@ pub use zaki_application::text::{Tally, files};
 /// Jusqu'à ce nombre, chaque fichier est affiché ; au-delà, un résumé par règle.
 pub const LISTED: usize = 50;
 /// Introuvable depuis un arrêt brutal, au journal : un cache de navigateur est noté d'avance, et
-/// peut en laisser des milliers (ADR 0010). Au-delà de `LISTED`, ils se comptent.
+/// peut en laisser des milliers (ADR 0010).
 pub const LOST: &str = "INTROUVABLE";
+
+/// Les règles dont les introuvables `lost` se comptent : plus de `LISTED` pour elle seule. Hors
+/// d'un cache de navigateur, un arrêt n'en laisse qu'un à la fois : il reste nommé.
+pub fn many_lost<'a>(lost: impl Iterator<Item = &'a RuleId>) -> BTreeSet<RuleId> {
+    let mut counts = BTreeMap::<&RuleId, usize>::new();
+    for rule in lost {
+        *counts.entry(rule).or_default() += 1;
+    }
+    let many = counts.into_iter().filter(|(_, count)| *count > LISTED);
+    many.map(|(rule, _)| rule.clone()).collect()
+}
+
 /// Entre deux lignes d'avancement.
 pub const PROGRESS_EVERY: Duration = Duration::from_secs(5);
 
@@ -22,7 +34,7 @@ pub struct Line {
     /// La ligne entière, sans retrait.
     pub text: String,
     /// Libellé sous lequel elle peut être comptée par règle ; `None` : échec,
-    /// introuvable ou substitut, toujours affiché en entier.
+    /// introuvable (sauf `many_lost`) ou substitut, toujours affiché en entier.
     pub counted: Option<String>,
 }
 

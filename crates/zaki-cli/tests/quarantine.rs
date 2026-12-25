@@ -134,11 +134,11 @@ fn with_directory(bench: &Bench, outcome: Record) -> PathBuf {
 /// Journal de l'exécution 1 : l'élément 0 prévu, puis `end`. Rend sa place en
 /// quarantaine, vide.
 fn with_journal(bench: &Bench, end: &[Record]) -> PathBuf {
-    with_planned(bench, 1, end)
+    with_planned(bench, &[("temp.user", 1)], end)
 }
 
-/// De même, avec `count` éléments prévus.
-fn with_planned(bench: &Bench, count: u64, end: &[Record]) -> PathBuf {
+/// De même, avec des éléments prévus : tant pour chaque règle, dans l'ordre.
+fn with_planned(bench: &Bench, rules: &[(&str, usize)], end: &[Record]) -> PathBuf {
     let root = bench.env.quarantine();
     let mut builder = fs::DirBuilder::new();
     // Un dossier ouvert au groupe ferait refuser la quarantaine.
@@ -153,9 +153,9 @@ fn with_planned(bench: &Bench, count: u64, end: &[Record]) -> PathBuf {
         approved_at: now,
         schema: JOURNAL_SCHEMA,
     });
-    let planned = |item: u64| {
+    let planned = |(item, rule): (usize, &str)| {
         Record::Planned(Planned {
-            item,
+            item: item as u64,
             origin: bench.env.root.join(format!("x{item}.tmp")),
             identity: TargetIdentity {
                 volume: 1,
@@ -163,12 +163,15 @@ fn with_planned(bench: &Bench, count: u64, end: &[Record]) -> PathBuf {
                 size: 10,
                 modified: SystemTime::UNIX_EPOCH,
             },
-            rule_id: RuleId("temp.user".into()),
+            rule_id: RuleId(rule.into()),
             rule_version: 1,
         })
     };
+    let each = rules
+        .iter()
+        .flat_map(|(rule, count)| std::iter::repeat_n(*rule, *count));
     journal.append(&header).unwrap();
-    for record in (0..count).map(planned).chain(end.iter().cloned()) {
+    for record in each.enumerate().map(planned).chain(end.iter().cloned()) {
         journal.append(&record).unwrap();
     }
     files(bench, "1").join("0")
@@ -213,7 +216,7 @@ fn problem_found_by_reconciliation_gives_code_three_once() {
 #[test]
 fn files_lost_after_a_crash_are_counted() {
     let bench = bench(&[]);
-    with_planned(&bench, 60, &[]);
+    with_planned(&bench, &[("temp.user", 60)], &[]);
     let lines = |output: &str| {
         let counted = output.matches("60 fichiers").count();
         (output.matches("INTROUVABLE").count(), counted)
@@ -245,6 +248,29 @@ fn files_lost_after_a_crash_are_counted() {
     quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
     let output = String::from_utf8(output).unwrap();
     assert_eq!(lines(&output), (60, 0), "{output}");
+}
+
+/// Seule la règle qui en a plus de 50 se compte : les introuvables des autres ont peut-être été
+/// de côté, et restent nommés.
+#[test]
+fn lost_files_of_another_rule_stay_named() {
+    let bench = bench(&[]);
+    let lost: Vec<_> = (0..101).map(|item| Record::Missing { item }).collect();
+    with_planned(&bench, &[("temp.user", 50), ("vivaldi.cache", 51)], &lost);
+    let check = |output: &str| {
+        let named = |item: usize| output.contains(&format!("x{item}.tmp"));
+        assert!((0..50).all(named), "{output}");
+        assert!(!(50..101).any(named), "{output}");
+        assert!(output.contains("vivaldi.cache : 51 fichiers"), "{output}");
+    };
+    check(&listing(&bench).1);
+    let mut output = Vec::new();
+    run("1", None, &bench.env, &FsQuarantine, &mut output);
+    check(&String::from_utf8(output).unwrap());
+    let (mut output, mut input) = (Vec::new(), &b""[..]);
+    let env = &bench.env;
+    zaki_cli::purge::run("1", None, env, &FsQuarantine, &mut input, &mut output);
+    check(&String::from_utf8(output).unwrap());
 }
 
 /// Rencontré : l'exécution ne peut pas être réconciliée. Code 3 tant que cela dure.

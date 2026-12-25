@@ -16,7 +16,9 @@ use crate::render::{
     disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
     still_there, stopped_line, substitute, visible,
 };
-use crate::summary::{LISTED, LOST, Line, PROGRESS_EVERY, Tally, files, progress, report};
+use crate::summary::{
+    LISTED, LOST, Line, PROGRESS_EVERY, Tally, files, many_lost, progress, report,
+};
 
 /// Code 0, 1 (refus), 3 (échec) ou 4 (abandon). Le verrou est tenu pendant la question.
 pub fn run(
@@ -34,11 +36,12 @@ pub fn run(
     let mut before = reconciled(&prepared.reconciled, quarantine);
     let mut after = String::new();
     if !prepared.excluded.is_empty() {
-        let lost = prepared.excluded.iter().filter(|item| lost(item)).count();
+        let lost = prepared.excluded.iter().filter(|item| lost(item));
+        let many = many_lost(lost.map(|item| &item.rule_id));
         let lines: Vec<Line> = prepared
             .excluded
             .iter()
-            .map(|item| excluded(item, lost > LISTED, quarantine))
+            .map(|item| excluded(item, many.contains(&item.rule_id), quarantine))
             .collect();
         after = format!("Ne sera pas purgé :\n{}", report(&lines));
     }
@@ -163,7 +166,7 @@ fn totals(plan: &PurgePlan) -> String {
     text + &total.linked_line()
 }
 
-/// Introuvable depuis un arrêt : ce fichier n'a sans doute jamais été en quarantaine.
+/// Introuvable depuis un arrêt, au journal ; pas un fichier de côté disparu depuis.
 fn lost(item: &ExcludedItem) -> bool {
     item.reason == NotPurgeable::NotInQuarantine(ElementStatus::Missing)
 }
