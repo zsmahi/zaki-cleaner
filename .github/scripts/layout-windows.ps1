@@ -109,6 +109,16 @@ function Wait-Page([string] $Expression, [string] $What) {
 # Le pire cas : tailles minimales, réserves et problèmes affichés, autres écrans.
 $worst = @'
 (() => {
+  // Les cartes de navigateur, que ce monde d'exemple n'a pas.
+  const phrase = "12\u00a0profils. Copies de pages et d'images gardées pour aller plus vite. Vos mots de passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus lents à la première visite.";
+  document.getElementById("rows").append(
+    row({ rule: "edge.cache", name: "Cache d'Edge", phrase, size: "1023\u00a0Mo", atLeast: true, available: true, alert: "1 profil rangé ailleurs, laissé tel quel." }),
+    row({ rule: "chrome.cache", name: "Cache de Chrome", available: false, alert: "Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau »." }),
+  );
+  const band = document.createElement("span");
+  band.dataset.rule = "edge.cache";
+  band.style.flexGrow = 0.2;
+  document.getElementById("bar").append(band);
   for (const size of document.querySelectorAll(".size, #held")) if (size.textContent) size.textContent = "1023\u00a0Mo au moins";
   document.getElementById("total").textContent = "1023\u00a0Mo";
   document.getElementById("least").hidden = false;
@@ -151,7 +161,8 @@ $longAside = @'
 here = "aside";
 show("aside");
 held({
-  aside: { size: "1023\u00a0Mo au moins", rows: [{ id: "1", date: 1754000000000, files: "11\u00a0394\u00a0fichiers", size: "1023\u00a0Mo au moins", restorable: true, listed: true, problem: "3\u00a0fichiers à vérifier : voir la liste." }] },
+  aside: { size: "1023\u00a0Mo au moins", rows: [{ id: "1", date: 1754000000000, files: "11\u00a0394\u00a0fichiers", size: "1023\u00a0Mo au moins", restorable: true, listed: true, deletable: true, problem: "3\u00a0fichiers à vérifier : voir la liste." },
+    { id: "2", date: 1753000000000, files: "9\u00a0fichiers", size: "1023\u00a0Mo", restorable: false, deletable: true, listed: true, problem: "Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer." }] },
   attention: true, alerts: ["Fichier introuvable après un arrêt : C:\\" + "dossier-sans-espace".repeat(9)],
 })
 '@
@@ -321,7 +332,7 @@ if ($elevated) {
 Write-Host "Administrateur : $elevated."
 
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
-try { $process = Start-Process -FilePath $Demo -PassThru }
+try { $process = Start-Process -FilePath $Demo -ArgumentList 'sans-navigateurs' -PassThru }
 finally { Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS }
 
 try {
@@ -480,10 +491,11 @@ try {
         if ($screen -eq 'worst') { [void] (Read-Page $worst) }
         elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
         elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
-        elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; show('moving')") }
+        elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; document.getElementById('moving-browsers').hidden = false; show('moving')") }
         elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
         elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
         elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse('L’analyse n’a pas abouti', { message: 'Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', details: ['Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.'] })") }
+        elseif ($screen -eq 'confirm') { [void] (Read-Page "document.getElementById('confirm-moved').textContent = 'Ces fichiers seront déplacés, pas supprimés : vous pourrez les remettre en place.'; document.getElementById('confirm-browsers').hidden = false; show('confirm')") }
         elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
         # Ce que mesurent les chiffres est dit une fois, près du total.
         if ($screen -in 'exam', 'files', 'confirm', 'report', 'aside', 'box') {
@@ -506,7 +518,7 @@ try {
                 $where = "$screen, $($size.name), $theme"
                 if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                 if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 5; box = 8; working = 3; refused = 3 }[$screen]
+                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 7; box = 10; working = 3; refused = 3 }[$screen]
                 if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                 Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
             }
