@@ -4,6 +4,9 @@
 //! le choix du dossier.
 //!
 //! `cargo run -p zaki-desktop --example demo`
+//!
+//! Avec de faux navigateurs, sous Windows ; `-- sans-navigateurs` les retire, pour l'essai
+//! d'affichage de la CI.
 
 mod world;
 
@@ -14,6 +17,9 @@ use zaki_desktop::Desk;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::Builder::new().prefix("zaki-demo-").tempdir()?;
     let mut env = world::create(dir.path(), 1024 * 1024)?;
+    if std::env::args().nth(1).as_deref() != Some("sans-navigateurs") {
+        world::add_browsers(&mut env, 1024 * 1024)?;
+    }
     println!("Fichiers d'exemple : {}", dir.path().display());
     // Ralentie exprès : 20 ms par fichier, le temps de voir l'avancement et « Arrêter ».
     env.pause = Duration::from_millis(20);

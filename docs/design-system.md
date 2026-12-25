@@ -29,7 +29,7 @@ Règles visuelles de l'interface de Zaki Cleaner (v0.3). Le comportement est dan
 | `--color-warn` | `#8A5A00` | `#E0B45C` | Avertissement, toujours avec son triangle et sa phrase |
 | `--color-danger` | `#A3241B` | `#F2A097` | Seulement ce qui est irréversible |
 
-Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de la barre :
+Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de la barre. Les navigateurs en partagent une :
 
 | Catégorie | Clair | Sombre | Icône de Windows |
 | --- | --- | --- | --- |
@@ -38,6 +38,7 @@ Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de 
 | NuGet | `#97506F` | `#CF97AF` | Nuage, `E753` |
 | pip | `#33757A` | `#7DB5B9` | Téléchargement, `E896` |
 | VS Code | `#6E5A9E` | `#AB9BD0` | Pièce de puzzle, `EA86` |
+| Navigateurs, tous | `#5C7A35` | `#A9C283` | Globe, `E774` |
 
 Jamais de rouge pour une catégorie : il est réservé à ce qui détruit.
 
@@ -123,7 +124,7 @@ Un bouton dit ce qu'il fait. Sélection au clavier : contour bleu de 2 px, écar
 
 ### Total
 
-« Vous pouvez mettre de côté », le chiffre suivi de « de place sur le disque » en texte secondaire, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Tout reste récupérable avant. » et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
+« Vous pouvez mettre de côté », le chiffre suivi de « de place sur le disque » en texte secondaire, puis le bouton principal à droite. En bas : « La place sera libérée à la suppression. Rien n'est supprimé avant. » Pas « récupérable » : le cache d'un navigateur rouvert ne l'est en général plus. et la liste complète. Ce qui est détruit n'est jamais additionné à ce qui est mis de côté.
 
 ### Confirmation d'un déplacement, avancement et rapport
 

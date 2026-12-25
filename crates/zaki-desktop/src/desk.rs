@@ -1,9 +1,9 @@
 //! Le moteur, vu de la fenêtre : ses résultats en textes et en nombres.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::ControlFlow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde_json::{Value, json};
@@ -118,7 +118,8 @@ where
             return Ok(Aside::default());
         }
         let listing = list(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
-        Ok(Aside::new(&listing, &dir, &FsQuarantine))
+        let rules = rules_for(env.platform()).unwrap_or_default();
+        Ok(Aside::new(&listing, &dir, &FsQuarantine, &rules, env))
     }
 
     fn rows(&self, plan: &CleaningPlan) -> Vec<Value> {
@@ -129,7 +130,10 @@ where
             rules.iter().filter(|rule| tallies.contains_key(&rule.id.0)),
             env,
         );
-        let row = |rule: &Rule| Some(offered(rule, tallies.get(&rule.id.0)?, &running));
+        let row = |rule: &Rule| {
+            let profiles = profiles(rule, plan.entries(), env);
+            Some(offered(rule, tallies.get(&rule.id.0)?, &running, profiles))
+        };
         rules.iter().filter_map(row).collect()
     }
 
@@ -151,7 +155,7 @@ where
         let mut others = Vec::new();
         // Un résultat par fichier du plan, dans le même ordre.
         for (finding, (_, result)) in shown.iter().zip(&done.report.items) {
-            let (aside, note) = report::set_aside(result);
+            let (aside, note) = report::set_aside(result, &finding.rule_id);
             if aside {
                 add(&mut moved, finding);
             }
@@ -191,7 +195,7 @@ where
         let mut count = 0;
         let mut others = Vec::new();
         for item in &done.items {
-            let (back, note) = report::put_back(&item.result, &item.in_quarantine);
+            let (back, note) = report::put_back(&item.result, &item.rule_id, &item.in_quarantine);
             count += usize::from(back);
             others.extend(note.map(|note| Noted {
                 path: item.origin.clone(),
@@ -301,7 +305,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
                 let Some(tally) = tallies.get(&rule.id.0) else {
                     return left_alone(rule, &left);
                 };
-                let mut row = offered(rule, tally, &running);
+                let mut row = offered(rule, tally, &running, profiles(rule, &planned, env));
                 // Un profil laissé ne cache pas les autres.
                 if !left.is_empty() {
                     left.splice(0..0, row["alert"].as_str().map(String::from));
@@ -407,21 +411,62 @@ impl From<&ExecutionRefused> for Refusal {
     }
 }
 
-/// Une ligne à cocher.
-fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse) -> Value {
+/// Combien de profils d'un navigateur ont des fichiers dans `findings` ; 0 pour une autre règle.
+fn profiles(rule: &Rule, findings: &[Finding], env: &impl Environment) -> usize {
+    if !rule.root.is_browser() {
+        return 0;
+    }
+    let mut names = BTreeSet::new();
+    let mut last: Option<PathBuf> = None;
+    for finding in findings.iter().filter(|finding| finding.rule_id == rule.id) {
+        // Les fichiers d'un dossier se suivent : chacun n'est cherché qu'une fois.
+        if last
+            .as_ref()
+            .is_some_and(|last| finding.path.starts_with(last))
+        {
+            continue;
+        }
+        last = env.cache_folder(rule.root, &finding.path).map(|f| f.path);
+        // Opera range un même profil à deux endroits : le nom compte, pas le chemin.
+        let profile = last
+            .as_ref()
+            .and_then(|folder| folder.parent()?.file_name());
+        names.extend(profile.map(|name| name.to_ascii_lowercase()));
+    }
+    names.len()
+}
+
+/// Une ligne à cocher. `profiles` : voir la fonction du même nom.
+fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse, profiles: usize) -> Value {
     let words = words_of(rule);
     let alert = running.get(&rule.id).map(|tools| {
         let tool = words.tool;
+        if rule.root.is_browser() {
+            return match tools {
+                Some(_) => format!(
+                    "{tool} est ouvert, peut-être sans fenêtre visible : son cache sera laissé. \
+                     Quittez-le avant de continuer."
+                ),
+                None => {
+                    format!("Impossible de savoir si {tool} est ouvert : son cache sera laissé.")
+                }
+            };
+        }
         let open = match tools {
             Some(_) => format!("{tool} est peut-être ouvert"),
             None => format!("Impossible de savoir si {tool} est ouvert"),
         };
         format!("{open} : mieux vaut le fermer avant de continuer.")
     });
+    let phrase = match profiles {
+        0 | 1 => words.phrase.to_owned(),
+        n => format!("{n}\u{a0}profils. {}", words.phrase),
+    };
     json!({
         "rule": rule.id.0,
         "name": words.name,
-        "phrase": words.phrase,
+        "phrase": phrase,
+        "browser": rule.root.is_browser(),
         "alert": alert,
         "size": screen_size(tally.space),
         "atLeast": tally.at_least,

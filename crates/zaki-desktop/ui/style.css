@@ -19,6 +19,7 @@
   --violet: #6e5a9e;
   --pink: #97506f;
   --cyan: #33757a;
+  --olive: #5c7a35;
   --font-text: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --side: 208px;
@@ -46,6 +47,7 @@
     --violet: #ab9bd0;
     --pink: #cf97af;
     --cyan: #7db5b9;
+  --olive: #a9c283;
   }
 }
 
@@ -449,6 +451,14 @@ header .big {
   --tint: var(--violet);
 }
 
+[data-rule="chrome.cache"],
+[data-rule="edge.cache"],
+[data-rule="brave.cache"],
+[data-rule="opera.cache"],
+[data-rule="vivaldi.cache"] {
+  --tint: var(--olive);
+}
+
 header + .zone {
   padding-top: 4px;
   padding-bottom: 12px;
@@ -551,6 +561,10 @@ footer .main {
 
 footer .link {
   margin-top: 12px;
+}
+
+#confirm-browsers {
+  margin-bottom: 12px;
 }
 
 /* Opération en cours */

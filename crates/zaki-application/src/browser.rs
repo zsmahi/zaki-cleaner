@@ -10,6 +10,7 @@ use zaki_domain::{
     element_states, is_cache_index, is_within,
 };
 
+use crate::command::ListedElement;
 use crate::ports::{CacheFolder, Environment, LockedQuarantine, QuarantineStore};
 use crate::scan::SkipReason;
 use crate::tools::maybe_open;
@@ -146,6 +147,27 @@ impl Browsers {
             self.blocked.insert(folder.clone());
         }
     }
+}
+
+/// Les caches d'une exécution dont une partie est déjà supprimée : chacun ne reviendra jamais.
+/// Avec le navigateur, les numéros de ce qui en reste de côté.
+pub fn partly_purged(
+    elements: &[ListedElement],
+    rules: &[Rule],
+    env: &impl Environment,
+) -> Vec<(RootVar, Vec<u64>)> {
+    if !elements.iter().any(|element| purged(&element.state)) {
+        return Vec::new();
+    }
+    let states: Vec<_> = elements.iter().map(|e| e.state.clone()).collect();
+    let caches = Caches::group(&states, &[], rules, env).caches;
+    let partly = caches.iter().filter(|cache| cache.partly_purged());
+    let left = partly.map(|cache| {
+        let aside = cache.members.iter().filter(|state| in_quarantine(state));
+        (cache.var, aside.map(|state| state.planned.item).collect())
+    });
+    left.filter(|(_, aside): &(_, Vec<u64>)| !aside.is_empty())
+        .collect()
 }
 
 /// Un dossier de cache d'une exécution, à remettre entier ou pas du tout.
@@ -347,6 +369,10 @@ impl<'a> Caches<'a> {
 }
 
 impl Cache<'_> {
+    fn partly_purged(&self) -> bool {
+        self.members.iter().any(|state| purged(state))
+    }
+
     /// Pourquoi ce dossier ne peut pas revenir entier. Rien n'est déplacé.
     fn refusal(
         &self,
@@ -359,8 +385,7 @@ impl Cache<'_> {
                 error.to_string(),
             )))
         };
-        let purged = |state: &&ElementState| matches!(state.status, ElementStatus::Purged { .. });
-        if self.members.iter().any(purged) {
+        if self.partly_purged() {
             return Some(CacheLeft::PartlyPurged);
         }
         if self.newer.is_some() {
@@ -398,6 +423,10 @@ impl Cache<'_> {
         }
         None
     }
+}
+
+fn purged(state: &ElementState) -> bool {
+    matches!(state.status, ElementStatus::Purged { .. })
 }
 
 fn in_quarantine(state: &ElementState) -> bool {

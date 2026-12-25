@@ -11,6 +11,14 @@ pub struct Words {
     pub phrase: &'static str,
 }
 
+impl Words {
+    /// « Une partie du cache d'Opera a déjà été supprimée. », pour un navigateur.
+    pub fn partly_deleted(&self) -> String {
+        let name = self.name.replacen("Cache", "cache", 1);
+        format!("Une partie du {name} a déjà été supprimée.")
+    }
+}
+
 /// Commune aux navigateurs (design.md, « Ce que dit l'interface »).
 const BROWSER: &str = "Copies de pages et d'images gardées pour aller plus vite. Vos mots de \
     passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus \

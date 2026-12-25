@@ -276,7 +276,9 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Une carte par navigateur, tous profils réunis, avec leur nombre s'il y en a plusieurs. Le nom des profils n'est jamais montré.
 - Phrase : « Copies de pages et d'images gardées pour aller plus vite. Vos mots de passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus lents à la première visite. »
 - L'écran de confirmation dit que la remise en place ne marche en général qu'avant de rouvrir le navigateur, et que des copies de pages visitées restent sur le disque jusqu'à la suppression définitive.
-- Pendant le déplacement, l'écran demande de ne pas rouvrir les navigateurs.
+- Pendant le déplacement, l'écran demande de ne pas ouvrir les navigateurs.
+- Le rapport nomme le navigateur ouvert entre-temps, ou qui a déjà refait son cache.
+- « Mis de côté » : si une autre partie de la ligne peut encore revenir, la phrase compte ce qui ne le peut plus et ne propose pas de tout supprimer.
 
 ### Hors périmètre
 

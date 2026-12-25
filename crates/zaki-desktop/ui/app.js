@@ -29,6 +29,12 @@ const ICONS = {
   "nuget.http": "\u{e753}",
   "pip.http": "\u{e896}",
   "vscode.vsix": "\u{ea86}",
+  // Jamais de logo : les navigateurs partagent le globe.
+  "chrome.cache": "\u{e774}",
+  "edge.cache": "\u{e774}",
+  "brave.cache": "\u{e774}",
+  "opera.cache": "\u{e774}",
+  "vivaldi.cache": "\u{e774}",
 };
 // Cette police n'existe que sous Windows : ailleurs, le nom suffit.
 document.documentElement.classList.toggle("no-icons", !navigator.userAgent.includes("Windows"));
@@ -132,15 +138,15 @@ function heldRow(data) {
   find("h2").textContent = title;
   find("h2").id = `held-${data.id}`;
   find(".size").textContent = data.size;
-  text(find(".count"), data.restorable && data.files);
+  text(find(".count"), data.deletable && data.files);
   find(".alert").hidden = !data.problem;
   find(".alert :last-child").textContent = data.problem ?? "";
   for (const button of element.querySelectorAll("button")) {
     button.setAttribute("aria-describedby", `held-${data.id}`);
   }
   find(".back").hidden = !data.restorable;
-  find(".back").addEventListener("click", () => putBack(data.id));
-  find(".open-deletion").hidden = !data.restorable;
+  find(".back").addEventListener("click", () => putBack(data));
+  find(".open-deletion").hidden = !data.deletable;
   find(".open-deletion").addEventListener("click", () => askDeletion(data.id, title));
   find(".see").hidden = !data.listed;
   find(".see").addEventListener("click", () => openList(title, { kept: data.id }));
@@ -157,9 +163,9 @@ function day(milliseconds) {
 }
 
 /** Sans confirmation : rien ne peut être écrasé. L'examen, lui, ne vaut plus. */
-async function putBack(id) {
+async function putBack({ id, browser }) {
   place.cleaning = "home";
-  const report = await operate("Remise en place en cours…", "restore", { id });
+  const report = await operate("Remise en place en cours…", "restore", { id }, browser);
   if (report.state === "refused") refuseAside(report);
   else tell(report, "aside");
 }
@@ -297,6 +303,12 @@ async function confirm() {
       return element;
     }),
   );
+  const browsers = plan.rows.some((data) => data.browser);
+  $("confirm-browsers").hidden = !browsers;
+  // Avec un navigateur, l'exception est écrite plus haut : rien ne dit ici que tout peut revenir.
+  $("confirm-moved").textContent = browsers
+    ? "Ces fichiers seront déplacés, pas supprimés."
+    : "Ces fichiers seront déplacés, pas supprimés\u{a0}: vous pourrez les remettre en place.";
   $("confirm-see").textContent = plan.count > 1 ? `Voir les ${plan.files}` : "Voir le fichier";
   reach("confirm");
 }
@@ -315,16 +327,17 @@ async function setAside() {
   if (id === null) return;
   frozen = null;
   place.aside = "aside"; // un ancien rapport y serait remplacé par celui-ci
-  const report = await operate("Mise de côté en cours…", "set_aside", { id });
+  const report = await operate("Mise de côté en cours…", "set_aside", { id }, !$("confirm-browsers").hidden);
   if (report.state === "refused") refuse("Rien n’a été mis de côté", report);
   else tell(report, "cleaning", LEFT);
 }
 
-/** Une opération, de son écran d'avancement à son compte rendu. */
-async function operate(title, command, args) {
+/** Une opération, de son écran d'avancement à son compte rendu. `browsers` : elle touche au cache d'un navigateur. */
+async function operate(title, command, args, browsers = false) {
   latest++; // une analyse en cours est arrêtée par Rust
   $("moving-title").textContent = title;
   $("moving-count").textContent = $("closing").textContent = "";
+  $("moving-browsers").hidden = !browsers;
   $("moving-bar").removeAttribute("value");
   show("moving");
   const timer = setInterval(async () => {

@@ -1,18 +1,20 @@
 //! Ce qui est déjà de côté : une ligne par mise de côté, ses fichiers, ses problèmes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use zaki_application::text::{display_path, visible};
 use zaki_application::{
-    EntryKind, ExecutionSummary, ListedElement, Listing, Quarantine, ReconcileError, Reconciled,
+    EntryKind, Environment, ExecutionSummary, ListedElement, Listing, Quarantine, ReconcileError,
+    Reconciled, partly_purged,
 };
-use zaki_domain::{ElementStatus, Record};
+use zaki_domain::{ElementStatus, Record, Rule};
 
 use crate::files::{Shown, screen_files, size_text};
 use crate::report::substitute;
+use crate::words::words;
 
 /// Un fichier de côté.
 pub struct Kept {
@@ -43,17 +45,24 @@ pub struct Aside {
 
 impl Aside {
     /// `dir` : le dossier de la quarantaine.
-    pub fn new(listing: &Listing, dir: &Path, quarantine: &impl Quarantine) -> Self {
+    pub fn new(
+        listing: &Listing,
+        dir: &Path,
+        quarantine: &impl Quarantine,
+        rules: &[Rule],
+        env: &impl Environment,
+    ) -> Self {
         let alerts = alerts(&listing.reconciled, dir);
         let mut rows = Vec::new();
         let mut kept = BTreeMap::new();
         // La plus récente d'abord.
         for execution in listing.executions.iter().rev() {
             let (files, present) = files_of(execution, quarantine);
+            let stuck = Stuck::of(execution, rules, env);
             if files.is_empty() && execution.occupied.bytes == 0 && execution.elements.is_ok() {
                 continue;
             }
-            rows.push(row(execution, &files, present));
+            rows.push(row(execution, &files, &present, &stuck, rules));
             kept.insert(execution.name.clone(), files);
         }
         let (bytes, at_least) = listing.total_occupied();
@@ -66,25 +75,81 @@ impl Aside {
     }
 }
 
-fn row(execution: &ExecutionSummary, files: &[Kept], present: usize) -> Value {
+/// Les caches de navigateur en partie supprimés, qui ne reviendront jamais.
+struct Stuck {
+    items: BTreeSet<u64>,
+    /// « Une partie du cache d'Opera a déjà été supprimée. », une par navigateur.
+    why: BTreeSet<String>,
+}
+
+impl Stuck {
+    fn of(execution: &ExecutionSummary, rules: &[Rule], env: &impl Environment) -> Self {
+        let elements = execution.elements.as_deref().unwrap_or_default();
+        let (mut items, mut why) = (BTreeSet::new(), BTreeSet::new());
+        for (var, left) in partly_purged(elements, rules, env) {
+            items.extend(left);
+            let rule = rules.iter().find(|rule| rule.root == var);
+            why.extend(rule.and_then(|rule| Some(words(&rule.id)?.partly_deleted())));
+        }
+        Self { items, why }
+    }
+}
+
+/// `present` : les éléments bien là.
+fn row(
+    execution: &ExecutionSummary,
+    files: &[Kept],
+    present: &BTreeSet<u64>,
+    stuck: &Stuck,
+    rules: &[Rule],
+) -> Value {
     let approved = execution.header.as_ref().map(|header| header.approved_at);
     let occupied = &execution.occupied;
-    let to_check = files.len() - present;
+    let to_check = files.len() - present.len();
+    let left = present.intersection(&stuck.items).count();
+    let restorable = present.len() > left;
+    let mut problems: Vec<String> = stuck.why.iter().cloned().collect();
+    if !problems.is_empty() {
+        // Avec d'autres fichiers, « le supprimer » supprimerait aussi ceux-là.
+        problems.push(match (restorable, left) {
+            (false, _) => {
+                "Le reste ne peut plus être remis en place ; vous pouvez le supprimer.".to_owned()
+            }
+            (true, 0 | 1) => format!(
+                "{} ne peut plus être remis en place ; les autres, si.",
+                screen_files(left)
+            ),
+            (true, _) => format!(
+                "{} ne peuvent plus être remis en place ; les autres, si.",
+                screen_files(left)
+            ),
+        });
+    }
+    problems.extend(match (&execution.elements, to_check) {
+        (Err(_), _) => Some(format!(
+            "Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans {}",
+            display_path(&execution.folder)
+        )),
+        (_, 0) => None,
+        (_, n) => Some(format!("{} à vérifier : voir la liste.", screen_files(n))),
+    });
+    let browsers = rules.iter().filter(|rule| rule.root.is_browser());
+    let browsers: BTreeSet<_> = browsers.map(|rule| &rule.id).collect();
+    let mut elements = execution.elements.iter().flatten();
+    let browser = elements.any(|element| {
+        present.contains(&element.state.planned.item)
+            && browsers.contains(&element.state.planned.rule_id)
+    });
     json!({
         "id": execution.name,
         "date": approved.and_then(milliseconds),
-        "files": screen_files(present),
+        "files": screen_files(present.len()),
         "size": size_text(occupied.bytes, occupied.at_least),
-        "restorable": present > 0,
+        "restorable": restorable,
+        "deletable": !present.is_empty(),
+        "browser": browser,
         "listed": !files.is_empty(),
-        "problem": match (&execution.elements, to_check) {
-            (Err(_), _) => Some(format!(
-                "Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans {}",
-                display_path(&execution.folder)
-            )),
-            (_, 0) => None,
-            (_, n) => Some(format!("{} à vérifier : voir la liste.", screen_files(n))),
-        },
+        "problem": (!problems.is_empty()).then(|| problems.join(" ")),
     })
 }
 
@@ -93,9 +158,12 @@ fn milliseconds(date: SystemTime) -> Option<u64> {
     u64::try_from(elapsed.as_millis()).ok()
 }
 
-/// Les fichiers à montrer, et combien sont bien là.
-fn files_of(execution: &ExecutionSummary, quarantine: &impl Quarantine) -> (Vec<Kept>, usize) {
-    let mut present = 0;
+/// Les fichiers à montrer, et les numéros de ceux qui sont bien là.
+fn files_of(
+    execution: &ExecutionSummary,
+    quarantine: &impl Quarantine,
+) -> (Vec<Kept>, BTreeSet<u64>) {
+    let mut present = BTreeSet::new();
     let mut files = Vec::new();
     for element in execution.elements.iter().flatten() {
         let (size, note, here) = match &element.state.status {
@@ -113,7 +181,9 @@ fn files_of(execution: &ExecutionSummary, quarantine: &impl Quarantine) -> (Vec<
             }
             _ => continue,
         };
-        present += usize::from(here);
+        if here {
+            present.insert(element.state.planned.item);
+        }
         files.push(Kept {
             path: element.state.planned.origin.clone(),
             size,

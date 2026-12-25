@@ -15,7 +15,7 @@ mod scan;
 pub mod text;
 mod tools;
 
-pub use browser::CacheLeft;
+pub use browser::{CacheLeft, partly_purged};
 pub use command::{
     CleanReport, ExecutionRefused, ExecutionSummary, ListedElement, Listing, Occupied, Reconciled,
     ReconciledItem, Selector, clean, list, quarantine_volume,

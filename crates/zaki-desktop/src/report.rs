@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zaki_application::text::{browser_reason, cache_left, display_path, visible};
 use zaki_application::{
-    EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
+    CacheLeft, EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
 };
-use zaki_domain::{ElementStatus, Failure, IgnoreReason};
+use zaki_domain::{ElementStatus, Failure, IgnoreReason, RuleId};
 
 use crate::files::{DETAILS, Shown, screen_files};
+use crate::words::words;
 
 /// Une phrase, pour un fichier et pour plusieurs.
 #[derive(Clone, PartialEq, Eq)]
@@ -147,7 +148,7 @@ fn uncapitalized(text: &str) -> String {
 }
 
 /// Ce que devient un fichier du plan : est-il de côté, et ce qu'il faut en dire.
-pub fn set_aside(result: &ItemResult) -> (bool, Option<Note>) {
+pub fn set_aside(result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
     let stays = Note::new("Il reste à sa place.", "Ils restent à leur place.");
     let note = match result {
         ItemResult::Done => return (true, None),
@@ -191,7 +192,13 @@ pub fn set_aside(result: &ItemResult) -> (bool, Option<Note>) {
         ItemResult::KeptSubstitute { in_quarantine } => Note::same(substitute(in_quarantine)),
         ItemResult::Undecided => unconfirmed(),
         ItemResult::CacheLeft(left) => {
-            Note::same(format!("Cache laissé : {}.", cache_left(left))).then(&stays)
+            let text = match (left, words(rule)) {
+                (CacheLeft::Skipped(SkipReason::BrowserOpen), Some(words)) => {
+                    format!("Le navigateur {} a été ouvert entre-temps.", words.tool)
+                }
+                _ => format!("Cache laissé : {}.", cache_left(left)),
+            };
+            Note::same(text).then(&stays)
         }
         ItemResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
     };
@@ -199,7 +206,11 @@ pub fn set_aside(result: &ItemResult) -> (bool, Option<Note>) {
 }
 
 /// Ce que devient un fichier remis en place : l'est-il, et ce qu'il faut en dire.
-pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<Note>) {
+pub fn put_back(
+    result: &RestoreResult,
+    rule: &RuleId,
+    in_quarantine: &Path,
+) -> (bool, Option<Note>) {
     let stays = Note::new("Il reste de côté.", "Ils restent de côté.");
     let note = match result {
         RestoreResult::Restored { modified: false } => return (true, None),
@@ -235,7 +246,23 @@ pub fn put_back(result: &RestoreResult, in_quarantine: &Path) -> (bool, Option<N
             Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
         }
         RestoreResult::CacheLeft(left) => {
-            Note::same(format!("Cache laissé : {}.", cache_left(left))).then(&stays)
+            let text = match (left, words(rule)) {
+                (CacheLeft::Skipped(SkipReason::BrowserOpen), Some(words)) => format!(
+                    "Le navigateur {} est ouvert, peut-être sans fenêtre visible. Quittez-le, \
+                     puis réessayez.",
+                    words.tool
+                ),
+                (CacheLeft::Rebuilt, Some(words)) => format!(
+                    "Le navigateur {} a déjà refait ce cache : l'ancien n'est pas remis en place.",
+                    words.tool
+                ),
+                (CacheLeft::PartlyPurged, Some(words)) => format!(
+                    "{} Le reste ne peut plus être remis en place.",
+                    words.partly_deleted()
+                ),
+                _ => format!("Cache laissé : {}.", cache_left(left)),
+            };
+            Note::same(text).then(&stays)
         }
         RestoreResult::Failed(failure) => cause(failure).then(&stays),
         RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => missing(),
