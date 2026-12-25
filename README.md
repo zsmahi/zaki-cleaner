@@ -36,7 +36,7 @@ Pour les navigateurs, tout le cache de chaque profil, même récent :
 - **Ce qui est pris** : les dossiers `Cache` et `Code Cache`, c'est-à-dire des copies de pages, d'images et de scripts que le navigateur refait seul. Les sites sont plus lents à la première visite.
 - **Ce qui n'est jamais pris** : mots de passe, cookies, favoris, historique, sessions et données de site.
 - **Le navigateur doit être fermé**, même sans fenêtre visible. Sinon, son cache reste à sa place et Zaki le dit. Une version Beta ouverte compte aussi, car son programme a le même nom.
-- **Un cache ne revient que s'il est encore entier**, et en général avant de rouvrir le navigateur, qui le refait aussitôt. Si la remise s'arrête en route, la même commande la termine.
+- **Un cache ne revient que s'il est encore entier**, et en général avant de rouvrir le navigateur, qui le refait aussitôt. Si la remise s'arrête en route, la même commande la termine, sauf si le navigateur a déjà refait son cache.
 - **Pour trouver les profils**, Zaki lit le fichier `Local State` du navigateur. Il n'en garde que les noms de dossiers.
 - **Laissés** : les versions Beta, Dev et Canary, et un cache déplacé par un réglage ou une option de lancement.
 
