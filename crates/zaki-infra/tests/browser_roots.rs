@@ -5,11 +5,14 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use zaki_application::{
-    Environment, IssueKind, QuarantineRefused, ScanIssue, SkipReason, validate_quarantine_dir,
+    Environment, IssueKind, ItemResult, QuarantineRefused, ScanIssue, SkipReason, builtin_rules,
+    clean, prepare, quarantine_volume, scan, validate_quarantine_dir,
 };
-use zaki_domain::{ProfileName, RootVar};
+use zaki_domain::{Platform, ProfileName, RootVar, Rule};
+use zaki_infra::{FsQuarantine, StdFileSystem};
 
 mod support;
 use support::{TestEnvironment, link_dir};
@@ -534,6 +537,33 @@ fn unlisted_folder_with_a_cache_is_counted_and_left() {
     }
 }
 
+/// Un profil non listé atteint par un lien, ou dont le cache est un lien, est compté aussi.
+#[test]
+fn unlisted_link_is_counted_and_not_followed() {
+    let bench = bench();
+    let expected = bench.fill(RootVar::Chrome, "Default");
+    write_list(&bench, RootVar::Chrome, &["Default"]);
+    let place = list_folder(&bench, RootVar::Chrome);
+    let outside = bench.base.join("ailleurs");
+    fs::create_dir_all(outside.join("Cache")).unwrap();
+    link_dir(&outside, &place.join("Lien"));
+    fs::create_dir(place.join("Profile 2")).unwrap();
+    link_dir(&outside, &place.join("Profile 2").join("Cache"));
+    let left = vec![SkipReason::ProfilesUnlisted(2)];
+    assert_eq!(found(&bench, RootVar::Chrome), (expected, left));
+}
+
+#[test]
+fn endless_list_is_refused() {
+    let bench = bench();
+    bench.fill(RootVar::Chrome, "Default");
+    let names: Vec<String> = (0..1001).map(|n| format!("Profile {n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    write_list(&bench, RootVar::Chrome, &names);
+    let left = vec![SkipReason::ProfileList("trop longue".into())];
+    assert_eq!(found(&bench, RootVar::Chrome), (vec![], left));
+}
+
 /// La même clé deux fois, ou deux casses : chaque cache une seule fois.
 #[test]
 fn duplicated_profile_is_taken_once() {
@@ -569,4 +599,92 @@ fn no_personal_name_leaves() {
         let said = format!("{:?}", bench.env.roots(RootVar::Chrome));
         assert!(!said.contains("ecret"), "{said}");
     }
+}
+
+/// Les règles livrées des navigateurs, éprouvées partout.
+fn browser_rules() -> Vec<Rule> {
+    let mut rules = builtin_rules().unwrap();
+    rules.retain(|rule| rule.root.is_browser());
+    for rule in &mut rules {
+        rule.platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];
+    }
+    rules
+}
+
+/// Un profil avec, à côté de ses caches, ce qui ne doit jamais être pris.
+fn full_profile(bench: &Bench, browser: RootVar) -> Vec<PathBuf> {
+    let caches = bench.fill(browser, "Default");
+    let profile = caches[0].parent().unwrap();
+    for kept in [
+        "Cookies",
+        "Login Data",
+        "Bookmarks",
+        "History",
+        "Service Worker/x",
+    ] {
+        let path = profile.join(kept);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+    write_list(bench, browser, &["Default"]);
+    caches.iter().map(|cache| cache.join("index")).collect()
+}
+
+/// Chaque règle trouve les caches de son navigateur, quelle que soit leur date, et rien d'autre.
+#[test]
+fn each_browser_rule_finds_only_its_caches() {
+    let bench = bench();
+    let expected = BROWSERS.map(|browser| full_profile(&bench, browser));
+    // Datés d'une heure, puis de demain : pris aussi.
+    let hour = Duration::from_secs(3600);
+    for files in &expected {
+        for (file, date) in files
+            .iter()
+            .zip([bench.env.now() - hour, bench.env.now() + 24 * hour])
+        {
+            let file = fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(date).unwrap();
+        }
+    }
+    let rules = browser_rules();
+    assert_eq!(rules.len(), 5);
+    for rule in &rules {
+        let report = scan(std::slice::from_ref(rule), &bench.env, &StdFileSystem);
+        let mut found: Vec<_> = report.findings.iter().map(|f| f.path.clone()).collect();
+        let rank = BROWSERS.iter().position(|b| *b == rule.root).unwrap();
+        let mut wanted = expected[rank].clone();
+        found.sort();
+        wanted.sort();
+        assert_eq!(found, wanted, "{}", rule.id.0);
+        assert_eq!((report.issues, report.skipped), (vec![], vec![]));
+    }
+}
+
+/// Étape B du plan : trouver, sans rien déplacer. L'étape C remplacera cet essai.
+#[test]
+fn browser_cache_is_not_moved_yet() {
+    let bench = bench();
+    let files = full_profile(&bench, RootVar::Chrome);
+    let mut rules = browser_rules();
+    rules.retain(|rule| rule.root == RootVar::Chrome);
+    let report = scan(&rules, &bench.env, &StdFileSystem);
+    let volume = quarantine_volume(&bench.env, &FsQuarantine).unwrap();
+    let plan = prepare(&report, volume).unwrap().plan.unwrap();
+    assert_eq!(plan.entries().len(), files.len());
+    let now = bench.env.now();
+    let done = clean(
+        plan.approve(),
+        &rules,
+        &bench.env,
+        &FsQuarantine,
+        now,
+        &mut |_, _| {},
+    );
+    let items = done.unwrap().report.items;
+    assert_eq!(items.len(), files.len());
+    assert!(
+        items.iter().all(|(_, result)| *result != ItemResult::Done),
+        "{items:?}"
+    );
+    assert!(files.iter().all(|file| file.exists()));
 }

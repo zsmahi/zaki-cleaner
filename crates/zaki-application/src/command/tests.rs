@@ -316,6 +316,12 @@ fn empty_execution_is_left_alone() {
 #[test]
 fn refused_quarantine_is_never_locked() {
     struct Refusing(FakeEnv);
+    impl crate::Processes for Refusing {
+        fn names(&self) -> std::io::Result<Vec<String>> {
+            self.0.names()
+        }
+    }
+
     impl Environment for Refusing {
         fn platform(&self) -> zaki_domain::Platform {
             self.0.platform()

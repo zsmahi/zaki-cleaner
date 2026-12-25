@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use zaki_domain::{EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate};
 
 use crate::ports::{Environment, FileSystem, Visited};
+use crate::tools::tools_in_use;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IssueKind {
@@ -34,6 +35,10 @@ pub enum SkipReason {
     /// Un lien, une jonction ou un fichier dans la partie fixe du chemin.
     NotAFolder,
     Unreadable(String),
+    /// Navigateur ouvert : rien n'y est lu.
+    BrowserOpen,
+    /// Liste des processus illisible : le navigateur est peut-être ouvert.
+    ProcessesUnreadable,
     /// Liste des profils d'un navigateur inutilisable : ce qui ne va pas, sans son contenu.
     ProfileList(String),
     /// Profils que la liste range hors de l'emplacement fixe. Un nombre, jamais un nom.
@@ -147,7 +152,33 @@ fn scan_into(
     let platform = env.platform();
     for rule in rules.iter().filter(|r| r.platforms.contains(&platform)) {
         watch(rule, seen)?;
+        if let Some(reason) = maybe_open(rule, env) {
+            report.skipped.push(SkippedRule {
+                rule_id: rule.id.clone(),
+                path: None,
+                reason,
+            });
+            continue;
+        }
+        let before = (
+            report.findings.len(),
+            report.issues.len(),
+            report.skipped.len(),
+        );
         for root in env.roots(rule.root) {
+            // Ouvert depuis : plus rien n'y est lu, et la règle entière est écartée. Un seul
+            // profil trouvé avant ne dirait pas la taille du cache.
+            if let Some(reason) = maybe_open(rule, env) {
+                report.findings.truncate(before.0);
+                report.issues.truncate(before.1);
+                report.skipped.truncate(before.2);
+                report.skipped.push(SkippedRule {
+                    rule_id: rule.id.clone(),
+                    path: None,
+                    reason,
+                });
+                break;
+            }
             let root = match root {
                 Ok(root) => root,
                 Err(ScanIssue {
@@ -166,7 +197,17 @@ fn scan_into(
                     continue;
                 }
             };
-            if !env.accepts(rule.root, &root) {
+            let accepted = env.accepts(rule.root, &root);
+            // Un cache de profil peut disparaître pendant l'analyse : les autres continuent.
+            if !accepted && rule.root.is_browser() {
+                report.skipped.push(SkippedRule {
+                    rule_id: rule.id.clone(),
+                    path: Some(root),
+                    reason: SkipReason::Unreadable("changé pendant l'analyse".into()),
+                });
+                continue;
+            }
+            if !accepted {
                 report.issues.push(ScanIssue {
                     path: Some(root),
                     kind: IssueKind::RootNotAllowed,
@@ -215,6 +256,22 @@ fn scan_into(
     // Ordre (path, kind) : indépendant de l'ordre du parcours.
     report.issues.sort();
     ControlFlow::Continue(())
+}
+
+/// Pourquoi ne rien lire d'un navigateur. Le doute vaut « ouvert » : une liste de processus
+/// illisible, ou une règle qui n'en nomme aucun.
+fn maybe_open(rule: &Rule, env: &dyn Environment) -> Option<SkipReason> {
+    if !rule.root.is_browser() {
+        return None;
+    }
+    if rule.used_by.is_empty() {
+        return Some(SkipReason::ProcessesUnreadable);
+    }
+    let open = tools_in_use([rule], env).remove(&rule.id)?;
+    Some(match open {
+        Some(_) => SkipReason::BrowserOpen,
+        None => SkipReason::ProcessesUnreadable,
+    })
 }
 
 fn sort_key(f: &Finding) -> impl Ord + '_ {
@@ -274,6 +331,12 @@ mod tests {
         allowed: Vec<PathBuf>,
         protected_exact: Vec<PathBuf>,
         unresolved: bool,
+    }
+
+    impl crate::Processes for FakeEnv {
+        fn names(&self) -> std::io::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
     }
 
     impl Environment for FakeEnv {
@@ -429,6 +492,12 @@ mod tests {
     #[test]
     fn each_root_of_a_rule_stands_alone() {
         struct Several(FakeEnv);
+        impl crate::Processes for Several {
+            fn names(&self) -> std::io::Result<Vec<String>> {
+                self.0.names()
+            }
+        }
+
         impl Environment for Several {
             fn platform(&self) -> Platform {
                 self.0.platform()
@@ -476,6 +545,149 @@ mod tests {
             .map(|s| (&s.path, &s.reason))
             .collect();
         assert_eq!(skipped, [(&Some(abs("/lien")), &SkipReason::NotAFolder)]);
+    }
+
+    /// Ouvert pendant l'analyse : les profils suivants ne sont pas lus, et ce qui était trouvé
+    /// est abandonné. Un cache disparu, lui, n'écarte que lui-même.
+    #[test]
+    fn browser_opened_or_changed_during_the_scan() {
+        struct Changing {
+            env: FakeEnv,
+            /// Relevés des processus avant l'ouverture.
+            closed_for: Cell<usize>,
+        }
+        impl crate::Processes for Changing {
+            fn names(&self) -> std::io::Result<Vec<String>> {
+                let left = self.closed_for.get();
+                self.closed_for.set(left.saturating_sub(1));
+                Ok(if left == 0 {
+                    vec!["chrome.exe".into()]
+                } else {
+                    vec![]
+                })
+            }
+        }
+        impl Environment for Changing {
+            fn platform(&self) -> Platform {
+                self.env.platform()
+            }
+            fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+                self.env.resolve(var)
+            }
+            fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+                self.env.allowed_roots(var)
+            }
+            fn roots(&self, _: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+                ["/a", "/disparu", "/b"].map(|root| Ok(abs(root))).into()
+            }
+            fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+                self.env.reserved(var)
+            }
+            fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+                self.env.protected_paths()
+            }
+            fn now(&self) -> SystemTime {
+                self.env.now()
+            }
+            fn quarantine_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.env.quarantine_dir()
+            }
+            fn home_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.env.home_dir()
+            }
+        }
+        let mut browser = rule(Platform::Linux);
+        browser.root = RootVar::Chrome;
+        browser.used_by = vec!["chrome.exe".into()];
+        // Un relevé avant la liste des profils, puis un avant chacun des trois dossiers.
+        for (closed_for, walked) in [(1, 0), (2, 1), (3, 1), (4, 2)] {
+            let fs = FakeFs {
+                entries: vec![Ok(file("/a/x", 30, 1, Some(1)))],
+                ..FakeFs::default()
+            };
+            let env = Changing {
+                env: env("/a", &["/a", "/b"]),
+                closed_for: Cell::new(closed_for),
+            };
+            let report = scan(std::slice::from_ref(&browser), &env, &fs);
+            assert_eq!(fs.calls.get(), walked, "{closed_for}");
+            assert!(!report.has_refused_root());
+            let left: Vec<_> = report.skipped.iter().map(|s| &s.reason).collect();
+            if closed_for < 4 {
+                assert_eq!(report.findings, vec![]);
+                assert_eq!(left, [&SkipReason::BrowserOpen]);
+            } else {
+                assert_eq!(report.findings.len(), 2);
+                assert!(matches!(left[..], [SkipReason::Unreadable(_)]), "{left:?}");
+            }
+        }
+    }
+
+    /// Navigateur ouvert, processus illisibles, ou règle qui n'en nomme aucun : ni sa liste de
+    /// profils ni ses dossiers ne sont demandés. Les autres règles continuent.
+    #[test]
+    fn open_browser_is_left_before_anything_is_read() {
+        struct Watched(FakeEnv, Option<Vec<String>>);
+        impl crate::Processes for Watched {
+            fn names(&self) -> std::io::Result<Vec<String>> {
+                self.1.clone().ok_or(std::io::ErrorKind::Other.into())
+            }
+        }
+        impl Environment for Watched {
+            fn platform(&self) -> Platform {
+                self.0.platform()
+            }
+            fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue> {
+                assert!(!var.is_browser(), "lu : {var:?}");
+                self.0.resolve(var)
+            }
+            fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+                assert!(!var.is_browser(), "lu : {var:?}");
+                self.0.allowed_roots(var)
+            }
+            fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
+                self.allowed_roots(var)
+            }
+            fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
+                self.0.protected_paths()
+            }
+            fn now(&self) -> SystemTime {
+                self.0.now()
+            }
+            fn quarantine_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.0.quarantine_dir()
+            }
+            fn home_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+                self.0.home_dir()
+            }
+        }
+        let open = || Some(vec!["explorer.exe".into(), "CHROME.EXE".into()]);
+        let cases = [
+            (open(), vec!["chrome.exe"], SkipReason::BrowserOpen),
+            (None, vec!["chrome.exe"], SkipReason::ProcessesUnreadable),
+            (open(), vec![], SkipReason::ProcessesUnreadable),
+        ];
+        for (processes, programs, expected) in cases {
+            let mut browser = rule(Platform::Linux);
+            browser.id = RuleId("chrome.cache".into());
+            browser.root = RootVar::Chrome;
+            browser.min_age = Duration::ZERO;
+            browser.used_by = programs.into_iter().map(String::from).collect();
+            let fs = FakeFs {
+                entries: vec![Ok(file("/tmp/a", 30, 1, Some(1)))],
+                ..FakeFs::default()
+            };
+            let env = Watched(env("/tmp", &["/tmp"]), processes);
+            let report = scan(&[browser, rule(Platform::Linux)], &env, &fs);
+            let left: Vec<_> = report
+                .skipped
+                .iter()
+                .map(|s| (&s.path, &s.reason))
+                .collect();
+            assert_eq!(left, [(&None, &expected)]);
+            assert_eq!((report.findings.len(), fs.calls.get()), (1, 1));
+            assert!(!report.has_refused_root());
+        }
     }
 
     #[test]

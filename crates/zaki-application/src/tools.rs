@@ -1,5 +1,6 @@
-//! Programmes ouverts qui se servent peut-être d'un cache. Jamais un refus : rien ne dit
-//! qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié.
+//! Programmes ouverts qui se servent peut-être d'un cache. Jamais un refus ici : rien ne dit
+//! qu'un `node.exe` est npm, et chaque fichier est de toute façon revérifié. Un navigateur
+//! ouvert, lui, est écarté par `scan` (ADR 0010).
 
 use std::collections::BTreeMap;
 
@@ -14,7 +15,7 @@ pub type ToolsInUse<'a> = BTreeMap<&'a RuleId, Option<Vec<(&'a str, usize)>>>;
 /// Rien n'est lu si aucune des règles ne nomme de programme.
 pub fn tools_in_use<'a>(
     rules: impl IntoIterator<Item = &'a Rule>,
-    processes: &impl Processes,
+    processes: &(impl Processes + ?Sized),
 ) -> ToolsInUse<'a> {
     let mut concerned = rules
         .into_iter()

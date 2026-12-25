@@ -11,9 +11,9 @@ use zaki_application::text::{
     Tally, browser_reason, display_path, issue_label, screen_size, unavailable, visible,
 };
 use zaki_application::{
-    Environment, ExecutionRefused, FileSystem, IssueKind, Processes, Progress,
-    QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
-    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
+    Environment, ExecutionRefused, FileSystem, IssueKind, Progress, QuarantineUnavailable,
+    Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list, prepare, prepare_purge,
+    quarantine_volume, restore, rules_for, scan_while, tools_in_use,
 };
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
@@ -90,7 +90,7 @@ pub struct Desk<E, F>(pub E, pub F);
 
 impl<E, F> Engine for Desk<E, F>
 where
-    E: Environment + Processes + Send + Sync,
+    E: Environment + Send + Sync,
     F: FileSystem + Send + Sync,
 {
     fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>> {
@@ -255,7 +255,7 @@ fn disk_name(path: &Path) -> String {
     }
 }
 
-impl<E: Environment + Processes + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
+impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
     fn alerts(&self, reconciled: &[Reconciled]) -> Vec<String> {
         let dir = self.0.quarantine_dir().unwrap_or_default();
         alerts(reconciled, &dir)
@@ -293,12 +293,21 @@ impl<E: Environment + Processes + Send + Sync, F: FileSystem + Send + Sync> Desk
         let rows: Vec<Value> = rules
             .iter()
             .filter_map(|rule| {
-                let skipped = report.skipped.iter().find(|s| s.rule_id == rule.id);
-                match (tallies.get(&rule.id.0), skipped) {
-                    (Some(tally), _) => Some(offered(rule, tally, &running)),
-                    (None, Some(skipped)) => left_alone(rule, &skipped.reason),
-                    (None, None) => None,
+                // Tout ce qui est laissé se dit, chaque phrase une fois.
+                let mut left: Vec<String> = Vec::new();
+                for skipped in report.skipped.iter().filter(|s| s.rule_id == rule.id) {
+                    left.extend(left_text(rule, &skipped.reason).filter(|t| !left.contains(t)));
                 }
+                let Some(tally) = tallies.get(&rule.id.0) else {
+                    return left_alone(rule, &left);
+                };
+                let mut row = offered(rule, tally, &running);
+                // Un profil laissé ne cache pas les autres.
+                if !left.is_empty() {
+                    left.splice(0..0, row["alert"].as_str().map(String::from));
+                    row["alert"] = left.join(" ").into();
+                }
+                Some(row)
             })
             .collect();
         let view = json!({
@@ -417,11 +426,33 @@ fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse) -> Value {
 }
 
 /// Une ligne qui ne se coche pas. Un outil absent n'en a pas.
-fn left_alone(rule: &Rule, reason: &SkipReason) -> Option<Value> {
-    let alert = match reason {
+fn left_alone(rule: &Rule, left: &[String]) -> Option<Value> {
+    if left.is_empty() {
+        return None;
+    }
+    let (name, alert) = (words_of(rule).name, left.join(" "));
+    Some(json!({ "rule": rule.id.0, "name": name, "alert": alert, "available": false }))
+}
+
+/// Ce qui est laissé, et quoi faire. `None` : un dossier absent ne se dit pas.
+fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
+    Some(match reason {
         SkipReason::Absent => return None,
+        SkipReason::BrowserOpen => format!(
+            "{} est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous \
+             le demande, puis cliquez sur « Analyser à nouveau ».",
+            words_of(rule).tool
+        ),
         SkipReason::Moved { variable } => {
             format!("Rangé ailleurs par le réglage {variable} : laissé tel quel.")
+        }
+        // Un navigateur a plusieurs dossiers : la phrase ne vaut que pour l'un d'eux.
+        SkipReason::NotAFolder if rule.root.is_browser() => {
+            "Un de ses dossiers est un lien ou un fichier : laissé tel quel.".to_owned()
+        }
+        SkipReason::Unreadable(error) if rule.root.is_browser() => {
+            let error = visible(error);
+            format!("Un de ses dossiers est illisible, laissé tel quel : {error}.")
         }
         SkipReason::NotAFolder => {
             "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()
@@ -429,10 +460,11 @@ fn left_alone(rule: &Rule, reason: &SkipReason) -> Option<Value> {
         SkipReason::Unreadable(error) => {
             format!("Dossier illisible, laissé tel quel : {}", visible(error))
         }
+        SkipReason::ProfilesElsewhere(_) | SkipReason::ProfilesUnlisted(_) => {
+            format!("{}.", browser_reason(reason))
+        }
         browser => format!("Laissé tel quel : {}.", browser_reason(browser)),
-    };
-    let words = words_of(rule);
-    Some(json!({ "rule": rule.id.0, "name": words.name, "alert": alert, "available": false }))
+    })
 }
 
 fn words_of(rule: &Rule) -> Words {

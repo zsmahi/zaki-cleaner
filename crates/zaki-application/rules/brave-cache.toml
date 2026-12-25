@@ -1,0 +1,13 @@
+# Dossiers : `Cache` et `Code Cache` de chaque profil, sous <Local>\BraveSoftware\Brave-Browser\User Data.
+# Source : essai avec le vrai Brave sur le runner Windows, 24 décembre 2026 (plan v0.4, tâche 3).
+# Reconstruction : Brave redémarre sans son cache et le refait (même essai).
+schema_version = 3
+id = "brave.cache"
+version = 1
+platforms = ["windows"]
+root = "brave"
+whole_cache = true
+risk = "low"
+action = "quarantine"
+explanation = "Copies de pages, d'images et de scripts gardées par Brave pour aller plus vite, dans chaque profil. Tout le cache est pris, même récent : les sites seront plus lents à la première visite. Mots de passe, favoris, historique et sites connectés ne changent pas."
+skip_if_open = ["brave.exe"]

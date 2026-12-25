@@ -24,7 +24,7 @@ use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, repor
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
 pub fn run(
     names: &[String],
-    env: &(impl Environment + Processes),
+    env: &impl Environment,
     fs: &impl FileSystem,
     quarantine: &impl Quarantine,
     input: &mut dyn BufRead,
@@ -86,7 +86,7 @@ fn skipped_text(skipped: &[SkippedRule]) -> String {
 pub fn confirm_and_clean(
     prepared: Prepared,
     rules: &[Rule],
-    env: &(impl Environment + Processes),
+    env: &impl Environment,
     quarantine: &impl Quarantine,
     scanned_at: SystemTime,
     input: &mut dyn BufRead,
@@ -198,11 +198,7 @@ fn every_file(
 }
 
 /// Le plan résumé par règle, puis la question. `liste` donne chaque fichier.
-fn summary(
-    shown: &BTreeMap<&RuleId, Tally>,
-    rules: &[Rule],
-    env: &(impl Environment + Processes),
-) -> String {
+fn summary(shown: &BTreeMap<&RuleId, Tally>, rules: &[Rule], env: &impl Environment) -> String {
     let mut text = String::from("À mettre en quarantaine :\n");
     let warnings = warnings(shown, rules, env);
     let mut total = Tally::default();

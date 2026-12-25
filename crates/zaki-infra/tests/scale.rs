@@ -86,6 +86,12 @@ struct MeteredEnvironment {
     roots: Meter,
 }
 
+impl zaki_application::Processes for MeteredEnvironment {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        self.inner.names()
+    }
+}
+
 impl Environment for MeteredEnvironment {
     fn platform(&self) -> Platform {
         self.inner.platform()

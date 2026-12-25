@@ -11,6 +11,11 @@ pub struct Words {
     pub phrase: &'static str,
 }
 
+/// Commune aux navigateurs (design.md, « Ce que dit l'interface »).
+const BROWSER: &str = "Copies de pages et d'images gardées pour aller plus vite. Vos mots de \
+    passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus \
+    lents à la première visite.";
+
 /// `None` : règle sans texte ; un test l'interdit pour les règles intégrées.
 pub fn words(rule: &RuleId) -> Option<Words> {
     let (name, tool, phrase) = match rule.0.as_str() {
@@ -35,6 +40,11 @@ pub fn words(rule: &RuleId) -> Option<Words> {
             "VS Code",
             "VS Code les retélécharge au besoin, avec Internet. Celles installées restent.",
         ),
+        "chrome.cache" => ("Cache de Chrome", "Chrome", BROWSER),
+        "edge.cache" => ("Cache d'Edge", "Edge", BROWSER),
+        "brave.cache" => ("Cache de Brave", "Brave", BROWSER),
+        "opera.cache" => ("Cache d'Opera", "Opera", BROWSER),
+        "vivaldi.cache" => ("Cache de Vivaldi", "Vivaldi", BROWSER),
         _ => return None,
     };
     Some(Words { name, tool, phrase })

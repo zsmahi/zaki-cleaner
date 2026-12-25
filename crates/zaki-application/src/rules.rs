@@ -5,14 +5,20 @@ use std::time::Duration;
 use serde::Deserialize;
 use zaki_domain::{Platform, ProposedAction, RiskLevel, RootVar, Rule, RuleId};
 
-/// Schéma 2 : `used_by` obligatoire. Schéma 1 : ce champ n'existe pas.
-const SCHEMA_VERSIONS: [u32; 2] = [1, 2];
-const BUILTIN: [&str; 5] = [
+/// Schéma 1 : un âge minimal. Schéma 2 : `used_by` en plus, obligatoire. Schéma 3 : tout le
+/// cache d'un navigateur fermé, sans âge ; seulement pour une racine de navigateur (ADR 0010).
+const SCHEMA_VERSIONS: [u32; 3] = [1, 2, 3];
+const BUILTIN: [&str; 10] = [
     include_str!("../rules/temp-user.toml"),
     include_str!("../rules/npm-cache.toml"),
     include_str!("../rules/nuget-http.toml"),
     include_str!("../rules/vscode-vsix.toml"),
     include_str!("../rules/pip-http.toml"),
+    include_str!("../rules/chrome-cache.toml"),
+    include_str!("../rules/edge-cache.toml"),
+    include_str!("../rules/brave-cache.toml"),
+    include_str!("../rules/opera-cache.toml"),
+    include_str!("../rules/vivaldi-cache.toml"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,37 +61,70 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
             return Err(RuleError::EmptyField(name));
         }
     }
-    if dto.min_age_days == 0 {
-        return Err(RuleError::ZeroMinAge);
-    }
     let platforms: Vec<Platform> = dto.platforms.into_iter().map(Into::into).collect();
     if (1..platforms.len()).any(|i| platforms[..i].contains(&platforms[i])) {
         return Err(RuleError::DuplicatePlatform);
     }
-    let used_by = match (dto.schema_version, dto.used_by) {
-        (1, None) => Vec::new(),
-        (1, Some(_)) => {
-            return Err(RuleError::Syntax(
-                "« used_by » demande « schema_version = 2 »".into(),
+    let root: RootVar = dto.root.into();
+    if root.is_browser() != (dto.schema_version == 3) {
+        return Err(refused(
+            "le schéma 3 et une racine de navigateur vont toujours ensemble",
+        ));
+    }
+    let (min_age_days, used_by) = if dto.schema_version == 3 {
+        if dto.min_age_days.is_some() || dto.used_by.is_some() {
+            return Err(refused(
+                "« min_age_days » et « used_by » n'existent pas au schéma 3",
             ));
         }
-        (_, None) => return Err(RuleError::MissingUsedBy),
-        (_, Some(names)) if names.is_empty() || names.iter().any(|n| n.trim().is_empty()) => {
-            return Err(RuleError::EmptyField("used_by"));
+        if dto.whole_cache != Some(true) {
+            return Err(refused("le schéma 3 demande « whole_cache = true »"));
         }
-        (_, Some(names)) => names,
+        let names = dto.skip_if_open;
+        let names = names.ok_or_else(|| refused("« skip_if_open » manque"))?;
+        (0, programs("skip_if_open", names)?)
+    } else {
+        if dto.whole_cache.is_some() || dto.skip_if_open.is_some() {
+            return Err(refused(
+                "« whole_cache » et « skip_if_open » demandent « schema_version = 3 »",
+            ));
+        }
+        let age = dto.min_age_days;
+        let age = age.ok_or_else(|| refused("« min_age_days » manque"))?;
+        if age == 0 {
+            return Err(RuleError::ZeroMinAge);
+        }
+        let used_by = match (dto.schema_version, dto.used_by) {
+            (1, None) => Vec::new(),
+            (1, Some(_)) => return Err(refused("« used_by » demande « schema_version = 2 »")),
+            (_, None) => return Err(RuleError::MissingUsedBy),
+            (_, Some(names)) => programs("used_by", names)?,
+        };
+        (age, used_by)
     };
     Ok(Rule {
         id: RuleId(dto.id),
         version: dto.version,
         platforms,
-        root: dto.root.into(),
-        min_age: Duration::from_secs(u64::from(dto.min_age_days) * 24 * 60 * 60),
+        root,
+        min_age: Duration::from_secs(u64::from(min_age_days) * 24 * 60 * 60),
         risk: dto.risk.into(),
         action: dto.action.into(),
         explanation: dto.explanation,
         used_by,
     })
+}
+
+/// Au moins un nom, aucun vide.
+fn programs(field: &'static str, names: Vec<String>) -> Result<Vec<String>, RuleError> {
+    if names.is_empty() || names.iter().any(|name| name.trim().is_empty()) {
+        return Err(RuleError::EmptyField(field));
+    }
+    Ok(names)
+}
+
+fn refused(why: &str) -> RuleError {
+    RuleError::Syntax(why.into())
 }
 
 fn syntax(error: toml::de::Error) -> RuleError {
@@ -107,11 +146,13 @@ struct RuleDto {
     version: u32,
     platforms: Vec<PlatformDto>,
     root: RootDto,
-    min_age_days: u32,
+    min_age_days: Option<u32>,
     risk: RiskDto,
     action: ActionDto,
     explanation: String,
     used_by: Option<Vec<String>>,
+    whole_cache: Option<bool>,
+    skip_if_open: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -130,6 +171,11 @@ enum RootDto {
     NugetHttp,
     VscodeVsix,
     PipHttp,
+    Chrome,
+    Edge,
+    Brave,
+    Opera,
+    Vivaldi,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +211,11 @@ impl From<RootDto> for RootVar {
             RootDto::NugetHttp => Self::NugetHttp,
             RootDto::VscodeVsix => Self::VscodeVsix,
             RootDto::PipHttp => Self::PipHttp,
+            RootDto::Chrome => Self::Chrome,
+            RootDto::Edge => Self::Edge,
+            RootDto::Brave => Self::Brave,
+            RootDto::Opera => Self::Opera,
+            RootDto::Vivaldi => Self::Vivaldi,
         }
     }
 }
@@ -221,10 +272,10 @@ mod tests {
 
     #[test]
     fn rejects_future_schema() {
-        let src = VALID.replace("schema_version = 1", "schema_version = 3");
+        let src = VALID.replace("schema_version = 1", "schema_version = 4");
         assert!(matches!(
             parse_rule(&src),
-            Err(RuleError::UnsupportedSchema(3))
+            Err(RuleError::UnsupportedSchema(4))
         ));
     }
 
@@ -238,7 +289,7 @@ mod tests {
     #[test]
     fn cache_rules_are_low_risk_quarantine_windows_only() {
         let rules = builtin_rules().unwrap();
-        assert_eq!(rules.len(), 1 + CACHES.len());
+        assert_eq!(rules.len(), 1 + CACHES.len() + BROWSERS.len());
         for (id, root) in CACHES {
             let rule = rules.iter().find(|rule| rule.id.0 == id).unwrap();
             assert_eq!(rule.root, root);
@@ -280,7 +331,7 @@ mod tests {
         };
         assert_eq!(ids(Platform::Linux), ["temp.user"]);
         assert_eq!(ids(Platform::MacOs), ["temp.user"]);
-        assert_eq!(ids(Platform::Windows).len(), 5);
+        assert_eq!(ids(Platform::Windows).len(), 10);
     }
 
     /// Processus du plan (section 3).
@@ -306,6 +357,72 @@ mod tests {
             used_by("pip.http"),
             ["pip.exe", "python.exe", "pythonw.exe", "py.exe"]
         );
+    }
+
+    const BROWSERS: [(&str, RootVar, &str); 5] = [
+        ("chrome.cache", RootVar::Chrome, "chrome.exe"),
+        ("edge.cache", RootVar::Edge, "msedge.exe"),
+        ("brave.cache", RootVar::Brave, "brave.exe"),
+        ("opera.cache", RootVar::Opera, "opera.exe"),
+        ("vivaldi.cache", RootVar::Vivaldi, "vivaldi.exe"),
+    ];
+
+    /// Processus relevés avec les vrais navigateurs (plan v0.4, tâche 3).
+    #[test]
+    fn browser_rules_take_the_whole_cache_of_a_closed_browser() {
+        let rules = builtin_rules().unwrap();
+        assert_eq!(rules.iter().filter(|r| r.root.is_browser()).count(), 5);
+        for (id, root, program) in BROWSERS {
+            let rule = rules.iter().find(|rule| rule.id.0 == id).unwrap();
+            assert_eq!((rule.root, rule.min_age), (root, Duration::ZERO));
+            assert_eq!(rule.used_by, [program]);
+            assert_eq!(rule.platforms, [Platform::Windows]);
+            assert_eq!(rule.risk, RiskLevel::Low);
+            assert_eq!(rule.action, ProposedAction::Quarantine);
+            assert!(rule.explanation.contains("plus lents"), "{id}");
+        }
+    }
+
+    /// « Tout le cache » ne peut être donné à aucune autre racine, ni un navigateur pris avec
+    /// un âge ou un simple avertissement.
+    #[test]
+    fn schema_3_is_only_for_browsers() {
+        let chrome = BUILTIN[5];
+        assert!(chrome.contains("chrome.cache") && parse_rule(chrome).is_ok());
+        let refused = |source: &str| {
+            let parsed = parse_rule(source);
+            assert!(matches!(parsed, Err(RuleError::Syntax(_))), "{source}");
+        };
+        for root in [
+            "user_temp",
+            "npm_cache",
+            "nuget_http",
+            "vscode_vsix",
+            "pip_http",
+        ] {
+            refused(&chrome.replace("root = \"chrome\"", &format!("root = \"{root}\"")));
+        }
+        for old in &BUILTIN[..5] {
+            let line = old
+                .lines()
+                .find(|line| line.starts_with("root = "))
+                .unwrap();
+            refused(&old.replace(line, "root = \"chrome\""));
+            refused(&format!("{old}\nwhole_cache = true"));
+            refused(&format!("{old}\nskip_if_open = [\"a.exe\"]"));
+        }
+        refused(&chrome.replace("whole_cache = true\n", ""));
+        refused(&chrome.replace("whole_cache = true", "whole_cache = false"));
+        refused(&chrome.replace("skip_if_open", "used_by"));
+        refused(&format!("{chrome}\nmin_age_days = 7"));
+        refused(&format!("{chrome}\nused_by = [\"a.exe\"]"));
+        refused(&chrome.replace("skip_if_open = [\"chrome.exe\"]", ""));
+        for empty in ["[]", "[\" \"]"] {
+            assert_eq!(
+                parse_rule(&chrome.replace("[\"chrome.exe\"]", empty)),
+                Err(RuleError::EmptyField("skip_if_open"))
+            );
+        }
     }
 
     #[test]
@@ -342,11 +459,11 @@ mod tests {
     fn reports_future_schema_before_its_new_fields() {
         let src = format!(
             "{}\nnew_field = 1",
-            VALID.replace("schema_version = 1", "schema_version = 3")
+            VALID.replace("schema_version = 1", "schema_version = 4")
         );
         assert!(matches!(
             parse_rule(&src),
-            Err(RuleError::UnsupportedSchema(3))
+            Err(RuleError::UnsupportedSchema(4))
         ));
     }
 

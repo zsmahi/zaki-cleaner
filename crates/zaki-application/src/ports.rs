@@ -50,7 +50,8 @@ pub trait FileSystem {
     }
 }
 
-pub trait Environment {
+/// Les processus en font partie : l'analyse écarte un navigateur ouvert avant de rien y lire.
+pub trait Environment: Processes {
     fn platform(&self) -> Platform;
     /// Chemin canonique de la racine.
     fn resolve(&self, var: RootVar) -> Result<PathBuf, ScanIssue>;

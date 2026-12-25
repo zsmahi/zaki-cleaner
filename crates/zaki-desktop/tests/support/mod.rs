@@ -8,7 +8,7 @@ use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
 use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use zaki_application::{Environment, FileSystem, Processes};
+use zaki_application::{Environment, FileSystem};
 use zaki_desktop::Desk;
 use zaki_infra::StdFileSystem;
 
@@ -30,7 +30,7 @@ pub fn open(notice: Option<&str>) -> Bench {
 
 pub fn open_with<E, F>(data: tempfile::TempDir, engine: Desk<E, F>, notice: Option<&str>) -> Bench
 where
-    E: Environment + Processes + Send + Sync + 'static,
+    E: Environment + Send + Sync + 'static,
     F: FileSystem + Send + Sync + 'static,
 {
     let app = zaki_desktop::build(mock_builder(), engine, notice).unwrap();

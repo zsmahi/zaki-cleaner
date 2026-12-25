@@ -570,13 +570,17 @@ fn root_turned_into_junction_after_scan_moves_nothing() {
     }
 }
 
-/// Les règles livrées, chacune seule : son dossier et rien d'autre.
+/// Les règles livrées, chacune seule : son dossier et rien d'autre. Celles des navigateurs
+/// ont leur essai, dans `browser_roots`.
 #[test]
 fn each_rule_finds_only_its_root() {
     let bench = bench();
     write(&bench.env.root.join("a.tmp"));
     let files = CACHES.map(|(var, ..)| (var, bench.fill(var).1));
-    for mut rule in builtin_rules().unwrap() {
+    let mut rules = builtin_rules().unwrap();
+    rules.retain(|rule| !rule.root.is_browser());
+    assert_eq!(rules.len(), 5);
+    for mut rule in rules {
         // Livrées pour Windows ; éprouvées partout.
         rule.platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];
         let expected = files

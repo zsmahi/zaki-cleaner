@@ -11,7 +11,11 @@ pub enum EvaluationIssue {
 
 impl Rule {
     /// La date `latest` est-elle trop récente pour la règle ? Une date future est une erreur.
+    /// Sans âge minimal, tout le dossier est pris : aucune date ne compte, même future.
     pub fn too_recent(&self, latest: SystemTime, now: SystemTime) -> Result<bool, EvaluationIssue> {
+        if self.min_age.is_zero() {
+            return Ok(false);
+        }
         now.duration_since(latest)
             .map(|age| age < self.min_age)
             .map_err(|_| EvaluationIssue::FutureTimestamp)
@@ -67,6 +71,16 @@ mod tests {
             now() - offset
         } else {
             now() + offset
+        }
+    }
+
+    /// Un cache entier : le laisser à moitié serait pire que de prendre un fichier daté de demain.
+    #[test]
+    fn rule_without_age_takes_every_date() {
+        let mut whole = rule();
+        whole.min_age = Duration::ZERO;
+        for days in [-400, -1, 0, 1, 400] {
+            assert_eq!(whole.too_recent(days_ago(days), now()), Ok(false), "{days}");
         }
     }
 

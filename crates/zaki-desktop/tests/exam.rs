@@ -380,3 +380,51 @@ fn problem_with_the_set_aside_is_reported() {
         assert_ne!(exam["aside"], Value::Null);
     }
 }
+
+/// Un navigateur ouvert ne se coche pas ; fermé, un profil laissé est dit à côté de la taille.
+#[cfg(windows)]
+#[test]
+fn open_browser_is_unavailable_and_left_profile_is_said() {
+    let exam = |open: bool, cache: bool| {
+        let data = tempfile::tempdir().unwrap();
+        let mut env = world::create(data.path(), 1024).unwrap();
+        let place = env
+            .caches
+            .local
+            .as_ref()
+            .unwrap()
+            .join(r"Google\Chrome\User Data");
+        std::fs::create_dir_all(place.join(r"Default\Cache")).unwrap();
+        std::fs::write(place.join(r"Default\Cache\index"), b"x").unwrap();
+        std::fs::create_dir_all(place.join(r"Oublié\Cache")).unwrap();
+        if !cache {
+            std::fs::remove_dir_all(place.join("Default")).unwrap();
+        }
+        let list = r#"{"profile":{"info_cache":{"Default":{},"../x":{}}}}"#;
+        std::fs::write(place.join("Local State"), list).unwrap();
+        if open {
+            env.processes.push("chrome.exe".into());
+        }
+        let bench = support::open_with(data, Desk(env, StdFileSystem), None);
+        row(&bench.call("analyse", json!({})).unwrap(), "chrome.cache").clone()
+    };
+    let open = exam(true, true);
+    assert_eq!(
+        (&open["available"], &open["size"]),
+        (&json!(false), &Value::Null)
+    );
+    let alert = open["alert"].as_str().unwrap();
+    assert!(
+        alert.starts_with("Chrome est ouvert, peut-être sans fenêtre visible."),
+        "{alert}"
+    );
+    let closed = exam(false, true);
+    assert_eq!(closed["available"], true);
+    let both = "1 profil rangé ailleurs, laissé tel quel. 1 dossier absent de la liste des \
+                profils, avec un cache ou un lien, laissé tel quel.";
+    assert_eq!(closed["alert"], both);
+    // Rien à proposer : les deux raisons sont dites quand même.
+    let nothing = exam(false, false);
+    assert_eq!(nothing["available"], false);
+    assert_eq!(nothing["alert"], both);
+}

@@ -244,6 +244,10 @@ pub fn browser_reason(reason: &SkipReason) -> String {
         n => format!("{n} {many}"),
     };
     match reason {
+        SkipReason::BrowserOpen => "navigateur ouvert, peut-être sans fenêtre visible".into(),
+        SkipReason::ProcessesUnreadable => {
+            "impossible de savoir si le navigateur est ouvert".into()
+        }
         SkipReason::ProfileList(why) => format!("liste des profils {}", visible(why)),
         SkipReason::ProfilesElsewhere(n) => several(
             *n,
@@ -252,8 +256,8 @@ pub fn browser_reason(reason: &SkipReason) -> String {
         ),
         SkipReason::ProfilesUnlisted(n) => several(
             *n,
-            "dossier avec un cache, absent de la liste des profils, laissé tel quel",
-            "dossiers avec un cache, absents de la liste des profils, laissés tels quels",
+            "dossier absent de la liste des profils, avec un cache ou un lien, laissé tel quel",
+            "dossiers absents de la liste des profils, avec un cache ou un lien, laissés tels quels",
         ),
         // Dites par l'appelant, avec le dossier.
         SkipReason::Absent

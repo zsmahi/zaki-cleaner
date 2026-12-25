@@ -67,6 +67,12 @@ pub(crate) struct FakeEnv {
     pub(crate) now: SystemTime,
 }
 
+impl crate::Processes for FakeEnv {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+}
+
 impl Environment for FakeEnv {
     fn platform(&self) -> Platform {
         Platform::Linux

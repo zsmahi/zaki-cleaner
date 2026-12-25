@@ -610,6 +610,12 @@ impl RootsEnv {
     }
 }
 
+impl crate::Processes for RootsEnv {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+}
+
 impl Environment for RootsEnv {
     fn platform(&self) -> Platform {
         Platform::Windows
@@ -744,11 +750,12 @@ fn noted_rule_never_changes_what_is_accepted() {
     assert!(accepted > 1000 && gone > 1000 && refused > 1000);
 }
 
-/// La racine de la règle notée est la seule lue quand elle convient.
+/// La racine de la règle notée est la seule lue quand elle convient. Un navigateur n'a pas de
+/// racine unique : rien n'y est encore remis en place.
 #[test]
 fn root_of_the_noted_rule_is_tried_first() {
     let rules = crate::builtin_rules().unwrap();
-    for rule in &rules {
+    for rule in rules.iter().filter(|rule| !rule.root.is_browser()) {
         let rank = RootVar::ALL.iter().position(|v| *v == rule.root).unwrap();
         let env = RootsEnv {
             states: [RootState::Accepted; 5],

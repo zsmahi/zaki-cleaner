@@ -94,6 +94,12 @@ mod tests {
         absent_cache: Option<PathBuf>,
     }
 
+    impl crate::Processes for FakeEnv {
+        fn names(&self) -> std::io::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+
     impl Environment for FakeEnv {
         fn platform(&self) -> Platform {
             Platform::Linux

@@ -67,7 +67,7 @@ pub fn rule_error(error: &RuleError) -> String {
     let reason = match error {
         RuleError::Syntax(detail) => format!("fichier TOML illisible. Détail : {detail}"),
         RuleError::UnsupportedSchema(version) => {
-            format!("version de schéma {version} non prise en charge (attendues : 1 et 2).")
+            format!("version de schéma {version} non prise en charge (attendues : 1, 2 et 3).")
         }
         RuleError::NoPlatform => "aucune plateforme dans « platforms ».".into(),
         RuleError::EmptyField(field) => format!("le champ « {field} » est vide."),
@@ -170,6 +170,8 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     SkipReason::Moved { variable } => ("moved", Some(*variable), None),
                     SkipReason::NotAFolder => ("not_a_folder", None, None),
                     SkipReason::Unreadable(error) => ("unreadable", None, Some(error.as_str())),
+                    SkipReason::BrowserOpen => ("browser_open", None, None),
+                    SkipReason::ProcessesUnreadable => ("processes_unreadable", None, None),
                     SkipReason::ProfileList(why) => ("profile_list", None, Some(why.as_str())),
                     SkipReason::ProfilesElsewhere(n) => {
                         count = Some(*n);
@@ -289,7 +291,17 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
 
 /// Une ligne par règle écartée. Même rendu pour `zaki scan` et `zaki clean`.
 pub fn skipped_lines(skipped: &[SkippedRule]) -> String {
-    let mut out = String::from("Règles écartées :\n");
+    let partial = |rule: &SkippedRule| {
+        matches!(
+            rule.reason,
+            SkipReason::ProfilesElsewhere(_) | SkipReason::ProfilesUnlisted(_)
+        )
+    };
+    let mut out = String::from(if skipped.iter().any(partial) {
+        "Règles écartées, en tout ou en partie :\n"
+    } else {
+        "Règles écartées :\n"
+    });
     for rule in skipped {
         let path = rule.path.as_deref().map(display_path).unwrap_or_default();
         let reason = match &rule.reason {
@@ -302,6 +314,7 @@ pub fn skipped_lines(skipped: &[SkippedRule]) -> String {
             SkipReason::Unreadable(error) => {
                 format!("dossier illisible ({}) : {path}", visible(error))
             }
+            browser if path.is_empty() => browser_reason(browser),
             browser => format!("{} : {path}", browser_reason(browser)),
         };
         let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);

@@ -20,6 +20,12 @@ struct WitnessEnvironment {
     ahead: Duration,
 }
 
+impl zaki_application::Processes for WitnessEnvironment {
+    fn names(&self) -> std::io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+}
+
 impl Environment for WitnessEnvironment {
     fn platform(&self) -> Platform {
         self.system.platform()

@@ -1,0 +1,13 @@
+# Dossiers : `Cache` et `Code Cache` de chaque profil, sous <Local>\Opera Software\Opera Stable (`Cache`) et <Roaming>\Opera Software\Opera Stable (`Code Cache`).
+# Source : essai avec le vrai Opera sur le runner Windows, 24 décembre 2026 (plan v0.4, tâche 3).
+# Reconstruction : Opera redémarre sans son cache et le refait (même essai).
+schema_version = 3
+id = "opera.cache"
+version = 1
+platforms = ["windows"]
+root = "opera"
+whole_cache = true
+risk = "low"
+action = "quarantine"
+explanation = "Copies de pages, d'images et de scripts gardées par Opera pour aller plus vite, dans chaque profil. Tout le cache est pris, même récent : les sites seront plus lents à la première visite. Mots de passe, favoris, historique et sites connectés ne changent pas."
+skip_if_open = ["opera.exe"]
