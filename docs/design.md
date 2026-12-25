@@ -244,6 +244,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 - Zaki lit la liste du navigateur, dont il ne prend que des noms de dossiers (ADR 0009). Navigateur ouvert : rien n'est lu.
 - Un profil rangé ailleurs, atteint par un lien, ou absent des listes est signalé, jamais touché.
+- Les profils internes « Invité » (`Guest Profile`) et « Système » (`System Profile`) sont laissés sans le dire : le navigateur les crée lui-même et ne les met pas dans sa liste.
 - Un cache déplacé par une option de lancement, un réglage ou une stratégie d'entreprise n'est pas cherché ; l'aide le dit. Le dossier par défaut contient alors au pire un ancien cache.
 
 ### Navigateur ouvert
@@ -273,7 +274,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 - **Firefox** : v0.4.1. Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. L'ajout de `rusqlite` se décide aussi là.
 - **Safari** : livré avec macOS, en v1.3. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
-- **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé.
+- **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé, à son emplacement habituel seulement (`<Local>\Microsoft\Windows\INetCache`) : s'il a été déplacé, son nouvel emplacement n'est pas protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
 
 ### Preuve
