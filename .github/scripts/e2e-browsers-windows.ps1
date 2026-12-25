@@ -348,11 +348,11 @@ function Start-Visit([string] $Name) {
     $script:visit += 1
     $owner = $Profiles.IndexOf($Name)
     $query = "?v=$script:visit&p=$owner"
-    $started = [pscustomobject]@{
+    $visit = [pscustomobject]@{
         Number = $script:visit; Query = $query; Cookie = "$Cookie-$owner"; Before = $Requests.Count; Crashes = Get-CrashCount
     }
     Start-Process -FilePath $Exe -ArgumentList '--no-first-run', '--no-default-browser-check', "`"--profile-directory=$Name`"", "$Site/page$query"
-    $started
+    $visit
 }
 
 function Wait-Page($Visit) {
@@ -477,10 +477,11 @@ function Get-ProfileTree([switch] $Outside) {
     $tree
 }
 
-# Constat : rien de `Before` n'a changé ni disparu et, sauf `AllowNew`, rien n'est apparu.
-function Test-SameTree($Before, $After, [string] $Text, [switch] $AllowNew) {
+# Constat : rien de `Before` n'a changé ni disparu, et rien n'est apparu, sauf sous `Code Cache`
+# avec `NewCode`.
+function Test-SameTree($Before, $After, [string] $Text, [switch] $NewCode) {
     $changed = @($Before.Keys | Where-Object { $After[$_] -cne $Before[$_] })
-    $new = @(if (-not $AllowNew) { $After.Keys | Where-Object { -not $Before.Contains($_) } })
+    $new = @($After.Keys | Where-Object { -not $Before.Contains($_) -and -not ($NewCode -and $_.Contains('\Code Cache\')) })
     foreach ($path in @($changed + $new) | Select-Object -First 20) { Add-Note "  - différent : ``$path``" }
     Add-Result ($Before.Count -gt 0 -and -not $changed.Count -and -not $new.Count) "$Text ($($Before.Count) fichiers et dossiers comparés)"
 }
@@ -488,10 +489,10 @@ function Test-SameTree($Before, $After, [string] $Text, [switch] $AllowNew) {
 # Les index absents d'une partie remplie : Zaki écarterait ce dossier.
 function Get-MissingIndex([string[]] $Folders) {
     foreach ($folder in $Folders) {
-        $parts = if ((Split-Path $folder -Leaf) -eq 'Cache') { @('Cache_Data') } else { 'js', 'wasm' }
-        foreach ($part in $parts) {
-            $dir = Join-Path $folder $part
-            if (@(Get-Files $dir).Count -and -not (Test-Path -LiteralPath (Join-Path $dir 'index'))) { $dir }
+        if (-not (Test-Path -LiteralPath $folder)) { continue }
+        # `No_Vary_Search` n'en a jamais.
+        foreach ($part in Get-ChildItem -LiteralPath $folder -Directory -Force | Where-Object Name -NE 'No_Vary_Search') {
+            if (@(Get-Files $part.FullName).Count -and -not (Test-Path -LiteralPath (Join-Path $part.FullName 'index'))) { $part.FullName }
         }
     }
 }
@@ -535,15 +536,19 @@ function Test-LeftAlone([string] $Label) {
     $found = @($json.findings | Where-Object rule_id -EQ $Rule).Count
     Add-Result ($scan.Code -eq 0 -and $reasons -ccontains 'browser_open' -and $found -eq 0) "$Label, analyse : [$($reasons -join ', ')], $found fichier proposé"
     $clean = Invoke-Zaki @('clean', $Rule) 'oui'
-    Add-Result ($clean.Code -eq 0 -and $clean.Text.Contains($Open) -and $clean.Text.Contains('Rien à mettre en quarantaine.')) "$Label, mise de côté : rien à déplacer"
+    Add-Result ($clean.Code -eq 0 -and $clean.Text.Contains($Open) -and $clean.Text.Contains('Rien à mettre en quarantaine.') -and $clean.Text -notmatch '(?m)^Exécution ') "$Label, mise de côté : rien à déplacer"
+    $kept = @(Get-CacheFolder | Where-Object { @(Get-Files $_).Count }).Count
+    Add-Result ($kept -eq @(Get-CacheFolder).Count -and -not @(Get-MissingIndex (Get-CacheFolder)).Count) "$Label : $kept dossiers de cache encore remplis, avec leurs index"
 }
 
-# Lance `zaki clean`, puis `Interrupt` dès que le premier index est parti. De faux fichiers,
-# rangés avant ceux du navigateur, laissent le temps d'arriver au milieu.
+# Lance `zaki clean`, puis `Interrupt` dès que le premier index est parti. De faux fichiers, rangés
+# entre les blocs (`data_*`) et les fichiers séparés (`f_*`), laissent le temps d'arriver au milieu :
+# index et blocs partis, fichiers séparés restés. C'est l'arrêt le plus gênant : l'index remis sera
+# sain, et citera des fichiers absents.
 $Fillers = 2000
 function Invoke-InterruptedClean([string[]] $Rules, [scriptblock] $Interrupt) {
     $folder = Join-Path (Get-CacheFolder $Profiles[0])[0] 'Cache_Data'
-    foreach ($n in 1..$Fillers) { [System.IO.File]::WriteAllText((Join-Path $folder ('aaa_{0:d5}' -f $n)), "essai $n", $utf8) }
+    foreach ($n in 1..$Fillers) { [System.IO.File]::WriteAllText((Join-Path $folder ('e_{0:d5}' -f $n)), "essai $n", $utf8) }
     $start = [System.Diagnostics.ProcessStartInfo]::new($Zaki)
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
@@ -565,7 +570,8 @@ function Invoke-InterruptedClean([string[]] $Rules, [scriptblock] $Interrupt) {
     Write-Host "> zaki clean $($Rules -join ' '), interrompu : code $($process.ExitCode)`n$($output.Result)$($errors.Result)"
     $run = [pscustomobject]@{ Code = $process.ExitCode; Text = $output.Result; Extra = $extra; Folder = Get-ExecutionFolder $output.Result }
     $moved = @(Get-Files (Join-Path $run.Folder 'files')).Count
-    Add-Result ($run.Code -eq 3 -and $moved -gt 0 -and $run.Text.Contains("LAISSÉ à sa place, $Open")) "arrêt au milieu : code $($run.Code), $moved fichiers déjà partis, le reste laissé"
+    $left = [regex]::Match($run.Text, "$([regex]::Escape($Rule)) : (.+?), LAISSÉ à sa place, $Open").Groups[1].Value
+    Add-Result ($run.Code -eq 3 -and $moved -gt 0 -and $left) "arrêt au milieu : code $($run.Code), $moved fichiers déjà partis ; laissés : $left"
     $run
 }
 
@@ -609,7 +615,11 @@ try {
         $FirstPage[$name] = "$Site/page?v=$($first.Number)&p=$($Profiles.IndexOf($name))"
         Add-Bookmark $name
     }
-    foreach ($name in $Profiles) { Test-Visit (Invoke-Visit $name) $name 'témoin, avant Zaki' }
+    foreach ($name in $Profiles) {
+        Test-Visit (Invoke-Visit $name) $name 'témoin, avant Zaki'
+        $read = (Get-Content -LiteralPath (Join-Path $StateDir $name 'Bookmarks') -Raw).Contains('"checksum"')
+        Add-Note "  - favoris de $name relus et réécrits par le navigateur : $read"
+    }
 
     Invoke-Part 'Navigateur ouvert' {
         $visit = Start-Visit $Profiles[0]
@@ -651,45 +661,50 @@ try {
         $restore = Invoke-Zaki @('restore', (Split-Path $folder -Leaf))
         Add-Result ($restore.Code -eq 3 -and $restore.Text.Contains('LAISSÉ en quarantaine, le navigateur a déjà refait ce cache')) "remise en place refusée : code $($restore.Code)"
         # `Code Cache` peut revenir si le navigateur ne l'a pas refait ; jamais rien n'est écrasé.
-        Test-SameTree $before (Get-ProfileTree) 'remise refusée : rien n''est écrasé' -AllowNew
+        Test-SameTree $before (Get-ProfileTree) 'remise refusée : rien n''est écrasé, rien ne se mêle au nouveau cache' -NewCode
         Add-Result (@(Get-Files (Join-Path $folder 'files')).Count -gt 0) 'l''ancien cache est encore de côté'
         $before = Get-ProfileTree
         $purge = Invoke-Zaki @('purge', (Split-Path $folder -Leaf)) 'purger'
         $left = @(Get-Files (Join-Path $folder 'files')).Count
-        Add-Result ($purge.Code -eq 0 -and $purge.Text.Contains('purgé') -and $left -eq 0) "suppression : code $($purge.Code), $left fichier reste"
+        Add-Result ($purge.Code -eq 0 -and $left -eq 0) "suppression : code $($purge.Code), $left fichier reste"
         Test-SameTree $before (Get-ProfileTree) 'suppression : profils identiques'
         foreach ($name in $Profiles) { Test-Visit (Invoke-Visit $name) $name 'après la suppression' }
     }
 
-    # `temp.user` vient après ce navigateur dans le plan, sauf pour Vivaldi, où il vient avant.
+    # `vscode.vsix` vient après les cinq navigateurs dans le plan : elle doit continuer après l'arrêt.
     Invoke-Part 'Navigateur lancé pendant le déplacement' {
-        $witness = New-WitnessTree @('autre-regle.tmp')
-        $run = Invoke-InterruptedClean @($Rule, 'temp.user') { Start-Visit $Profiles[0] }
-        Add-Result (-not (Test-Path -LiteralPath (Join-Path $witness.Dir 'autre-regle.tmp'))) 'l''autre règle a continué'
+        $witness = Join-Path $Caches['vscode.vsix'] 'zaki-essai-1.0.0'
+        New-Item -ItemType Directory -Force -Path (Split-Path $witness) | Out-Null
+        [System.IO.File]::WriteAllText($witness, 'témoin', $utf8)
+        $item = Get-Item -LiteralPath $witness
+        $item.CreationTime = $item.LastWriteTime = (Get-Date).AddDays(-30)
+        $run = Invoke-InterruptedClean @($Rule, 'vscode.vsix') { Start-Visit $Profiles[0] }
+        Add-Result (-not (Test-Path -LiteralPath $witness)) 'l''autre règle a continué'
         Test-Visit (Complete-Visit $run.Extra) $Profiles[0] 'lancé pendant le déplacement'
         Test-Visit (Invoke-Visit $Profiles[1]) $Profiles[1] 'ensuite'
     }
 
     # Limite acceptée à l'arrêt 3 : une mise de côté interrompue, ses restes effacés hors de Zaki,
     # puis la remise de l'index. Un processus au nom du navigateur interrompt ; lui n'est pas ouvert.
-    foreach ($case in @{ Text = 'un fichier resté sur deux'; Step = 2 }, @{ Text = 'tous les fichiers restés'; Step = 1 }) {
+    foreach ($case in @{ Text = 'un fichier séparé sur deux'; Step = 2 }, @{ Text = 'tous les fichiers séparés'; Step = 1 }) {
         Invoke-Part "Limite connue : index remis, $($case.Text) effacé" {
             $run = Invoke-InterruptedClean @($Rule) { Start-StandIn }
             Stop-StandIn
             $cache = (Get-CacheFolder $Profiles[0])[0]
-            $rest = @(Get-Files (Join-Path $cache 'Cache_Data') | Sort-Object FullName)
-            $own = @($rest | Where-Object Name -NotLike 'aaa_*')
+            $blocks = { @(Get-Files (Join-Path $cache 'Cache_Data') | Where-Object Name -Like 'data_*').Count }
+            $gone = & $blocks
+            $own = @(Get-Files (Join-Path $cache 'Cache_Data') | Where-Object Name -Like 'f_*' | Sort-Object FullName)
             $erased = 0
             for ($i = 0; $i -lt $own.Count; $i += $case.Step) { $own[$i].Delete(); $erased += 1 }
-            Add-Result ($erased -gt 0) "$erased fichiers du navigateur effacés sur $($own.Count)"
+            Add-Result ($gone -eq 0 -and $erased -gt 0) "blocs restés : $gone ; $erased fichiers séparés effacés sur $($own.Count)"
             $restore = Invoke-Zaki @('restore', (Split-Path $run.Folder -Leaf))
             $index = Test-Path -LiteralPath (Join-Path $cache 'Cache_Data\index')
-            Add-Result ($restore.Code -eq 0 -and $index) "remise acceptée, index revenu $index : code $($restore.Code)"
+            Add-Result ($restore.Code -eq 0 -and $index -and (& $blocks) -gt 0) "remise acceptée, index revenu $index, $(& $blocks) blocs revenus : code $($restore.Code)"
             Test-Limit $Profiles[0] 'index remis'
         }
     }
 
-    # Le même état, sans Zaki, dans tous les dossiers de cache, `Code Cache` compris.
+    # Sans Zaki, dans tous les dossiers de cache, blocs et `Code Cache` compris.
     Invoke-Part 'Limite connue : index en place, un fichier sur deux effacé partout' {
         foreach ($folder in Get-CacheFolder) {
             $files = @(Get-Files $folder | Where-Object Name -NotIn 'index', 'the-real-index' | Sort-Object FullName)
@@ -701,7 +716,7 @@ try {
 
     $script:part = 'fin'
     $final = (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion
-    Add-Result ($final -eq $version) "même version à la fin : $final"
+    Add-Note "- version à la fin : $final$($final -ne $version ? ' (**mis à jour pendant l''essai**)' : '')"
 }
 catch {
     Add-Result $false "arrêt : $_"

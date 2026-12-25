@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# Un nouvel envoi remplace l'essai en cours.
+concurrency:
+  group: navigateurs
+  cancel-in-progress: true
+
 jobs:
   browser:
     strategy:
