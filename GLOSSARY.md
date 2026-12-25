@@ -25,6 +25,11 @@ _À éviter_ : dossier cible, chemin de la règle
 Copies de pages, d'images et de scripts compilés que le navigateur refait seul ; pris en entier, sans condition d'âge. Ne comprend jamais les données de site, qu'une application web peut garder pour marcher hors ligne.
 _À éviter_ : données de navigation, fichiers internet temporaires
 
+**Index de cache** :
+Fichier par lequel un navigateur retrouve le contenu d'un dossier de cache ; mis de côté en premier et remis en dernier, car sans lui le navigateur refait un cache vide, et avec lui seul il cite des fichiers absents.
+_En code_ : `is_cache_index`
+_À éviter_ : table, fichier principal
+
 **Profil** :
 Espace d'un utilisateur dans un navigateur, avec son propre cache ; connu par la liste du navigateur, et accepté seulement à son emplacement fixe.
 _À éviter_ : compte, session, utilisateur
@@ -109,7 +114,7 @@ Mise à l'écart restaurable d'un fichier ; l'espace n'est libéré qu'à la pur
 _À éviter_ : corbeille, suppression douce
 
 **Journal** :
-Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui sert aussi d'historique ; lu depuis le disque, il n'est jamais cru sans revérification.
+Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui sert aussi d'historique ; tout un dossier de cache de navigateur y est noté avant que son premier fichier ne bouge ; lu depuis le disque, il n'est jamais cru sans revérification.
 _À éviter_ : log, rapport d'exécution, historique (comme objet distinct)
 
 **Purge prévue** :

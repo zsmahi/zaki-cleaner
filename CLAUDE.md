@@ -26,9 +26,9 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Seconde exception, limitée au seul fichier `.github/scripts/e2e-desktop-windows.ps1` : il ne s'exécute que sur le
   runner GitHub jetable et refuse de tourner ailleurs. L'agent ne le lance jamais sur la machine de l'utilisateur
   et ne contourne jamais son garde-fou, copie modifiée comprise.
-- Troisième exception (v0.4), limitée à deux fichiers : `.github/scripts/proof-browsers-windows.ps1` (preuves, retiré à la
-  tâche 17) et `.github/scripts/e2e-browsers-windows.ps1`. Mêmes conditions : seulement sur le runner GitHub jetable, jamais
-  lancés sur la machine de l'utilisateur, garde-fou jamais contourné, copie modifiée comprise.
+- Troisième exception (v0.4), limitée au seul fichier `.github/scripts/e2e-browsers-windows.ps1`. Mêmes conditions :
+  seulement sur le runner GitHub jetable, jamais lancé sur la machine de l'utilisateur, garde-fou jamais contourné, copie
+  modifiée comprise.
 - v0.4 : rien ne lit les profils de navigateur de l'utilisateur, noms de dossiers et `zaki scan` compris, avant son accord
   (arrêt 6 du plan). Avant toute mise de côté, lui rappeler d'exporter ses favoris.
 - Aucun garde-fou d'un script n'est retiré ou contourné sur ma machine, même dans une copie ou pour une

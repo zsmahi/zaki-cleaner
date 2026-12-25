@@ -7,13 +7,13 @@ Un outil de nettoyage de PC, libre, qui montre tout ce qu'il va faire avant de l
 - **Aucune version publiée.** Il n'y a ni installateur ni exécutable à télécharger : il faut compiler le code. Les tags `v0.x` marquent des étapes de développement.
 - **Windows seulement.** Les tests tournent aussi sous Linux et macOS, mais ces systèmes ne sont pas encore pris en charge. Leur publication est prévue après la v1.0.
 - **En français seulement** pour l'instant.
-- La version actuelle, 0.3.1, a une ligne de commande et une fenêtre. La prochaine, la v0.4, doit ajouter le cache des navigateurs.
+- La version actuelle, 0.4.0, a une ligne de commande et une fenêtre. Elle ajoute le cache de cinq navigateurs. Firefox est prévu pour la v0.4.1.
 
 Zaki Cleaner est encore jeune. Gardez une sauvegarde de vos fichiers importants.
 
 ## Ce qu'il nettoie
 
-Seulement des fichiers gardés depuis au moins 7 jours :
+Dix catégories, une règle chacune. Pour ces cinq-là, seulement des fichiers gardés depuis au moins 7 jours :
 
 | Règle | Contenu |
 | --- | --- |
@@ -22,6 +22,23 @@ Seulement des fichiers gardés depuis au moins 7 jours :
 | `nuget.http` | Réponses gardées par NuGet |
 | `pip.http` | Téléchargements gardés par pip |
 | `vscode.vsix` | Paquets d'extensions téléchargés par VS Code |
+
+Pour les navigateurs, tout le cache de chaque profil, même récent :
+
+| Règle | Navigateur |
+| --- | --- |
+| `chrome.cache` | Google Chrome |
+| `edge.cache` | Microsoft Edge |
+| `brave.cache` | Brave |
+| `opera.cache` | Opera |
+| `vivaldi.cache` | Vivaldi |
+
+- **Ce qui est pris** : les dossiers `Cache` et `Code Cache`, c'est-à-dire des copies de pages, d'images et de scripts que le navigateur refait seul. Les sites sont plus lents à la première visite.
+- **Ce qui n'est jamais pris** : mots de passe, cookies, favoris, historique, sessions et données de site.
+- **Le navigateur doit être fermé**, même sans fenêtre visible. Sinon, il est laissé de côté et Zaki le dit.
+- **La remise en place rend chaque dossier de cache entier, ou rien.** Elle ne marche en général qu'avant de rouvrir le navigateur, qui refait aussitôt son cache.
+- **Pour trouver les profils**, Zaki lit le fichier `Local State` du navigateur. Il n'en garde que les noms de dossiers.
+- **Laissés** : les versions Beta, Dev et Canary, et un cache déplacé par un réglage ou une option de lancement.
 
 Il ne touche pas au registre, ne défragmente pas et n'optimise pas la mémoire.
 
@@ -33,7 +50,7 @@ Ce sont les règles que le code s'impose et que les tests vérifient. Elles ne r
 - **Rien n'est supprimé directement.** Un fichier est d'abord mis de côté, dans une quarantaine sur le même volume, après votre accord.
 - **Une remise en place n'écrase jamais rien.** Si l'emplacement est occupé, le fichier reste en quarantaine.
 - **Seule la quarantaine peut être vidée.** La suppression définitive ne porte que sur les fichiers montrés, après une confirmation à part. Un fichier changé entre-temps n'est pas supprimé.
-- **Les liens symboliques et les jonctions ne sont pas suivis.** Les dossiers nettoyés sont fixés dans le code.
+- **Les liens symboliques et les jonctions ne sont pas suivis.** Les dossiers nettoyés sont fixés dans le code, sauf le nom d'un profil de navigateur, contrôlé avant usage.
 - **Aucun droit d'administrateur** n'est demandé.
 - **Zaki n'envoie aucune donnée.** Il n'a ni télémétrie ni code réseau.
 
@@ -62,7 +79,7 @@ cargo run --locked -p zaki-desktop --example demo
 | Commande | Effet |
 | --- | --- |
 | `zaki scan` | Montre ce qui serait proposé, sans rien modifier |
-| `zaki clean [<règle>…]` | Met de côté, après la réponse « oui » |
+| `zaki clean [<règle>…]` | Met de côté, après la réponse « oui » ; sans nom de règle, toutes, navigateurs compris |
 | `zaki quarantine [<exécution>]` | Liste ce qui est de côté |
 | `zaki restore <exécution> [<élément>…]` | Remet en place |
 | `zaki purge <exécution> [<élément>…]` | Supprime **définitivement**, après la réponse « purger » |

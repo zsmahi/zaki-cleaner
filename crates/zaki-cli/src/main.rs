@@ -20,7 +20,8 @@ const USAGE: &str = "Usage : zaki scan [--json]
   scan        liste ce qu'un nettoyage proposerait, sans rien modifier
   --json      sortie JSON
   clean       met en quarantaine ce que le scan propose, après la réponse « oui » ;
-              toutes les règles, ou celles nommées (par exemple npm.cache)
+              toutes les règles, navigateurs compris, ou celles nommées (par
+              exemple npm.cache)
               Au-delà de 50 fichiers, un résumé par règle ; la réponse « liste » les
               montre tous, sans rien approuver
   quarantine  liste les exécutions, leur durée, leur place sur le disque et leurs
@@ -34,6 +35,11 @@ Un élément se désigne par son numéro (12), une plage (100-250) ou une règle
 Un cache déplacé par une variable d'environnement est écarté et signalé. Un cache
 déplacé par .npmrc, pip.ini ou une option de VS Code n'est pas vu : seul son ancien
 dossier par défaut est examiné.
+Navigateurs (Chrome, Edge, Brave, Opera, Vivaldi) : tout leur cache est pris, même
+récent, si le navigateur est fermé ; sinon il est écarté et signalé. Il se remet en
+place par dossier entier, en général avant de rouvrir le navigateur. Un cache déplacé
+par un réglage, une option de lancement ou une stratégie d'entreprise n'est pas
+cherché, ni les versions Beta, Dev et Canary.
 ";
 
 enum Command {
