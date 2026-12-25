@@ -411,7 +411,7 @@ mod tests {
             refused(&format!("{old}\nwhole_cache = true"));
             refused(&format!("{old}\nskip_if_open = [\"a.exe\"]"));
         }
-        refused(&chrome.replace("whole_cache = true\n", ""));
+        refused(&chrome.replace("whole_cache = true", ""));
         refused(&chrome.replace("whole_cache = true", "whole_cache = false"));
         refused(&chrome.replace("skip_if_open", "used_by"));
         refused(&format!("{chrome}\nmin_age_days = 7"));
