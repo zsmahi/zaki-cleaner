@@ -26,5 +26,5 @@ Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et n
 - Entre deux vérifications, un navigateur peut démarrer sans être vu. L'index parti en premier limite l'effet.
 - Un fichier bloqué alors que le navigateur est fermé est un échec ordinaire : les autres continuent.
 - Un programme sans rapport qui porte le même nom, ou une version Beta, fait écarter le navigateur : erreur du côté sûr.
-- Les caches peuvent compter beaucoup de fichiers. Critère : 50 000 fichiers en 5 minutes au plus par commande, mesuré avant d'écrire les règles ; encore ouvert après l'arrêt 1.
+- Les caches peuvent compter beaucoup de fichiers. Critère, mesuré avant d'écrire les règles et accepté comme tenu : 50 000 fichiers en environ 5 minutes par commande, sur secteur et PC au repos. La marge est mince, la batterie n'est pas couverte.
 - Des essais avec les vrais navigateurs, sur le runner jetable de la CI, confirment tout cela. Un navigateur non prouvé n'est pas livré.

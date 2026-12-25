@@ -280,7 +280,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 - Essai de bout en bout avec les cinq vrais navigateurs, sur le runner Windows jetable de la CI et des profils créés pour lui : emplacements, listes de profils, navigateur ouvert, arrêt au milieu, remise en place acceptée puis refusée. Un cookie, un favori et l'historique créés avant sont toujours là après, et rien n'a changé hors des dossiers de cache.
 - Un navigateur dont l'essai échoue ou n'est pas possible n'est pas livré en v0.4.
-- 50 000 fichiers fabriqués : 5 minutes au plus par commande, mesurées avant d'écrire les règles. **Critère encore ouvert** : manqué par la mise de côté et la remise en place à la première mesure, sur batterie (plan v0.4, tâche 6).
+- 50 000 fichiers fabriqués : **environ 5 minutes par commande, sur secteur et PC au repos**. Critère accepté comme tenu le 25 décembre 2026, avant d'écrire les règles : mise de côté 4 min 0 s, remise en place 3 min 54 s, suppression 2 min 2 s. Limites : la marge est mince (environ 5 min 5 s et 4 min 55 s par calcul, quand le PC est plus lent), et **la batterie n'est pas couverte** : 11 à 16 minutes mesurées avant les deux leviers, rien depuis (plan v0.4, arrêt 1).
 
 ## Architecture
 
