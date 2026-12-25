@@ -3,6 +3,7 @@
 //! Racine résolue et liste blanche passent par le même `fs::canonicalize` :
 //! la comparaison exacte de `scan` voit donc la même forme des deux côtés.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -73,12 +74,10 @@ impl Environment for SystemEnvironment {
 
     /// La quarantaine est un sous-arbre protégé : un scan n'y propose rien.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
-        let (exact, mut subtrees) = protected_folders();
-        // Forme lue telle quelle et forme canonique : une erreur de lecture ne
-        // retire pas la protection.
-        subtrees.extend(quarantine_location());
-        subtrees.extend(self.quarantine_dir().ok());
-        ProtectedPaths::new(canonical(exact), canonical(subtrees))
+        let (exact, subtrees) = protected_folders();
+        let read = |path: &Path| fs::canonicalize(path);
+        let (exact, subtrees) = protected_lists(exact, subtrees, quarantine_location(), &read);
+        ProtectedPaths::new(exact, subtrees)
     }
 
     fn now(&self) -> SystemTime {
@@ -128,11 +127,43 @@ pub(crate) fn canonical_ancestor(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// Lecture de la forme canonique d'un chemin.
+type Read<'a> = &'a dyn Fn(&Path) -> io::Result<PathBuf>;
+
+/// Listes protégées (exacte, sous-arbres), relues à chaque appel : rien n'est gardé de l'un
+/// à l'autre. Dans un même appel, un chemin en double dans une liste n'est lu qu'une fois ;
+/// seule une quarantaine illisible ou absente est relue, pour trouver son ancêtre.
+fn protected_lists(
+    exact: Vec<PathBuf>,
+    subtrees: Vec<PathBuf>,
+    quarantine: Option<PathBuf>,
+    read: Read,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut subtrees = canonical(subtrees, read);
+    if let Some(location) = quarantine {
+        match read(&location) {
+            Ok(real) => subtrees.push(real),
+            // Forme donnée et forme de son ancêtre : une erreur de lecture ne retire
+            // pas la protection.
+            Err(_) => {
+                subtrees.extend(canonical_ancestor(&location).ok());
+                subtrees.push(location);
+            }
+        }
+        subtrees.sort();
+        subtrees.dedup();
+    }
+    (canonical(exact, read), subtrees)
+}
+
 /// Canonisé quand il existe, sinon gardé tel quel : le domaine valide la forme.
-fn canonical(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+fn canonical(paths: Vec<PathBuf>, read: Read) -> Vec<PathBuf> {
+    // Seuls les chemins écrits à l'identique : `C:\WINDOWS` et `C:\Windows` sont lus tous deux.
+    let mut seen = HashSet::new();
     let mut paths: Vec<PathBuf> = paths
         .into_iter()
-        .map(|path| fs::canonicalize(&path).unwrap_or(path))
+        .filter(|path| seen.insert(path.as_os_str().to_owned()))
+        .map(|path| read(&path).unwrap_or(path))
         .collect();
     paths.sort();
     paths.dedup();
@@ -288,12 +319,68 @@ mod tests {
             println!("autorisée : {}", root.display());
         }
         let (exact, subtrees) = protected_folders();
-        for path in canonical(exact) {
+        for path in canonical(exact, &|path| fs::canonicalize(path)) {
             println!("exact : {}", path.display());
         }
-        for path in canonical(subtrees) {
+        for path in canonical(subtrees, &|path| fs::canonicalize(path)) {
             println!("sous-arbre : {}", path.display());
         }
         assert!(env.protected_paths().is_ok());
+    }
+    /// Le calcul d'avant la v0.4, qui relisait les doublons : la référence.
+    fn reading_everything(paths: &[PathBuf]) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| fs::canonicalize(path).unwrap_or(path.clone()))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Dossiers en double, absents ou relatifs, quarantaine présente ou non : les mêmes
+    /// listes qu'avant, aucun chemin relu dans une même liste.
+    #[test]
+    fn same_protected_lists_without_reading_a_folder_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let (here, absent) = (base.join("ici"), base.join("absent"));
+        let quarantine = base.join("local").join("quarantine");
+        fs::create_dir(&here).unwrap();
+        let mixed = [&here, &absent, &here, &PathBuf::from("relatif"), &absent];
+        let mixed: Vec<PathBuf> = mixed.into_iter().cloned().collect();
+        let (system_exact, system_subtrees) = protected_folders();
+        for (exact, subtrees) in [
+            (system_exact, Vec::new()),
+            (Vec::new(), system_subtrees),
+            (mixed.clone(), Vec::new()),
+            (Vec::new(), mixed),
+        ] {
+            for present in [false, true] {
+                if present {
+                    fs::create_dir_all(&quarantine).unwrap();
+                } else if quarantine.exists() {
+                    fs::remove_dir(&quarantine).unwrap();
+                }
+                let reads = std::cell::RefCell::new(Vec::new());
+                let read = |path: &Path| {
+                    reads.borrow_mut().push(path.as_os_str().to_owned());
+                    fs::canonicalize(path)
+                };
+                let location = Some(quarantine.clone());
+                let lists = protected_lists(exact.clone(), subtrees.clone(), location, &read);
+                let mut before = subtrees.clone();
+                before.push(quarantine.clone());
+                before.push(canonical_ancestor(&quarantine).unwrap());
+                assert_eq!(
+                    lists,
+                    (reading_everything(&exact), reading_everything(&before))
+                );
+                let reads = reads.into_inner();
+                println!("{} lectures", reads.len());
+                let once: HashSet<_> = reads.iter().collect();
+                assert_eq!(once.len(), reads.len(), "relus : {reads:?}");
+            }
+        }
     }
 }
