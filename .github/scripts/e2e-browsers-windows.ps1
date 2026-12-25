@@ -372,11 +372,15 @@ function Complete-Visit($Visit) {
     $alive = @(Get-BrowserProcess | Where-Object { $_.MainWindowHandle -ne 0 }).Count -gt 0
     $seen = @($Requests.ToArray() | Select-Object -Skip $Visit.Before)
     Close-Browser
+    # Un ancien onglet rouvert charge la même page, peut-être le premier : fausse chez lui, elle
+    # compte aussi.
+    $wrong = @($seen | Where-Object { $_.Path -eq '/done' -and -not $_.Query.EndsWith("&good=$Resources&js=ok") }).Count
     $pages = @($seen | Where-Object { $_.Path -eq '/page' -and $_.Query -eq $Visit.Query })
     $asked = @($seen | Where-Object { $_.Path -match '^/(res/\d+|app\.js|image\.svg)$' } | Select-Object -ExpandProperty Path -Unique).Count
     $result = [pscustomobject]@{
         Number    = $Visit.Number
-        Good      = $null -ne $done -and $done.Query -eq "?v=$($Visit.Number)&good=$Resources&js=ok"
+        Good      = $null -ne $done -and $wrong -eq 0 -and $done.Query -eq "?v=$($Visit.Number)&good=$Resources&js=ok"
+        Wrong     = $wrong
         Alive     = $alive
         Cookie    = $pages.Count -gt 0 -and $pages[0].Cookie.Contains($Visit.Cookie)
         Asked     = $asked
@@ -617,7 +621,8 @@ try {
     }
     foreach ($name in $Profiles) {
         Test-Visit (Invoke-Visit $name) $name 'témoin, avant Zaki'
-        $read = (Get-Content -LiteralPath (Join-Path $StateDir $name 'Bookmarks') -Raw).Contains('"checksum"')
+        $path = Join-Path $StateDir $name 'Bookmarks'
+        $read = (Test-Path -LiteralPath $path) -and (Get-Content -LiteralPath $path -Raw).Contains('"checksum"')
         Add-Note "  - favoris de $name relus et réécrits par le navigateur : $read"
     }
 
@@ -661,7 +666,7 @@ try {
         $restore = Invoke-Zaki @('restore', (Split-Path $folder -Leaf))
         Add-Result ($restore.Code -eq 3 -and $restore.Text.Contains('LAISSÉ en quarantaine, le navigateur a déjà refait ce cache')) "remise en place refusée : code $($restore.Code)"
         # `Code Cache` peut revenir si le navigateur ne l'a pas refait ; jamais rien n'est écrasé.
-        Test-SameTree $before (Get-ProfileTree) 'remise refusée : rien n''est écrasé, rien ne se mêle au nouveau cache' -NewCode
+        Test-SameTree $before (Get-ProfileTree) 'remise refusée : rien n''est écrasé, rien ne se mêle au nouveau dossier Cache' -NewCode
         Add-Result (@(Get-Files (Join-Path $folder 'files')).Count -gt 0) 'l''ancien cache est encore de côté'
         $before = Get-ProfileTree
         $purge = Invoke-Zaki @('purge', (Split-Path $folder -Leaf)) 'purger'
