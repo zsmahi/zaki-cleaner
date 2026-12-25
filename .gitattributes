@@ -1,2 +1,6 @@
+# Fichiers texte : LF partout, quel que soit le réglage de git sur la machine.
+* text=auto eol=lf
+# Script de 2009 : ses octets d'origine, fins de ligne CRLF comprises. Ne jamais l'exécuter.
+legacy/zaki-cleaner-2009.bat.txt text eol=crlf
 # Journaux figés : octets exacts, jamais de conversion de fins de ligne.
 crates/zaki-infra/tests/fixtures/** -text
