@@ -206,8 +206,8 @@ struct Bench {
 }
 
 impl Bench {
-    /// Dans le dernier des caches, celui dont la racine est la plus longue à retrouver :
-    /// `files` fichiers, rangés selon `layout`. Leur âge vient de l'horloge de l'essai,
+    /// Dans le dernier des caches, `files` fichiers, rangés selon `layout`. Leur âge vient
+    /// de l'horloge de l'essai,
     /// avancée de 30 jours.
     fn new(files: usize, layout: Layout) -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -229,9 +229,10 @@ impl Bench {
             fs::write(folder.join(format!("{index:0>40}")), CONTENT).unwrap();
         }
         let mut rules = builtin_rules().unwrap();
-        rules.retain(|rule| rule.id.0 == "temp.user");
+        // La vraie règle de pip : la remise en place essaie d'abord la racine de la règle notée.
+        rules.retain(|rule| rule.id.0 == "pip.http");
         assert_eq!(rules.len(), 1);
-        rules[0].root = RootVar::PipHttp;
+        rules[0].platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];
         Self {
             _dir: dir,
             files,

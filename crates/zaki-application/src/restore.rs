@@ -7,12 +7,13 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ElementStatus, Failure, Planned, Platform, Record, RootVar, RuleId, Seen, TargetIdentity,
+    ElementStatus, Failure, Planned, Platform, Record, RootVar, Rule, RuleId, Seen, TargetIdentity,
     is_within,
 };
 
 use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
 use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
+use crate::rules::builtin_rules;
 use crate::scan::{IssueKind, SkipReason};
 
 /// Issue de la restauration d'un élément.
@@ -113,6 +114,8 @@ pub fn restore<Q: Quarantine>(
         named: selected.named,
         stopped: None,
     };
+    // Pour l'ordre des racines seulement : sans elles, le contrôle reste le même.
+    let rules = builtin_rules().unwrap_or_default();
     let total = selected.states.len();
     for state in selected.states {
         let planned = &state.planned;
@@ -122,8 +125,14 @@ pub fn restore<Q: Quarantine>(
             match &state.status {
                 ElementStatus::Restored => RestoreResult::AlreadyRestored,
                 ElementStatus::InQuarantine { identity } => {
-                    let (result, stop) =
-                        restore_one(planned, identity, env, &opened.store, &mut opened.journal);
+                    let (result, stop) = restore_one(
+                        planned,
+                        identity,
+                        env,
+                        &rules,
+                        &opened.store,
+                        &mut opened.journal,
+                    );
                     report.stopped = stop.map(|error| error.to_string());
                     result
                 }
@@ -155,11 +164,12 @@ fn restore_one<S: QuarantineStore>(
     planned: &Planned,
     expected: &TargetIdentity,
     env: &impl Environment,
+    rules: &[Rule],
     store: &S,
     journal: &mut impl Journal,
 ) -> (RestoreResult, Option<io::Error>) {
     let item = planned.item;
-    let check = match destination_check(planned, env) {
+    let check = match destination_check(planned, env, rules) {
         Ok(check) => check,
         Err(refused) => return (refused, None),
     };
@@ -218,6 +228,7 @@ fn restore_one<S: QuarantineStore>(
 fn destination_check(
     planned: &Planned,
     env: &impl Environment,
+    rules: &[Rule],
 ) -> Result<RootCheck, RestoreResult> {
     let origin = &planned.origin;
     let protected = env.protected_paths().map_err(|_| RestoreResult::Refused)?;
@@ -226,8 +237,14 @@ fn destination_check(
     if !protected.allows_target(origin) {
         return Err(RestoreResult::Refused);
     }
+    // Le journal n'est pas fiable : sa règle ne donne que la première racine essayée. Si elle
+    // ne convient pas, toutes sont relues dans l'ordre fixe, qui seul donne la raison du refus.
+    // Hors de Windows, seul le dossier temporaire est une racine : à revoir avant d'y ajouter des
+    // caches, car deux racines emboîtées n'y donnent pas les mêmes contrôles de propriétaire.
+    let noted = rules.iter().find(|rule| rule.id == planned.rule_id);
+    let first = noted.map(|rule| rule.root);
     let mut gone = None;
-    for var in RootVar::ALL {
+    for var in first.into_iter().chain(RootVar::ALL) {
         let allowed = env.allowed_roots(var);
         let under = |root: &&PathBuf| origin != *root && is_within(origin, root) == Some(true);
         let Some(home) = allowed.iter().find(under) else {

@@ -5,7 +5,7 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use zaki_domain::RuleId;
+use zaki_domain::{ProtectedPaths, RuleId};
 
 use crate::command::list;
 use crate::command::tests::{FakeQuarantine, Stored, disk_with, position};
@@ -565,4 +565,197 @@ fn two_syncs_per_file_in_order() {
         ]
     };
     assert_eq!(steps, [file(0), file(1), file(2)].concat());
+}
+
+/// État d'une racine au moment de la remise en place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RootState {
+    Accepted,
+    /// Acceptée par la liste blanche, mais protégée.
+    Protected,
+    Absent,
+    Moved,
+    /// Hors de la liste blanche.
+    Unlisted,
+}
+
+const STATES: [RootState; 5] = [
+    RootState::Accepted,
+    RootState::Protected,
+    RootState::Absent,
+    RootState::Moved,
+    RootState::Unlisted,
+];
+
+/// Cinq racines dans des états choisis ; compte les appels.
+struct RootsEnv {
+    states: [RootState; 5],
+    /// La deuxième racine est un dossier de la première.
+    nested: bool,
+    calls: std::cell::Cell<usize>,
+}
+
+impl RootsEnv {
+    fn root(&self, rank: usize) -> PathBuf {
+        match rank {
+            1 if self.nested => abs("/r0/r1"),
+            _ => abs(&format!("/r{rank}")),
+        }
+    }
+    fn state(&self, var: RootVar) -> (usize, RootState) {
+        self.calls.set(self.calls.get() + 1);
+        let rank = RootVar::ALL.iter().position(|v| *v == var).unwrap();
+        (rank, self.states[rank])
+    }
+}
+
+impl Environment for RootsEnv {
+    fn platform(&self) -> Platform {
+        Platform::Windows
+    }
+    fn resolve(&self, var: RootVar) -> Result<PathBuf, crate::ScanIssue> {
+        match self.state(var) {
+            (_, RootState::Absent) => Err(crate::ScanIssue {
+                path: None,
+                kind: IssueKind::Skipped(SkipReason::Absent),
+            }),
+            (_, RootState::Moved) => Ok(abs("/ailleurs")),
+            (rank, _) => Ok(self.root(rank)),
+        }
+    }
+    fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
+        match self.state(var) {
+            (_, RootState::Unlisted) => Vec::new(),
+            (rank, _) => vec![self.root(rank)],
+        }
+    }
+    fn protected_paths(&self) -> Result<ProtectedPaths, zaki_domain::InvalidProtectedPath> {
+        // Un dossier protégé sous une racine la fait refuser, sans protéger tout son contenu.
+        let under = |(rank, state): (usize, &RootState)| {
+            (*state == RootState::Protected).then(|| self.root(rank).join("garde"))
+        };
+        let subtrees = self.states.iter().enumerate().filter_map(under).collect();
+        ProtectedPaths::new(vec![abs("/")], subtrees)
+    }
+    fn now(&self) -> std::time::SystemTime {
+        now()
+    }
+    fn quarantine_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+        Ok(abs("/q"))
+    }
+    fn home_dir(&self) -> Result<PathBuf, crate::QuarantineRefused> {
+        Ok(abs("/home/z"))
+    }
+}
+
+/// Le contrôle d'avant la v0.4, qui ignorait la règle : la référence.
+fn check_in_fixed_order(planned: &Planned, env: &RootsEnv) -> Result<RootCheck, RestoreResult> {
+    let origin = &planned.origin;
+    let protected = env.protected_paths().map_err(|_| RestoreResult::Refused)?;
+    if !protected.allows_target(origin) {
+        return Err(RestoreResult::Refused);
+    }
+    let mut gone = None;
+    for var in RootVar::ALL {
+        let allowed = env.allowed_roots(var);
+        let under = |root: &&PathBuf| origin != *root && is_within(origin, root) == Some(true);
+        let Some(home) = allowed.iter().find(under) else {
+            continue;
+        };
+        match env.resolve(var) {
+            Ok(root) if root == *home => {
+                if protected.allows_root(&root) {
+                    return Ok(RootCheck { root, protected });
+                }
+            }
+            Ok(_) => {
+                let variable = "TMP ou TEMP";
+                gone = Some((home.clone(), SkipReason::Moved { variable }));
+            }
+            Err(_) => gone = Some((home.clone(), SkipReason::Absent)),
+        }
+    }
+    Err(match gone {
+        Some((expected, reason)) => RestoreResult::RootGone { expected, reason },
+        None => RestoreResult::Refused,
+    })
+}
+
+/// Tous les états des cinq racines, séparées ou emboîtées, tous les chemins et toutes les
+/// règles notées, fausses comprises : la règle ne change ni ce qui est accepté, ni la raison
+/// d'un refus.
+#[test]
+fn noted_rule_never_changes_what_is_accepted() {
+    let rules = crate::builtin_rules().unwrap();
+    let mut noted: Vec<RuleId> = rules.iter().map(|rule| rule.id.clone()).collect();
+    noted.push(RuleId("inconnue".into()));
+    let origins = [
+        "/r0/a",
+        "/r0/r1/a",
+        "/r0/garde/a",
+        "/r0",
+        "/r0/r1",
+        "/r1/a",
+        "/r4/x/a",
+        "/r4/garde/a",
+        "/r4",
+        "/srv/a",
+    ];
+    let (mut accepted, mut gone, mut refused) = (0, 0, 0);
+    for combination in 0..STATES.len().pow(5) * 2 {
+        let state = |rank: u32| STATES[combination / 2 / STATES.len().pow(rank) % STATES.len()];
+        let env = RootsEnv {
+            states: [state(0), state(1), state(2), state(3), state(4)],
+            nested: combination % 2 == 1,
+            calls: Default::default(),
+        };
+        for origin in origins {
+            let Record::Planned(mut planned) = planned(0, origin, 1) else {
+                unreachable!()
+            };
+            let before = check_in_fixed_order(&planned, &env);
+            match &before {
+                Ok(_) => accepted += 1,
+                Err(RestoreResult::RootGone { .. }) => gone += 1,
+                Err(_) => refused += 1,
+            }
+            for rule_id in &noted {
+                planned.rule_id = rule_id.clone();
+                let case = format!("{:?} {origin} {rule_id:?} {}", env.states, env.nested);
+                match (&before, destination_check(&planned, &env, &rules)) {
+                    (Ok(before), Ok(now)) => {
+                        // Emboîtées et acceptées toutes deux, l'une ou l'autre convient.
+                        if !env.nested {
+                            assert_eq!(now.root, before.root, "{case}");
+                        }
+                        assert_eq!(is_within(&planned.origin, &now.root), Some(true), "{case}");
+                        assert!(now.protected.allows_root(&now.root), "{case}");
+                    }
+                    (Err(before), Err(now)) => assert_eq!(now, *before, "{case}"),
+                    (before, now) => panic!("{case} : {} puis {}", before.is_ok(), now.is_ok()),
+                }
+            }
+        }
+    }
+    assert!(accepted > 1000 && gone > 1000 && refused > 1000);
+}
+
+/// La racine de la règle notée est la seule lue quand elle convient.
+#[test]
+fn root_of_the_noted_rule_is_tried_first() {
+    let rules = crate::builtin_rules().unwrap();
+    for rule in &rules {
+        let rank = RootVar::ALL.iter().position(|v| *v == rule.root).unwrap();
+        let env = RootsEnv {
+            states: [RootState::Accepted; 5],
+            nested: false,
+            calls: Default::default(),
+        };
+        let Record::Planned(mut planned) = planned(0, &format!("/r{rank}/a"), 1) else {
+            unreachable!()
+        };
+        planned.rule_id = rule.id.clone();
+        assert!(destination_check(&planned, &env, &rules).is_ok());
+        assert_eq!(env.calls.get(), 2, "{:?}", rule.id);
+    }
 }

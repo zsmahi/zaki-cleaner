@@ -676,7 +676,38 @@ fn moved_root_restores_nothing() {
     }
 }
 
-/// Pris sous `pip\\cache`, dossier supprimé, puis recréé `pip\\Cache` par l'outil.
+/// Cache rangé sous le dossier temporaire : deux racines acceptent le fichier. Quelle que
+/// soit la règle notée, il revient à sa place, et un dossier disparu est recréé.
+#[test]
+fn nested_roots_restore_the_same_file_whatever_the_rule() {
+    let _guard = no_spawn();
+    for (id, root) in [
+        ("temp.user", RootVar::UserTemp),
+        ("pip.http", RootVar::PipHttp),
+    ] {
+        for missing in [false, true] {
+            let mut bench = bench();
+            bench.env.root = bench.base.join("Local");
+            let (_, file) = bench.fill(RootVar::PipHttp);
+            let mut rule = rule(root);
+            rule.id = RuleId(id.into());
+            let rules = [rule];
+            bench.clean(&bench.scan(&rules), &rules);
+            assert!(!file.exists());
+            if missing {
+                fs::remove_dir(file.parent().unwrap()).unwrap();
+            }
+            let restored = restore("1", None, &bench.env, &FsQuarantine, &mut |_, _| {}).unwrap();
+            assert!(!restored.has_failure(), "{id} {missing} : {restored:?}");
+            assert_eq!(
+                fs::read_to_string(&file).unwrap(),
+                file.display().to_string()
+            );
+        }
+    }
+}
+
+/// Pris sous `pip\cache`, dossier supprimé, puis recréé `pip\\Cache` par l'outil.
 #[cfg(windows)]
 #[test]
 fn restore_ignores_folder_case() {
