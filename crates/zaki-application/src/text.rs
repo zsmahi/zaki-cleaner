@@ -256,8 +256,8 @@ pub fn browser_reason(reason: &SkipReason) -> String {
         ),
         SkipReason::ProfilesUnlisted(n) => several(
             *n,
-            "dossier absent de la liste des profils, avec un cache ou un lien, laissé tel quel",
-            "dossiers absents de la liste des profils, avec un cache ou un lien, laissés tels quels",
+            "dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
+            "dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
         ),
         // Dites par l'appelant, avec le dossier.
         SkipReason::Absent

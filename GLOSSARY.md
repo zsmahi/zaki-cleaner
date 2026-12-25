@@ -78,7 +78,7 @@ _En code_ : `ScanIssue` ; `EvaluationIssue` pour un problème relevé en évalua
 _À éviter_ : erreur (sauf quand le scan s'arrête), avertissement
 
 **Règle écartée** :
-Règle non appliquée parce que son cache est absent, illisible, déplacé par une variable d'environnement, ou qu'un lien ou un fichier est à la place d'un de ses dossiers, ou parce que son navigateur est ouvert ou sa liste de profils illisible ; signalée, sans empêcher les autres règles.
+Règle non appliquée parce que son cache est absent, illisible, déplacé par une variable d'environnement, ou qu'un lien ou un fichier est à la place d'un de ses dossiers, ou parce que son navigateur est ouvert ou sa liste de profils illisible ; signalée, sans empêcher les autres règles. Celle d'un navigateur peut n'être écartée qu'en partie : un profil ou un dossier laissé, les autres pris.
 _En code_ : `SkippedRule`
 _À éviter_ : racine refusée (qui empêche tout plan), règle désactivée
 

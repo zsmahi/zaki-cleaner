@@ -228,6 +228,37 @@ fn no_personal_name_in_text_nor_json() {
     }
 }
 
+/// Un seul dossier laissé sur plusieurs : l'en-tête ne dit pas que tout Chrome est écarté.
+#[cfg(windows)]
+#[test]
+fn heading_says_when_only_a_part_is_left() {
+    let bench = with_chrome();
+    let mut rules = rules_for(Platform::Windows).unwrap();
+    rules.retain(|rule| rule.id.0 == "chrome.cache");
+    // Un fichier à la place du second dossier de cache ; aucun profil ailleurs.
+    let place = bench.base.join(r"Local\Google\Chrome\User Data");
+    std::fs::write(place.join(r"Default\Code Cache"), b"").unwrap();
+    let list = r#"{"profile":{"info_cache":{"Default":{}}}}"#;
+    std::fs::write(place.join("Local State"), list).unwrap();
+    let said = || {
+        let scanned = scan(&rules, &bench.env, &StdFileSystem);
+        let (_, cleaned) = bench.clean_rules(&["chrome.cache"], "non\n");
+        [render::text(&scanned, &rules), cleaned]
+    };
+    for text in said() {
+        assert!(
+            text.contains("Règles écartées, en tout ou en partie :\n"),
+            "{text}"
+        );
+        assert!(text.contains("à la place d'un dossier"), "{text}");
+    }
+    // Plus rien d'autre à prendre : l'en-tête ordinaire.
+    std::fs::remove_file(place.join(r"Default\Cache\index")).unwrap();
+    for text in said() {
+        assert!(text.contains("Règles écartées :\n"), "{text}");
+    }
+}
+
 /// `scan`, son JSON et `clean` donnent la raison ; le code de sortie ne change pas.
 #[cfg(windows)]
 #[test]

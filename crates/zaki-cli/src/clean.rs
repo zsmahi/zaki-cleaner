@@ -57,7 +57,7 @@ pub fn run(
         let text = format!("Problèmes au scan :\n{}", issue_lines(&report.issues));
         say(output, &text, 0);
     }
-    let skipped = skipped_text(&report.skipped);
+    let skipped = skipped_text(&report.skipped, &report.findings);
     let volume = match quarantine_volume(env, quarantine) {
         Ok(volume) => volume,
         Err(error) => return say(output, &format!("{skipped}{}\n", unavailable(&error)), 1),
@@ -73,11 +73,14 @@ pub fn run(
     }
 }
 
-fn skipped_text(skipped: &[SkippedRule]) -> String {
+fn skipped_text<'a>(
+    skipped: &[SkippedRule],
+    found: impl IntoIterator<Item = &'a Finding>,
+) -> String {
     if skipped.is_empty() {
         String::new()
     } else {
-        skipped_lines(skipped)
+        skipped_lines(skipped, found)
     }
 }
 
@@ -93,7 +96,12 @@ pub fn confirm_and_clean(
     output: &mut dyn std::io::Write,
 ) -> u8 {
     // Rappelé chaque fois que la question est posée, comme le plan.
-    let elsewhere = skipped_text(&prepared.skipped) + &other_volume(&prepared);
+    let planned_entries = prepared
+        .plan
+        .as_ref()
+        .map_or(&[][..], |plan| plan.entries());
+    let found = planned_entries.iter().chain(&prepared.other_volume);
+    let elsewhere = skipped_text(&prepared.skipped, found) + &other_volume(&prepared);
     let plan = match prepared.plan {
         Ok(plan) => plan,
         Err(refused) if refused.reasons == [PlanRefusal::Empty] => {

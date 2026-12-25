@@ -1,6 +1,6 @@
 //! Rendu en français du rapport de scan, en texte ou en JSON.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,7 +15,9 @@ use zaki_application::{
     EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled, RuleError,
     ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
-use zaki_domain::{EvaluationIssue, Failure, ProposedAction, Record, RiskLevel, Rule};
+use zaki_domain::{
+    EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
+};
 
 /// Exemples affichés au plus par type de problème.
 const EXAMPLES: usize = 3;
@@ -50,7 +52,11 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
         let _ = writeln!(out, "  {}", rule.explanation);
     }
     if !report.skipped.is_empty() {
-        let _ = write!(out, "\n{}", skipped_lines(&report.skipped));
+        let _ = write!(
+            out,
+            "\n{}",
+            skipped_lines(&report.skipped, &report.findings)
+        );
     }
     if !report.issues.is_empty() {
         let _ = write!(out, "\nProblèmes :\n{}", issue_lines(&report.issues));
@@ -289,13 +295,18 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
     (only_rule.findings.len(), only_rule.reclaimable_size())
 }
 
-/// Une ligne par règle écartée. Même rendu pour `zaki scan` et `zaki clean`.
-pub fn skipped_lines(skipped: &[SkippedRule]) -> String {
+/// Une ligne par règle écartée. Même rendu pour `zaki scan` et `zaki clean`. Une règle qui a
+/// quand même des constats dans `found` ne l'est qu'en partie.
+pub fn skipped_lines<'a>(
+    skipped: &[SkippedRule],
+    found: impl IntoIterator<Item = &'a Finding>,
+) -> String {
+    let found: BTreeSet<&RuleId> = found.into_iter().map(|finding| &finding.rule_id).collect();
     let partial = |rule: &SkippedRule| {
         matches!(
             rule.reason,
             SkipReason::ProfilesElsewhere(_) | SkipReason::ProfilesUnlisted(_)
-        )
+        ) || found.contains(&rule.rule_id)
     };
     let mut out = String::from(if skipped.iter().any(partial) {
         "Règles écartées, en tout ou en partie :\n"

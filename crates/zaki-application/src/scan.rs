@@ -47,7 +47,7 @@ pub enum SkipReason {
     ProfilesUnlisted(usize),
 }
 
-/// Règle écartée avant tout parcours, toujours signalée.
+/// Règle écartée, en tout ou pour un seul de ses dossiers ; toujours signalée.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedRule {
     pub rule_id: RuleId,
@@ -165,7 +165,9 @@ fn scan_into(
             report.issues.len(),
             report.skipped.len(),
         );
-        for root in env.roots(rule.root) {
+        let mut roots = env.roots(rule.root).into_iter();
+        // Relu avant chaque dossier, et après le dernier.
+        loop {
             // Ouvert depuis : plus rien n'y est lu, et la règle entière est écartée. Un seul
             // profil trouvé avant ne dirait pas la taille du cache.
             if let Some(reason) = maybe_open(rule, env) {
@@ -179,6 +181,7 @@ fn scan_into(
                 });
                 break;
             }
+            let Some(root) = roots.next() else { break };
             let root = match root {
                 Ok(root) => root,
                 Err(ScanIssue {
@@ -548,7 +551,8 @@ mod tests {
     }
 
     /// Ouvert pendant l'analyse : les profils suivants ne sont pas lus, et ce qui était trouvé
-    /// est abandonné. Un cache disparu, lui, n'écarte que lui-même.
+    /// est abandonné, mais rien de ce qu'une autre règle a trouvé ou signalé. Un cache
+    /// disparu, lui, n'écarte que lui-même.
     #[test]
     fn browser_opened_or_changed_during_the_scan() {
         struct Changing {
@@ -577,7 +581,14 @@ mod tests {
             fn allowed_roots(&self, var: RootVar) -> Vec<PathBuf> {
                 self.env.allowed_roots(var)
             }
-            fn roots(&self, _: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+            fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
+                if !var.is_browser() {
+                    let skipped = ScanIssue {
+                        path: Some(abs("/lien")),
+                        kind: IssueKind::Skipped(SkipReason::NotAFolder),
+                    };
+                    return vec![Err(skipped), self.env.resolve(var)];
+                }
                 ["/a", "/disparu", "/b"].map(|root| Ok(abs(root))).into()
             }
             fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
@@ -599,26 +610,44 @@ mod tests {
         let mut browser = rule(Platform::Linux);
         browser.root = RootVar::Chrome;
         browser.used_by = vec!["chrome.exe".into()];
-        // Un relevé avant la liste des profils, puis un avant chacun des trois dossiers.
-        for (closed_for, walked) in [(1, 0), (2, 1), (3, 1), (4, 2)] {
+        browser.id = RuleId("chrome.cache".into());
+        let rules = [rule(Platform::Linux), browser];
+        let vanished = ScanIssue {
+            path: Some(abs("/a/y")),
+            kind: IssueKind::Vanished,
+        };
+        // Un relevé avant la liste des profils, un avant chacun des trois dossiers, un après.
+        for (closed_for, walked) in [(1, 0), (2, 1), (3, 1), (4, 2), (5, 2)] {
             let fs = FakeFs {
-                entries: vec![Ok(file("/a/x", 30, 1, Some(1)))],
+                entries: vec![Ok(file("/a/x", 30, 1, Some(1))), Err(vanished.clone())],
                 ..FakeFs::default()
             };
             let env = Changing {
                 env: env("/a", &["/a", "/b"]),
                 closed_for: Cell::new(closed_for),
             };
-            let report = scan(std::slice::from_ref(&browser), &env, &fs);
-            assert_eq!(fs.calls.get(), walked, "{closed_for}");
+            let report = scan(&rules, &env, &fs);
+            // L'autre règle, passée avant, a parcouru son dossier.
+            assert_eq!(fs.calls.get(), 1 + walked, "{closed_for}");
             assert!(!report.has_refused_root());
-            let left: Vec<_> = report.skipped.iter().map(|s| &s.reason).collect();
-            if closed_for < 4 {
-                assert_eq!(report.findings, vec![]);
-                assert_eq!(left, [&SkipReason::BrowserOpen]);
+            let found: Vec<_> = report.findings.iter().map(|f| &*f.rule_id.0).collect();
+            let left: Vec<_> = report
+                .skipped
+                .iter()
+                .map(|s| (&*s.rule_id.0, &s.reason))
+                .collect();
+            assert_eq!(left[0], ("temp.user", &SkipReason::NotAFolder));
+            if closed_for < 5 {
+                assert_eq!(found, ["temp.user"], "{closed_for}");
+                assert_eq!(report.issues, std::slice::from_ref(&vanished));
+                assert_eq!(left[1..], [("chrome.cache", &SkipReason::BrowserOpen)]);
             } else {
-                assert_eq!(report.findings.len(), 2);
-                assert!(matches!(left[..], [SkipReason::Unreadable(_)]), "{left:?}");
+                assert_eq!(found, ["chrome.cache", "chrome.cache", "temp.user"]);
+                assert_eq!(report.issues.len(), 3);
+                assert!(
+                    matches!(left[1..], [("chrome.cache", SkipReason::Unreadable(_))]),
+                    "{left:?}"
+                );
             }
         }
     }

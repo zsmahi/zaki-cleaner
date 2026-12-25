@@ -421,7 +421,7 @@ fn open_browser_is_unavailable_and_left_profile_is_said() {
     let closed = exam(false, true);
     assert_eq!(closed["available"], true);
     let both = "1 profil rangé ailleurs, laissé tel quel. 1 dossier absent de la liste des \
-                profils, avec un cache ou un lien, laissé tel quel.";
+                profils, avec un cache, un lien ou un élément illisible, laissé tel quel.";
     assert_eq!(closed["alert"], both);
     // Rien à proposer : les deux raisons sont dites quand même.
     let nothing = exam(false, false);
