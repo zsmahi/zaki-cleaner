@@ -669,10 +669,13 @@ fn what_cannot_be_deleted_is_announced() {
 fn nothing_to_delete_says_why() {
     let (bench, env) = bench();
     let (aside, files) = old_aside(&bench, &env);
+    // Créé avant l'effacement : Linux peut redonner aussitôt le numéro d'un fichier effacé.
+    let other = env.temp.join("un autre.tmp");
+    std::fs::write(&other, "un autre fichier").unwrap();
     for file in &files {
         std::fs::remove_file(file).unwrap();
     }
-    std::fs::write(&files[3], "un autre fichier").unwrap();
+    std::fs::rename(&other, &files[3]).unwrap();
     let answer = bench.call("prepare_deletion", json!({ "id": aside }));
     let answer = answer.unwrap();
     assert_eq!(answer["state"], "refused", "{answer}");

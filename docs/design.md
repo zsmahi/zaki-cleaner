@@ -152,6 +152,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 | Juste avant la destruction | La même | Plus rien, ou un dossier, un lien ou une jonction à sa place | Échoué : code 3, comme à l'affichage |
 
 - La dernière identité notée est celle de la conservation pour un élément conservé modifié, pas celle du scan ; il est toujours affiché « MODIFIÉ ».
+- Limite : Linux peut redonner à un nouveau fichier le numéro d'un fichier effacé. Un fichier mis par un autre programme à la place d'un élément effacé de la quarantaine peut alors passer pour le même fichier, changé : il est nommé « MODIFIÉ » et purgeable après confirmation, au lieu d'être refusé comme autre fichier.
 - Le nombre de liens compte : si l'autre nom d'un fichier disparaît pendant la question, la purge détruirait le dernier exemplaire de ce qu'on a annoncé conservé ailleurs.
 - Ignoré veut dire : le fichier est resté en quarantaine, rien n'est perdu, et une nouvelle purge l'affichera « MODIFIÉ » ou le refusera comme autre fichier. Échoué veut dire : quelque chose demande l'attention de l'utilisateur.
 - Le verrou ne protège que contre `zaki`. C'est la seconde comparaison qui protège du reste. Rien n'est détruit hors du plan montré à l'utilisateur.
