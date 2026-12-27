@@ -14,7 +14,7 @@ use crate::execute::tests::{
     DAY, Disk, FakeEnv, FakeJournal, FakeStore, Log, abs, finding, header, now, plan, rule,
 };
 use crate::execute::{ExecutionReport, ItemResult, execute, reconcile_all};
-use crate::{QuarantineRefused, ScanIssue};
+use crate::{QuarantineRefused, ScanIssue, Step};
 
 /// Quand le navigateur de l'essai est ouvert.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -187,7 +187,7 @@ impl Bench {
             store,
             journal,
             header(),
-            &mut |done, _| self.log.borrow_mut().push(format!("progress {done}")),
+            &mut |step, _| self.log.borrow_mut().push(format!("progress {step:?}")),
         )
     }
 
@@ -436,7 +436,10 @@ fn writing_the_list_reports_progress() {
         .iter()
         .filter(|line| line.starts_with("progress"))
         .collect();
-    let expected = [0, 0, 0, 1, 2, 3].map(|done| format!("progress {done}"));
+    let list = [Step::Preparing(0); 3];
+    let moves = [1, 2, 3].map(Step::Done);
+    let expected = list.iter().chain(&moves);
+    let expected: Vec<_> = expected.map(|step| format!("progress {step:?}")).collect();
     assert_eq!(steps, expected.iter().collect::<Vec<_>>());
 }
 

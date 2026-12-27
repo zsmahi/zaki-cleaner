@@ -13,7 +13,7 @@ use zaki_domain::{
 
 use crate::browser::{CacheLeft, Caches};
 use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
-use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck};
+use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck, Step};
 use crate::rules::builtin_rules;
 use crate::scan::{IssueKind, SkipReason};
 
@@ -172,7 +172,7 @@ pub fn restore<Q: Quarantine>(
             in_quarantine: opened.store.path_in_quarantine(planned.item),
             result,
         });
-        progress(report.items.len(), total);
+        progress(Step::Done(report.items.len()), total);
     }
     Ok(report)
 }

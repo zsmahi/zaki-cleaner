@@ -273,10 +273,26 @@ pub trait LockedQuarantine {
     fn create(&self) -> io::Result<Execution<Self::Journal, Self::Store>>;
 }
 
-/// Appelé après chaque élément traité, avec leur nombre et le total. Il ne rend rien :
-/// un avancement qui ne s'affiche pas n'arrête aucune commande. Rappelé avec le même nombre tant
-/// que la liste d'un dossier de cache s'écrit au journal : rien ne bouge encore.
-pub type Progress<'a> = &'a mut dyn FnMut(usize, usize);
+/// Où en est une commande, avec le nombre d'éléments déjà traités.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// La liste d'un dossier de cache s'écrit au journal : rien de ce dossier ne bouge encore.
+    Preparing(usize),
+    /// Un élément de plus est traité.
+    Done(usize),
+}
+
+impl Step {
+    pub fn done(self) -> usize {
+        match self {
+            Self::Preparing(done) | Self::Done(done) => done,
+        }
+    }
+}
+
+/// Appelé à chaque étape, avec le total. Il ne rend rien : un avancement qui ne s'affiche pas
+/// n'arrête aucune commande.
+pub type Progress<'a> = &'a mut dyn FnMut(Step, usize);
 
 /// Une exécution ouverte.
 pub struct Execution<J, S> {

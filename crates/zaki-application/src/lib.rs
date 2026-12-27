@@ -25,7 +25,7 @@ pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
     CacheFolder, EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
     LockedQuarantine, Outcome, Processes, Progress, Quarantine, QuarantineStore,
-    QuarantineUnavailable, RootCheck, TooRecent, Visited, Visitor,
+    QuarantineUnavailable, RootCheck, Step, TooRecent, Visited, Visitor,
 };
 pub use purge::{
     ExcludedItem, NotPurgeable, PreparedPurge, PurgeReport, PurgeResult, PurgedItem, prepare_purge,

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Value, json};
 use tauri::State;
 use zaki_application::text::{Tally, screen_size};
-use zaki_application::{ExecutionRefused, Progress};
+use zaki_application::{ExecutionRefused, Progress, Step};
 use zaki_domain::{CleaningPlan, Finding};
 
 use crate::aside::{Aside, Kept};
@@ -43,9 +43,9 @@ struct Moving {
 }
 
 impl Moving {
-    fn step(&mut self, done: usize, total: usize) {
-        self.preparing = done == self.done && done < total;
-        (self.done, self.total) = (done, total);
+    fn step(&mut self, step: Step, total: usize) {
+        self.preparing = matches!(step, Step::Preparing(_));
+        (self.done, self.total) = (step.done(), total);
     }
 }
 
@@ -386,8 +386,8 @@ impl Session {
         };
         self.stop();
         let _working = lock(&self.working);
-        let result = work(ready, &mut |done, total| {
-            lock(&self.moving).step(done, total);
+        let result = work(ready, &mut |step, total| {
+            lock(&self.moving).step(step, total);
         });
         match result {
             Err(refusal) => refusal.view(),
@@ -539,16 +539,19 @@ pub fn moved(session: State<'_, Session>) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::Moving;
+    use super::{Moving, Step};
 
     #[test]
-    fn same_count_again_means_preparing() {
+    fn preparing_is_what_the_engine_says() {
         let mut moving = Moving::default();
-        let mut step = |done| {
-            moving.step(done, 3);
-            moving.preparing
+        let mut seen = |step| {
+            moving.step(step, 3);
+            (moving.done, moving.preparing)
         };
-        let seen = [0, 0, 1, 1, 2, 3].map(&mut step);
-        assert_eq!(seen, [true, true, false, true, false, false]);
+        assert_eq!(seen(Step::Preparing(0)), (0, true));
+        assert_eq!(seen(Step::Done(1)), (1, false));
+        // Un nombre répété ne suffit pas.
+        assert_eq!(seen(Step::Done(1)), (1, false));
+        assert_eq!(seen(Step::Preparing(1)), (1, true));
     }
 }

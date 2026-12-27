@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use zaki_application::{
-    Environment, PurgeReport, PurgeResult, RestoreReport, RestoreResult, Selector, builtin_rules,
-    clean, list, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
+    Environment, PurgeReport, PurgeResult, RestoreReport, RestoreResult, Selector, Step,
+    builtin_rules, clean, list, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
 };
 use zaki_domain::{ElementStatus, Platform, RootVar, Rule, RuleId, element_states};
 use zaki_infra::{FsQuarantine, JournalFile, StdFileSystem};
@@ -58,7 +58,7 @@ fn bench(count: usize) -> Bench {
     Bench { _dir: dir, base }
 }
 
-fn clean_all(base: &Path, progress: &mut dyn FnMut(usize, usize)) {
+fn clean_all(base: &Path, progress: &mut dyn FnMut(Step, usize)) {
     let (env, rules) = (env(base), rules());
     let report = scan(&rules, &env, &StdFileSystem);
     let volume = quarantine_volume(&env, &FsQuarantine).unwrap();
@@ -70,7 +70,7 @@ fn clean_all(base: &Path, progress: &mut dyn FnMut(usize, usize)) {
 fn restore_some(
     base: &Path,
     selectors: Option<&[Selector]>,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(Step, usize),
 ) -> RestoreReport {
     restore("1", selectors, &env(base), &FsQuarantine, progress).unwrap()
 }
@@ -78,7 +78,7 @@ fn restore_some(
 fn purge_some(
     base: &Path,
     selectors: Option<&[Selector]>,
-    progress: &mut dyn FnMut(usize, usize),
+    progress: &mut dyn FnMut(Step, usize),
 ) -> PurgeReport {
     let mut prepared = prepare_purge("1", selectors, &env(base), &FsQuarantine).unwrap();
     let approved = prepared.plan.take().unwrap().approve();
@@ -166,7 +166,11 @@ fn restore_part_purge_part_then_rest() {
     let total = COUNT as u64;
     let mut steps = Vec::new();
     clean_all(&bench.base, &mut |done, of| steps.push((done, of)));
-    let expected = |count: usize| (1..=count).map(|done| (done, count)).collect::<Vec<_>>();
+    let expected = |count: usize| {
+        (1..=count)
+            .map(|done| (Step::Done(done), count))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(steps, expected(COUNT), "avancement");
     let all: BTreeSet<u64> = (0..total).collect();
     let state = bench.states(COUNT);
@@ -246,8 +250,8 @@ fn run_until_killed() {
         return;
     };
     let base = Path::new(&base);
-    let announce = &mut |done, _| {
-        if done == KILLED_AFTER {
+    let announce = &mut |step, _| {
+        if step == Step::Done(KILLED_AFTER) {
             println!("REACHED");
         }
     };

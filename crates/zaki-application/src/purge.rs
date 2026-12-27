@@ -17,7 +17,7 @@ use crate::command::{
     ExecutionRefused, Opened, OpenedExecution, Reconciled, Selector, open_execution, select,
 };
 use crate::ports::{
-    Environment, Inspected, Journal, Outcome, Progress, Quarantine, QuarantineStore,
+    Environment, Inspected, Journal, Outcome, Progress, Quarantine, QuarantineStore, Step,
 };
 
 /// Pourquoi un élément n'entre pas dans le plan.
@@ -315,7 +315,7 @@ pub fn purge<Q: Quarantine>(
             in_quarantine: execution.store.path_in_quarantine(entry.shown.item),
             result,
         });
-        progress(items.len(), approved.entries().len());
+        progress(Step::Done(items.len()), approved.entries().len());
     }
     PurgeReport {
         reconciled,

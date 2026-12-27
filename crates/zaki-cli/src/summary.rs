@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
+use zaki_application::Step;
 use zaki_domain::RuleId;
 
 pub use zaki_application::text::{Tally, files};
@@ -59,23 +60,19 @@ pub fn report(lines: &[Line]) -> String {
     text + &listed
 }
 
-/// Une ligne d'avancement par période, au plus ; « Préparation… » tant que le nombre ne change
-/// pas : la liste s'écrit au journal. Si elle ne peut pas être écrite, la
-/// commande continue.
+/// Une ligne d'avancement par période, au plus. Si elle ne peut pas être écrite, la commande
+/// continue.
 pub fn progress(
     output: &mut dyn std::io::Write,
     every: Duration,
-) -> impl FnMut(usize, usize) + use<'_> {
+) -> impl FnMut(Step, usize) + use<'_> {
     let mut last = Instant::now();
-    let mut before = 0;
-    move |done, total| {
-        let preparing = std::mem::replace(&mut before, done) == done;
-        if done < total && last.elapsed() >= every {
+    move |step, total| {
+        if step.done() < total && last.elapsed() >= every {
             last = Instant::now();
-            let line = if preparing {
-                "  Préparation…\n".to_owned()
-            } else {
-                format!("  {done} sur {} traités…\n", files(total))
+            let line = match step {
+                Step::Preparing(_) => "  Préparation…\n".to_owned(),
+                Step::Done(done) => format!("  {done} sur {} traités…\n", files(total)),
             };
             let _ = output
                 .write_all(line.as_bytes())
@@ -92,16 +89,19 @@ mod tests {
     fn progress_is_written_once_per_period() {
         let mut output = Vec::new();
         let mut step = progress(&mut output, Duration::ZERO);
-        step(0, 3);
-        step(1, 3);
-        step(1, 3);
-        step(2, 3);
-        step(3, 3);
+        step(Step::Preparing(0), 3);
+        step(Step::Done(1), 3);
+        // Un nombre répété ne suffit pas : seul le moteur le dit.
+        step(Step::Done(1), 3);
+        step(Step::Preparing(1), 3);
+        step(Step::Done(2), 3);
+        step(Step::Done(3), 3);
         drop(step);
         // Rien pour le dernier : le compte rendu suit.
         let text = String::from_utf8(output).unwrap();
         let lines = [
             "  Préparation…",
+            "  1 sur 3 fichiers traités…",
             "  1 sur 3 fichiers traités…",
             "  Préparation…",
             "  2 sur 3 fichiers traités…",
@@ -110,7 +110,7 @@ mod tests {
 
         let mut output = Vec::new();
         let mut step = progress(&mut output, Duration::from_secs(3600));
-        step(1, 2);
+        step(Step::Done(1), 2);
         drop(step);
         assert!(output.is_empty());
     }

@@ -411,7 +411,7 @@ fn progress_failure_does_not_stop() {
     let mut closed = Closing { left: 0 };
     let mut step = zaki_cli::summary::progress(&mut closed, std::time::Duration::ZERO);
     for done in 1..=3 {
-        step(done, 3);
+        step(zaki_application::Step::Done(done), 3);
         calls += 1;
     }
     assert_eq!(calls, 3);

@@ -14,7 +14,7 @@ use zaki_domain::{
 };
 
 use crate::browser::{Browsers, CacheLeft};
-use crate::ports::{Environment, Journal, Outcome, Progress, QuarantineStore, RootCheck};
+use crate::ports::{Environment, Journal, Outcome, Progress, QuarantineStore, RootCheck, Step};
 
 /// Issue d'un élément du plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub(crate) fn execute<S: QuarantineStore>(
                 noted.insert(next);
                 if ahead {
                     // Rien de plus n'est traité, mais l'appelant sait que le travail avance.
-                    progress(report.items.len(), entries.len());
+                    progress(Step::Preparing(report.items.len()), entries.len());
                 }
             }
             if ahead {
@@ -157,7 +157,7 @@ pub(crate) fn execute<S: QuarantineStore>(
             }
             let left = ItemResult::CacheLeft(left);
             report.items.push((finding.path.clone(), left));
-            progress(report.items.len(), entries.len());
+            progress(Step::Done(report.items.len()), entries.len());
             continue;
         }
         let processed = process(finding, item, rules, env, store);
@@ -168,7 +168,7 @@ pub(crate) fn execute<S: QuarantineStore>(
         browsers.after(finding, processed.result == ItemResult::Done);
         report.quarantined_bytes += processed.quarantined_bytes;
         report.items.push((finding.path.clone(), processed.result));
-        progress(report.items.len(), entries.len());
+        progress(Step::Done(report.items.len()), entries.len());
         if let Err(error) = written.and(processed.stop) {
             stop(&mut report, index + 1, error);
             return report;
