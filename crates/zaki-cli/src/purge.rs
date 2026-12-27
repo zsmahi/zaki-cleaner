@@ -71,6 +71,11 @@ pub fn run(
     match ask(&text, list.as_ref(), "purger", input, output) {
         Decision::Approved => {}
         Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
+        Decision::NotRecognised => {
+            let text = "\nRéponse non reconnue : seul « purger », en minuscules et sans espace, \
+                        approuve.\nAbandon : rien n'a été touché.\n";
+            return say(output, text, 4);
+        }
         Decision::NotShown => return 1,
     }
     let purged_all = purge(

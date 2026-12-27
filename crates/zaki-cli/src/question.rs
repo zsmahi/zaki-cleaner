@@ -18,7 +18,10 @@ pub struct List<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Approved,
+    /// Refus simple : « non », ligne vide ou fin de l'entrée.
     Abandoned,
+    /// Autre chose que le mot attendu : l'utilisateur croit peut-être avoir approuvé.
+    NotRecognised,
     /// Le plan n'a pas pu être affiché : rien n'a été lu après.
     NotShown,
 }
@@ -39,15 +42,20 @@ pub fn ask(
         if !show(output, &shown()) {
             return Decision::NotShown;
         }
-        let Some(answer) = read_answer(input, longest) else {
-            return Decision::Abandoned;
+        let answer = match read_answer(input, longest) {
+            Answer::Line(answer) => answer,
+            Answer::End => return Decision::Abandoned,
+            Answer::TooLong => return Decision::NotRecognised,
         };
         if answer == word {
             return Decision::Approved;
         }
         let asked = list.and_then(|list| Some((list, listed_rule(&answer, &list.rules)?)));
         let Some((list, rule)) = asked else {
-            return Decision::Abandoned;
+            if answer.is_empty() || answer.eq_ignore_ascii_case("non") {
+                return Decision::Abandoned;
+            }
+            return Decision::NotRecognised;
         };
         if let Some(end) = pages(&(list.lines)(rule), longest, input, output) {
             return end;
@@ -89,9 +97,9 @@ fn pages(
             return Some(Decision::NotShown);
         }
         match read_answer(input, longest) {
-            None => return Some(Decision::Abandoned),
-            Some(answer) if answer.is_empty() => {}
-            Some(_) => break,
+            Answer::End | Answer::TooLong => return Some(Decision::Abandoned),
+            Answer::Line(answer) if answer.is_empty() => {}
+            Answer::Line(_) => break,
         }
     }
     // La question reprend sur sa propre ligne, même si l'entrée n'est pas un clavier.
@@ -106,16 +114,26 @@ fn show(output: &mut dyn Write, text: &str) -> bool {
     written.and_then(|()| output.flush()).is_ok()
 }
 
-/// Une réponse sans sa fin de ligne. `None` : fin de l'entrée, entrée illisible, ou
-/// réponse trop longue : lue en partie, son reste passerait pour la réponse suivante.
-fn read_answer(input: &mut dyn BufRead, longest: usize) -> Option<String> {
+enum Answer {
+    /// Sans sa fin de ligne.
+    Line(String),
+    /// Fin de l'entrée, ou entrée illisible.
+    End,
+    /// Lue en partie : son reste passerait pour la réponse suivante, plus rien n'est lu.
+    TooLong,
+}
+
+fn read_answer(input: &mut dyn BufRead, longest: usize) -> Answer {
     // « \r\n » et un caractère de plus : une longue entrée n'est pas lue en entier.
     let bound = longest + 3;
     let mut line = String::new();
-    let read = input.take(bound as u64).read_line(&mut line).ok()?;
+    let Ok(read) = input.take(bound as u64).read_line(&mut line) else {
+        return Answer::End;
+    };
     match line.strip_suffix('\n') {
-        Some(answer) => Some(answer.strip_suffix('\r').unwrap_or(answer).to_owned()),
-        None if read == 0 || read == bound => None,
-        None => Some(line),
+        Some(answer) => Answer::Line(answer.strip_suffix('\r').unwrap_or(answer).to_owned()),
+        None if read == 0 => Answer::End,
+        None if read == bound => Answer::TooLong,
+        None => Answer::Line(line),
     }
 }

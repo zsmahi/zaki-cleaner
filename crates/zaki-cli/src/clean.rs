@@ -137,7 +137,9 @@ pub fn confirm_and_clean(
     };
     match ask(&shown, list.as_ref(), "oui", input, output) {
         Decision::Approved => {}
-        Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
+        Decision::Abandoned | Decision::NotRecognised => {
+            return say(output, "\nAbandon : rien n'a été touché.\n", 4);
+        }
         Decision::NotShown => return 1,
     }
     let rule_ids: Vec<RuleId> = entries.iter().map(|entry| entry.rule_id.clone()).collect();

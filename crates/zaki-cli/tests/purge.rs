@@ -107,6 +107,37 @@ fn only_exact_purger_approves() {
     }
 }
 
+/// Une réponse proche de « purger » est refusée en disant pourquoi ; un simple refus, non.
+/// Ce qui a été tapé n'est pas recopié.
+#[test]
+fn refused_answer_says_which_word_is_expected() {
+    let bench = cleaned(&TWO);
+    let why = "Réponse non reconnue : seul « purger », en minuscules et sans espace, approuve.\n";
+    let end = "\nAbandon : rien n'a été touché.\n";
+    let long = format!("purger{}\n", " ".repeat(50));
+    for (answer, explained) in [
+        ("Purger\n", true),
+        ("PURGER\r\n", true),
+        ("purger \n", true),
+        ("oui\n", true),
+        (&*long, true),
+        ("non\n", false),
+        ("Non\n", false),
+        ("\n", false),
+        ("", false),
+    ] {
+        let (code, output) = purge(&bench, None, answer);
+        assert_eq!(code, 4, "{answer:?} : {output}");
+        let said = format!("\n{why}{}", &end[1..]);
+        assert!(
+            output.ends_with(if explained { &said } else { end }),
+            "{output}"
+        );
+        assert_eq!(output.contains(why), explained, "{answer:?} : {output}");
+        assert!(!output.contains("PURGER"), "{output}");
+    }
+}
+
 /// La borne suit le mot attendu : son `\r\n` et un caractère de trop.
 #[test]
 fn answer_bound_follows_the_word() {
