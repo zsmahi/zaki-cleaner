@@ -11,7 +11,7 @@ use zaki_application::{
 };
 use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
 
-use crate::question::{Decision, List, ask};
+use crate::question::{Decision, List, Word, ask};
 use crate::render::{
     disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
     still_there, stopped_line, substitute, visible,
@@ -68,7 +68,7 @@ pub fn run(
     });
     let text = || format!("{before}{}", plan_text(&plan, &after));
     // Rien n'est lu ni détruit si l'utilisateur n'a pas pu voir le plan.
-    match ask(&text, list.as_ref(), "purger", input, output) {
+    match ask(&text, list.as_ref(), Word::Exact("purger"), input, output) {
         Decision::Approved => {}
         Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
         Decision::NotRecognised => {

@@ -108,18 +108,22 @@ fn long_answer_is_refused() {
 }
 
 #[test]
-fn only_exact_oui_approves() {
-    for answer in ["oui\n", "oui\r\n", "oui"] {
+fn only_oui_in_any_case_approves() {
+    for answer in ["oui\n", "oui\r\n", "oui", "Oui\n", "OUI\r\n", "oUi"] {
         let bench = bench(&TWO);
         let (code, output) = bench.answer(answer);
         assert_eq!(code, 0, "{answer:?} : {output}");
         assert!(!bench.env.root.join("a.tmp").exists(), "{answer:?}");
     }
     for answer in [
-        "Oui\n",
         "ui\n",
-        "OUI\n",
         "o\n",
+        "O\n",
+        "ouii\n",
+        "Ouii\n",
+        "oui.\n",
+        "purger\n",
+        "non\n",
         "yes\n",
         " oui\n",
         "oui \n",
@@ -140,6 +144,10 @@ fn only_exact_oui_approves() {
             output.ends_with("Abandon : rien n'a été touché.\n"),
             "{output}"
         );
+        // Un simple refus n'a rien à expliquer.
+        let plain = ["\n", "", "non\n"].contains(&answer);
+        let why = "Réponse non reconnue : seul « oui », sans espace, approuve.\n";
+        assert_eq!(output.contains(why), !plain, "{answer:?} : {output}");
         assert!(
             !bench.env.quarantine().exists(),
             "{answer:?} : quarantaine créée"

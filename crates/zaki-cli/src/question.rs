@@ -26,12 +26,35 @@ pub enum Decision {
     NotShown,
 }
 
+/// La seule réponse qui approuve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Word<'a> {
+    /// Au caractère près : ce qui suit est définitif.
+    Exact(&'a str),
+    /// Majuscules ou minuscules : ce qui suit se défait (ADR 0001).
+    AnyCase(&'a str),
+}
+
+impl Word<'_> {
+    fn len(self) -> usize {
+        let (Self::Exact(word) | Self::AnyCase(word)) = self;
+        word.len()
+    }
+
+    fn is(self, answer: &str) -> bool {
+        match self {
+            Self::Exact(word) => answer == word,
+            Self::AnyCase(word) => answer.eq_ignore_ascii_case(word),
+        }
+    }
+}
+
 /// Montre `shown`, qui finit par la question, puis lit la réponse. Seul `word`
 /// approuve, et seulement ici : jamais depuis une page de la liste.
 pub fn ask(
     shown: &dyn Fn() -> String,
     list: Option<&List>,
-    word: &str,
+    word: Word,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> Decision {
@@ -47,7 +70,7 @@ pub fn ask(
             Answer::End => return Decision::Abandoned,
             Answer::Garbled => return Decision::NotRecognised,
         };
-        if answer == word {
+        if word.is(&answer) {
             return Decision::Approved;
         }
         let asked = list.and_then(|list| Some((list, listed_rule(&answer, &list.rules)?)));

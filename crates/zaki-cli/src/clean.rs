@@ -13,7 +13,7 @@ use zaki_application::{
 };
 use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
 
-use crate::question::{Decision, List, ask};
+use crate::question::{Decision, List, Word, ask};
 use crate::render::{
     cache_left, display_path, failure, format_size, freed, ignore_reason, issue_lines, reconciled,
     rule_error, say, skipped_lines, stopped_line, substitute, unavailable, visible,
@@ -135,10 +135,13 @@ pub fn confirm_and_clean(
         };
         format!("{elsewhere}{text}")
     };
-    match ask(&shown, list.as_ref(), "oui", input, output) {
+    match ask(&shown, list.as_ref(), Word::AnyCase("oui"), input, output) {
         Decision::Approved => {}
-        Decision::Abandoned | Decision::NotRecognised => {
-            return say(output, "\nAbandon : rien n'a été touché.\n", 4);
+        Decision::Abandoned => return say(output, "\nAbandon : rien n'a été touché.\n", 4),
+        Decision::NotRecognised => {
+            let text = "\nRéponse non reconnue : seul « oui », sans espace, approuve.\n\
+                        Abandon : rien n'a été touché.\n";
+            return say(output, text, 4);
         }
         Decision::NotShown => return 1,
     }

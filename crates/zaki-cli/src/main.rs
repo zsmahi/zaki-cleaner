@@ -19,7 +19,8 @@ const USAGE: &str = "Usage : zaki scan [--json]
         zaki purge <exécution> [<élément>…]
   scan        liste ce qu'un nettoyage proposerait, sans rien modifier
   --json      sortie JSON
-  clean       met en quarantaine ce que le scan propose, après la réponse « oui » ;
+  clean       met en quarantaine ce que le scan propose, après la réponse « oui »,
+              en majuscules ou en minuscules ;
               toutes les règles, navigateurs compris, ou celles nommées (par
               exemple npm.cache)
               Au-delà de 50 fichiers, un résumé par règle ; la réponse « liste » les
@@ -29,7 +30,8 @@ const USAGE: &str = "Usage : zaki scan [--json]
               et son numéro
   restore     remet à leur place les éléments d'une exécution, tous ou ceux nommés
   purge       détruit DÉFINITIVEMENT des fichiers en quarantaine, tous ceux d'une
-              exécution ou ceux nommés, après la réponse « purger »
+              exécution ou ceux nommés, après la réponse « purger »,
+              exactement
 Un élément se désigne par son numéro (12), une plage (100-250) ou une règle
 (pip.http) ; une plage et une règle ne prennent que ce qui est en quarantaine.
 Un cache déplacé par une variable d'environnement est écarté et signalé. Un cache
