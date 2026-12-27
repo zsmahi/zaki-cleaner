@@ -2,7 +2,7 @@
 
 `zaki clean` scanne, affiche chaque fichier, demande la réponse exacte « oui » et exécute dans le même processus : aucun fichier de plan, aucune option `--yes`. Un plan écrit sur le disque pourrait être modifié par n'importe quel programme de l'utilisateur entre l'approbation et l'exécution ; il faudrait le revalider comme une entrée hostile, et l'approbation ne porterait plus sur ce qui est exécuté. Ce qui est affiché est exactement ce qui est exécuté.
 
-> **Amendement, 27 décembre 2026 (v0.4.1) :** `zaki clean` accepte « oui » quelle que soit la casse, et rien d'autre. Raison : lors de l'essai de la v0.4 sur une vraie machine, « Oui » a été refusé sans explication, et l'utilisateur a cru la mise de côté faite. Une majuscule ne laisse aucun doute sur l'intention, et une mise de côté se défait. La décision ci-dessus, garder le plan en mémoire, ne change pas. `zaki purge`, définitif, exige toujours « purger » exactement.
+> **Amendement, 27 décembre 2026 (v0.4.1) :** `zaki clean` accepte « oui » quelle que soit la casse, et rien d'autre. Raison : lors de l'essai de la v0.4 sur une vraie machine, « Oui » a été refusé sans explication, et l'utilisateur a cru la mise de côté faite. Une majuscule ne laisse aucun doute sur l'intention, et une mise de côté ne détruit rien : elle se défait, sauf en général pour le cache d'un navigateur déjà rouvert, ce que la question dit. La décision ci-dessus, garder le plan en mémoire, ne change pas. `zaki purge`, définitif, exige toujours « purger » exactement.
 
 ## Conséquences
 

@@ -288,7 +288,12 @@ fn list_is_the_executed_plan() {
 fn approval_word_inside_pages_never_approves() {
     let bench = with_files(120);
     let before = bench.snapshot();
-    for answers in ["liste\noui\n", "liste\n\noui\n", "liste temp.user\noui\n"] {
+    for answers in [
+        "liste\noui\n",
+        "liste\nOUI\n",
+        "liste\n\noui\n",
+        "liste temp.user\noui\n",
+    ] {
         let (code, output) = clean(&bench, answers);
         assert_eq!(code, 4, "{answers:?} : {output}");
         assert_eq!(output.matches(CLEAN).count(), 2, "{answers:?} : {output}");

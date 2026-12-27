@@ -31,7 +31,7 @@ pub enum Decision {
 pub enum Word<'a> {
     /// Au caractère près : ce qui suit est définitif.
     Exact(&'a str),
-    /// Majuscules ou minuscules : ce qui suit se défait (ADR 0001).
+    /// Majuscules ou minuscules : ce qui suit ne détruit rien (ADR 0001).
     AnyCase(&'a str),
 }
 
