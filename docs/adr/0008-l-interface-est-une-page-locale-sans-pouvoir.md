@@ -18,5 +18,5 @@ L'interface est une application Tauri dont la page, embarquée dans le programme
 
 - `rust-version` passe à 1.92, exigé par Tauri.
 - Tauri amène beaucoup de paquets : leurs licences et leurs failles connues sont vérifiées à l'ajout et à chaque mise à jour.
-- Sous Windows, WebView2 garde ses propres données dans `%LOCALAPPDATA%\io.github.zsmahi.zaki-cleaner`.
+- Sous Windows, WebView2 garde ses propres données dans `%LOCALAPPDATA%\io.github.zsmahi.zaki-cleaner`. Il peut envoyer à Microsoft des données de diagnostic, selon les réglages de Windows : le README le dit.
 - Des tests vérifient que les commandes de Tauri sont refusées à la page, que la fenêtre ne la quitte pas, et qu'elle ne contient aucune adresse extérieure.

@@ -51,11 +51,11 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 6. Les règles à risque sont décochées par défaut.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
 
-**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite de la v0.2 à la v0.2.2 ; à partir de la v1.1, il est copié, vérifié, puis retiré (voir Stockage).
+**Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite de la v0.2 à la v0.2.2 ; à partir de la v0.7, il est copié, vérifié, puis retiré (voir Stockage).
 
-**Assistant privilégié** : il ne fait pas confiance à l’application. Il reçoit des identifiants de règles et de cibles, les revalide avec ses propres règles embarquées, jamais avec des fichiers modifiables par l’utilisateur, et refuse tout le reste. La v0.x s’en passe et se limite aux fichiers de l’utilisateur.
+**Assistant privilégié** : il ne fait pas confiance à l’application. Il reçoit des identifiants de règles et de cibles, les revalide avec ses propres règles embarquées, jamais avec des fichiers modifiables par l’utilisateur, et refuse tout le reste. Jusqu’à la v0.8, Zaki s’en passe et se limite aux fichiers de l’utilisateur ; la v0.9 le conçoit, avec son ADR.
 
-**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v1.1 : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
+**Stockage de la quarantaine** : dans les données applicatives de l’utilisateur, avec chemin d’origine, identité et règle ; jamais sous une racine de la liste blanche ni dans un dossier temporaire. Une zone par volume est écartée : sous Linux, elle tomberait dans `/tmp` ou `/var/tmp`, parfois en mémoire. Même volume : renommage sans écrasement. Entre volumes, à partir de la v0.7 : copie, vérification, puis retrait de l’original, avec un journal qui permet la réconciliation après interruption.
 
 **Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
@@ -129,7 +129,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ## Purge (v0.2.1)
 
-`zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v1.1 ; un plan de nettoyage qui contient une suppression reste refusé.
+`zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.7 ; un plan de nettoyage qui contient une suppression reste refusé.
 
 **Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger » en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface (ADR 0007), relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
 
@@ -222,7 +222,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ## Navigateurs (v0.4)
 
-La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.4.2, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.4.3, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
 
 ### Ce qui est pris
 
@@ -286,8 +286,8 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 ### Hors périmètre
 
-- **Firefox** : v0.4.2, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
-- **Safari** : livré avec macOS, en v1.3. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
+- **Firefox** : v0.4.3, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
+- **Safari** : livré avec macOS, en v1.2. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
 - **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé, à son emplacement habituel seulement (`<Local>\Microsoft\Windows\INetCache`) : s'il a été déplacé, son nouvel emplacement n'est pas protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
 
@@ -408,13 +408,20 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.3** | Interface Tauri, avec les règles actuelles | L’écran reflète exactement le plan du moteur |
 | **v0.4** | Cache de cinq navigateurs, sous Windows : Chrome, Edge, Brave, Opera, Vivaldi | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
 | **v0.4.1** | Corrections de la v0.4 : avertissement de la purge, réponses à la question | Les cinq navigateurs repassent leur essai |
-| **v0.4.2** | Cache de Firefox, sous Windows | Même critère ; redémarrage et profils prouvés d'abord |
-| **v0.5** | Corbeille | Conception et ADR propres, acceptés avant le code |
-| **v1.0** | Publication, sous Windows seulement : installateur, signature, anglais | Distribution reproductible et signée |
-| **v1.1** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
-| **v1.2** | Publication sous Linux | Mêmes garanties que sous Windows |
-| **v1.3** | Publication sous macOS, cache de Safari | Mêmes garanties que sous Windows |
-| **v1.4** | Diagnostic, gros fichiers, démarrage réversible | Le diagnostic ne détruit rien |
+| **v0.4.2** | Préversion pour quelques testeurs connus, sous Windows 11 : ZIP non signé, transmis à la main | Les deux programmes démarrent sur un Windows neuf ; aucun retour demandé n'expose de chemin personnel |
+| **v0.4.3** | Cache de Firefox, sous Windows, s'il est prouvé | Même critère que la v0.4 ; redémarrage et profils prouvés d'abord |
+| **v0.5** | Anglais et français ; rappel de l'espace mis de côté ; historique ; rapport de problème anonymisé | Rien n'est supprimé automatiquement ; le rapport est montré en entier avant d'être copié, ne contient ni chemin ni nom de compte, et Zaki ne l'envoie pas |
+| **v0.6** | Corbeille ; exclusions choisies par l'utilisateur | Conception et ADR propres, acceptés avant le code ; une exclusion ne peut que retirer des fichiers, jamais en ajouter |
+| **v0.7** | Mise de côté entre volumes ; diagnostic en lecture seule des gros fichiers et des programmes au démarrage | Aucun original n’est retiré avant que sa copie soit vérifiée ; le diagnostic ne modifie rien |
+| **v0.8** | Caches d'applications et de développeur | Chaque dossier prouvé avec la vraie application ; aucun autre dossier touché |
+| **v0.9** | Nettoyage de Windows, hors registre | Droits d'administrateur : conception et ADR propres, acceptés avant le code |
+| **v1.0** | Publication signée, sous Windows 10 et 11 : installateur, avertissement de nouvelle version | Distribution reproductible et signée ; l'avertissement ne télécharge et n'installe rien |
+| **v1.1** | Publication sous Linux | Mêmes garanties que sous Windows |
+| **v1.2** | Publication sous macOS, cache de Safari | Mêmes garanties que sous Windows |
+
+Feuille de route revue le 27 décembre 2026. Après la v1.0, sans numéro : analyse planifiée, qui n'approuve ni ne nettoie rien (ADR 0001), et recherche de doublons. Seule la désactivation réversible des programmes au démarrage, prévue avant en v1.4, n'a pas encore de place.
+
+**Préversion (v0.4.2)** : ce n'est pas une publication. Le ZIP est construit par la CI et transmis par l'auteur à des personnes qu'il connaît, avec son empreinte par un autre moyen. Ni page Release, ni annonce, ni signature. Les programmes ne dépendent d'aucune bibliothèque Visual C++ à installer. Un testeur recopie ses constats à la main : les sorties, les écrans de détail et le journal contiennent des chemins personnels.
 
 La CI reste obligatoire sur les trois OS dans toutes les versions.
 

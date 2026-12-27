@@ -29,4 +29,4 @@ Complète l'ADR 0004 sans changer ce qui peut être détruit : seulement dans la
   - Entrée et Espace qui activent « Supprimer définitivement » après un déplacement de la sélection par l'utilisateur, et jamais avant ;
   - Entrée ou Espace maintenue ou répétée depuis l'écran précédent, sans effet jusqu'au relâchement ;
   - l'identifiant refusé s'il est inconnu, déjà utilisé ou abandonné.
-- La corbeille reste hors de cette décision : la vider détruit hors de la quarantaine et demandera son propre ADR (v0.5).
+- La corbeille reste hors de cette décision : la vider détruit hors de la quarantaine et demandera son propre ADR (v0.6).

@@ -63,7 +63,7 @@ pub fn build<R: Runtime>(
         .build();
     builder
         // Sous macOS, « Quitter » du menu fourni par Tauri arrête tout sans rien demander.
-        // Celui du Dock reste à traiter avant la publication sur macOS (v1.3).
+        // Celui du Dock reste à traiter avant la publication sur macOS (v1.2).
         .enable_macos_default_menu(false)
         .plugin(stay_on_page)
         .manage(Notice(notice_text.map(str::to_owned)))

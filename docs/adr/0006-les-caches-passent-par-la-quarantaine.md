@@ -1,6 +1,6 @@
 # Les caches passent par la quarantaine
 
-> Depuis le 23 décembre 2026, la quarantaine entre volumes est la v1.1 : lire « v1.1 » là où ce texte dit « v0.2.3 ».
+> Depuis le 27 décembre 2026, la quarantaine entre volumes est la v0.7 : lire « v0.7 » là où ce texte dit « v0.2.3 ».
 
 La conception prévoyait la suppression directe des caches régénérables. Ils sont mis en quarantaine, puis purgés, comme les fichiers temporaires.
 

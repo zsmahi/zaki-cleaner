@@ -11,7 +11,7 @@ Les autres règles prennent des fichiers indépendants, âgés d'au moins 7 jour
 
 Le déplacement reste fait un fichier à la fois, chacun montré, vérifié et noté au journal : « en entier » décrit ce qui est choisi, pas une opération sur un dossier. L'ADR 0004 ne change pas.
 
-**Firefox (v0.4.2) :** il n'écrit son index qu'après environ deux minutes d'usage. Un cache sans index y est normal : les règles sur l'index seront à revoir pour lui.
+**Firefox (v0.4.3) :** il n'écrit son index qu'après environ deux minutes d'usage. Un cache sans index y est normal : les règles sur l'index seront à revoir pour lui.
 
 ## Considered Options
 

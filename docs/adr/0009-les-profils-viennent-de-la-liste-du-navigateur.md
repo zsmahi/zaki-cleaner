@@ -2,7 +2,7 @@
 
 Un navigateur a un cache par profil : une règle de navigateur a donc plusieurs racines. Zaki lit la liste officielle du navigateur pour savoir quels profils existent, mais n'y prend que des noms de dossiers. Le début et la fin du chemin restent écrits dans le code.
 
-**Portée (arrêt 1, 24 décembre 2026) :** la v0.4 ne lit que `Local State`. Tout ce qui concerne Firefox, `profiles.ini`, sa base SQLite et `rusqlite` compris, attend la v0.4.2 ; c'est gardé ici comme point de départ. **Décidé le 27 décembre 2026 :** `profiles.ini` seul, sans la base SQLite ni `rusqlite`. Un profil qui n'est que dans la base est signalé et laissé. Tout ce qui suit sur la base et `rusqlite` est donc écarté, et gardé pour mémoire.
+**Portée (arrêt 1, 24 décembre 2026) :** la v0.4 ne lit que `Local State`. Tout ce qui concerne Firefox, `profiles.ini`, sa base SQLite et `rusqlite` compris, attend la v0.4.3 ; c'est gardé ici comme point de départ. **Décidé le 27 décembre 2026 :** `profiles.ini` seul, sans la base SQLite ni `rusqlite`. Un profil qui n'est que dans la base est signalé et laissé. Tout ce qui suit sur la base et `rusqlite` est donc écarté, et gardé pour mémoire.
 
 - Famille Chrome : les clés de `profile.info_cache`, dans `Local State`. Opera garde ce fichier et `Code Cache` sous `<Roaming>`, mais `Cache` sous `<Local>` : le nom lu dans l'un vaut pour les deux emplacements fixes. Firefox : `profiles.ini`, puis la base SQLite de son nouveau sélecteur de profils, dans `Profile Groups`.
 - Un profil n'est accepté que s'il est un dossier direct de l'emplacement fixe du navigateur : ni chemin absolu, ni `..`, ni séparateur dans le nom, ni lien, ni jonction.
