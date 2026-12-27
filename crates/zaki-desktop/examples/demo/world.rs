@@ -83,32 +83,23 @@ impl Environment for DemoEnvironment {
         }
     }
     fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
-        if var.is_browser() {
-            return self.caches.browser_roots(var);
-        }
         // La première règle d'une analyse : c'en est une nouvelle.
         if let (RootVar::UserTemp, Some(browsers)) = (var, &self.browsers) {
             let mut browsers = browsers.lock().unwrap_or_else(PoisonError::into_inner);
             browsers.analyses += 1;
         }
-        vec![self.resolve(var)]
+        self.caches.roots_or_else(var, || self.resolve(var))
     }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
-        if var.is_browser() {
-            return self.caches.accepts(var, root);
-        }
-        self.allowed_roots(var)
-            .iter()
-            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+        self.caches
+            .accepts_or_else(var, root, || self.allowed_roots(var))
     }
     fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
         self.caches.cache_folder(var, path)
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
-        if var.is_browser() {
-            return self.caches.reserved(var);
-        }
-        self.allowed_roots(var)
+        self.caches
+            .reserved_or_else(var, || self.allowed_roots(var))
     }
     /// Les vrais dossiers protégés, en plus : la démonstration n'y touche pas non plus.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {

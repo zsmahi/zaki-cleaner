@@ -83,27 +83,18 @@ impl Environment for TestEnvironment {
         }
     }
     fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
-        if var.is_browser() {
-            return self.caches.browser_roots(var);
-        }
-        vec![self.resolve(var)]
+        self.caches.roots_or_else(var, || self.resolve(var))
     }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
-        if var.is_browser() {
-            return self.caches.accepts(var, root);
-        }
-        self.allowed_roots(var)
-            .iter()
-            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+        self.caches
+            .accepts_or_else(var, root, || self.allowed_roots(var))
     }
     fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
         self.caches.cache_folder(var, path)
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
-        if var.is_browser() {
-            return self.caches.reserved(var);
-        }
-        self.allowed_roots(var)
+        self.caches
+            .reserved_or_else(var, || self.allowed_roots(var))
     }
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {
         match &self.protected {

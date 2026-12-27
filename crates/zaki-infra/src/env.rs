@@ -75,27 +75,16 @@ impl Environment for SystemEnvironment {
     }
 
     fn roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
-        if var.is_browser() {
-            return CacheRoots::system().browser_roots(var);
-        }
-        vec![self.resolve(var)]
+        CacheRoots::system().roots_or_else(var, || self.resolve(var))
     }
     fn accepts(&self, var: RootVar, root: &Path) -> bool {
-        if var.is_browser() {
-            return CacheRoots::system().accepts(var, root);
-        }
-        self.allowed_roots(var)
-            .iter()
-            .any(|allowed| allowed.as_os_str() == root.as_os_str())
+        CacheRoots::system().accepts_or_else(var, root, || self.allowed_roots(var))
     }
     fn cache_folder(&self, var: RootVar, path: &Path) -> Option<CacheFolder> {
         CacheRoots::system().cache_folder(var, path)
     }
     fn reserved(&self, var: RootVar) -> Vec<PathBuf> {
-        if var.is_browser() {
-            return CacheRoots::system().reserved(var);
-        }
-        self.allowed_roots(var)
+        CacheRoots::system().reserved_or_else(var, || self.allowed_roots(var))
     }
     /// La quarantaine est un sous-arbre protégé : un scan n'y propose rien.
     fn protected_paths(&self) -> Result<ProtectedPaths, InvalidProtectedPath> {

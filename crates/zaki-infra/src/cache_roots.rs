@@ -107,6 +107,46 @@ impl CacheRoots {
         }
     }
 
+    /// `Environment::roots` : pour un navigateur, une racine par profil ; sinon, celle que
+    /// donne `single`.
+    pub fn roots_or_else(
+        &self,
+        var: RootVar,
+        single: impl FnOnce() -> Result<PathBuf, ScanIssue>,
+    ) -> Vec<Result<PathBuf, ScanIssue>> {
+        if var.is_browser() {
+            return self.browser_roots(var);
+        }
+        vec![single()]
+    }
+
+    /// `Environment::accepts` : pour un navigateur, le chemin refait depuis son emplacement
+    /// fixe ; sinon, une racine de `allowed`, casse comprise.
+    pub fn accepts_or_else(
+        &self,
+        var: RootVar,
+        root: &Path,
+        allowed: impl FnOnce() -> Vec<PathBuf>,
+    ) -> bool {
+        if var.is_browser() {
+            return self.accepts(var, root);
+        }
+        let same = |allowed: &PathBuf| allowed.as_os_str() == root.as_os_str();
+        allowed().iter().any(same)
+    }
+
+    /// `Environment::reserved` : pour un navigateur, tout son emplacement ; sinon, `allowed`.
+    pub fn reserved_or_else(
+        &self,
+        var: RootVar,
+        allowed: impl FnOnce() -> Vec<PathBuf>,
+    ) -> Vec<PathBuf> {
+        if var.is_browser() {
+            return self.reserved(var);
+        }
+        allowed()
+    }
+
     /// Racines de tous les profils d'un navigateur, d'après sa liste. À n'appeler que s'il est
     /// fermé. Ce qui est laissé est dit à côté : le reste est quand même parcouru.
     pub fn browser_roots(&self, var: RootVar) -> Vec<Result<PathBuf, ScanIssue>> {
