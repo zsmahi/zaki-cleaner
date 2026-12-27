@@ -2,13 +2,14 @@
 
 Un navigateur a un cache par profil : une règle de navigateur a donc plusieurs racines. Zaki lit la liste officielle du navigateur pour savoir quels profils existent, mais n'y prend que des noms de dossiers. Le début et la fin du chemin restent écrits dans le code.
 
-**Portée (arrêt 1, 24 décembre 2026) :** la v0.4 ne lit que `Local State`. Tout ce qui concerne Firefox, `profiles.ini`, sa base SQLite et `rusqlite` compris, attend la v0.4.1 et une nouvelle décision ; c'est gardé ici comme point de départ.
+**Portée (arrêt 1, 24 décembre 2026) :** la v0.4 ne lit que `Local State`. Tout ce qui concerne Firefox, `profiles.ini`, sa base SQLite et `rusqlite` compris, attend la v0.4.2 ; c'est gardé ici comme point de départ. **Décidé le 27 décembre 2026 :** `profiles.ini` seul, sans la base SQLite ni `rusqlite`. Un profil qui n'est que dans la base est signalé et laissé.
 
 - Famille Chrome : les clés de `profile.info_cache`, dans `Local State`. Opera garde ce fichier et `Code Cache` sous `<Roaming>`, mais `Cache` sous `<Local>` : le nom lu dans l'un vaut pour les deux emplacements fixes. Firefox : `profiles.ini`, puis la base SQLite de son nouveau sélecteur de profils, dans `Profile Groups`.
 - Un profil n'est accepté que s'il est un dossier direct de l'emplacement fixe du navigateur : ni chemin absolu, ni `..`, ni séparateur dans le nom, ni lien, ni jonction.
 - Un profil rangé ailleurs, ou un dossier Firefox qui a un cache sans être dans les listes, est signalé et jamais touché.
 - Ces listes sont des entrées non fiables : n'importe quel programme de l'utilisateur peut les modifier. Elles peuvent seulement faire choisir un dossier parmi ceux que le code accepte déjà.
 - À l'analyse, rien n'est lu tant que le navigateur est ouvert. À la remise en place, la présence des fichiers du dossier de cache est contrôlée avant de lire les processus ; rien n'est déplacé. Le nom du profil et celui du compte ne sont ni affichés, ni conservés, ni écrits au journal.
+- À la purge, avec une sélection ou si un fichier est écarté, l'emplacement du dossier de cache d'origine est consulté (existence et type des dossiers de son chemin) pour savoir si une partie du cache restera seule de côté. Son contenu n'est pas lu, rien n'y est écrit, et la liste des profils n'est pas relue.
 - La base SQLite est lue par Zaki en lecture seule, puis ouverte en mémoire par `rusqlite` : SQLite n'accède jamais au dossier de Firefox, et n'y crée aucun fichier. `rusqlite` n'est pris que par `zaki-infra`.
 
 Ouvre une exception dans l'invariant 4 de `design.md` : la liste blanche d'un navigateur n'est plus entièrement écrite dans le code. Une liste falsifiée peut au pire désigner un autre dossier direct de l'emplacement fixe, où seuls `Cache`, `Code Cache` ou `cache2` seraient pris. L'égalité exacte, la liste noire et le double contrôle ne changent pas.

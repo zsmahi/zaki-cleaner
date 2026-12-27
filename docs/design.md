@@ -138,7 +138,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 - Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Une plage est comparée aux éléments connus, jamais développée ; une borne ou une règle inconnue, ou une plage inversée, refuse tout. Un élément désigné par son numéro mais resté à sa place est un échec (code 3), comme, pour `purge`, un élément restauré ; restaurer un élément déjà restauré ou purger un élément déjà purgé n'en est pas un. Une plage ou une règle passe ces éléments. Ni sélection par durée, ni « tout ».
 - La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question (résumé par règle au-delà de 50 éléments, voir Plan et approbation) : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
-- En ligne de commande, seule la réponse exacte `purger` approuve ; dans l'interface, la boîte de l'ADR 0007. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
+- En ligne de commande, seule la réponse exacte `purger` approuve ; dans l'interface, la boîte de l'ADR 0007. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
 - La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). Avec `liste <règle>` (v0.2.2), la borne suit la plus longue réponse possible ; une réponse trop longue abandonne, et son reste n'est jamais lu comme une réponse. `clean` et `purge` partagent cette fonction.
 - Le plan de purge n'existe qu'en mémoire (même raison que l'ADR 0001). S'il est vide, aucune question n'est posée.
 
@@ -222,7 +222,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ## Navigateurs (v0.4)
 
-La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox suit en v0.4.1. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.4.2, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
 
 ### Ce qui est pris
 
@@ -270,7 +270,9 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Nommer seulement une partie d'un dossier de cache à `zaki restore` est refusé, code 1 : rien n'est touché.
 - Après une suppression partielle (`zaki purge` avec des numéros, ou une suppression interrompue ou en échec), la ligne de « Mis de côté » garde le nombre de fichiers et la place qui restent. « Supprimer définitivement… », ou `zaki purge <exécution>`, prend tout le reste.
 - La remise en place de ce cache est alors refusée : « Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer. » Si la ligne n'a rien d'autre à remettre, cette phrase remplace le bouton « Remettre en place ».
-- `zaki purge` avec des numéros le dit avant la question, si la sélection laisse une partie d'un cache de navigateur.
+- `zaki purge` le dit avant la question, et la boîte de l'interface aussi (v0.4.1), dès qu'une partie d'un cache qui pouvait revenir restera de côté : non choisie, ou choisie mais illisible ou remplacée, donc écartée. Rien n'est dit si un fichier choisi avait déjà disparu.
+  - Limite : l'avertissement s'affiche quand même si le cache ne pouvait déjà plus revenir pour une autre raison (fichier disparu hors de la sélection, exécution plus récente). La phrase est alors superflue, pas fausse ; le savoir demanderait de relire tout le dossier et les autres journaux.
+  - Pour cela, une purge avec une sélection, ou dont un fichier est écarté, consulte l'emplacement du dossier de cache d'origine : l'existence et le type des dossiers de son chemin. Elle ne lit pas son contenu et n'y écrit rien.
 - La purge reste possible navigateur ouvert : elle ne touche que la quarantaine.
 
 ### Ce que dit l'interface
@@ -284,7 +286,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 ### Hors périmètre
 
-- **Firefox** : v0.4.1. Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. L'ajout de `rusqlite` se décide aussi là.
+- **Firefox** : v0.4.2, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
 - **Safari** : livré avec macOS, en v1.3. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
 - **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé, à son emplacement habituel seulement (`<Local>\Microsoft\Windows\INetCache`) : s'il a été déplacé, son nouvel emplacement n'est pas protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
@@ -405,7 +407,8 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.2.2** | Caches de développement sous Windows : npm, NuGet, VS Code, pip | Aucun fichier hors des quatre dossiers fixes n’est touché ; 11 000 fichiers restent lisibles et traitables |
 | **v0.3** | Interface Tauri, avec les règles actuelles | L’écran reflète exactement le plan du moteur |
 | **v0.4** | Cache de cinq navigateurs, sous Windows : Chrome, Edge, Brave, Opera, Vivaldi | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
-| **v0.4.1** | Cache de Firefox, sous Windows | Même critère ; redémarrage et profils prouvés d'abord |
+| **v0.4.1** | Corrections de la v0.4 : avertissement de la purge, réponses à la question | Les cinq navigateurs repassent leur essai |
+| **v0.4.2** | Cache de Firefox, sous Windows | Même critère ; redémarrage et profils prouvés d'abord |
 | **v0.5** | Corbeille | Conception et ADR propres, acceptés avant le code |
 | **v1.0** | Publication, sous Windows seulement : installateur, signature, anglais | Distribution reproductible et signée |
 | **v1.1** | Quarantaine entre volumes | Aucun original n’est retiré avant que sa copie soit vérifiée |
