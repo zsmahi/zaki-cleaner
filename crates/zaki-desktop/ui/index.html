@@ -207,13 +207,17 @@
       </footer>
     </main>
 
-    <dialog id="deletion" aria-labelledby="deletion-title" aria-describedby="deletion-from deletion-warning deletion-linked deletion-excluded modified-title">
+    <dialog id="deletion" aria-labelledby="deletion-title" aria-describedby="deletion-from deletion-warning deletion-linked deletion-excluded deletion-condemned modified-title">
       <h2 id="deletion-title"></h2>
       <p id="deletion-from"></p>
       <p id="deletion-warning">Impossible à récupérer ensuite.</p>
       <div id="deletion-files" tabindex="0" role="group" aria-label="Fichiers">
         <p id="deletion-linked" class="muted"></p>
         <p id="deletion-excluded" class="muted"></p>
+        <p class="alert" hidden>
+          <span class="icon" aria-hidden="true">&#xe7ba;</span>
+          <span id="deletion-condemned"></span>
+        </p>
         <h3 id="modified-title"></h3>
         <ul id="modified" class="files listing"></ul>
         <h3 id="deletion-all">Tous les fichiers</h3>

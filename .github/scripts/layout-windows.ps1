@@ -174,6 +174,8 @@ $longBox = @'
   document.getElementById("deletion-from").textContent = "Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.";
   text(document.getElementById("deletion-linked"), "12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.");
   text(document.getElementById("deletion-excluded"), "3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.");
+  text(document.getElementById("deletion-condemned"), "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place.");
+  document.getElementById("deletion-condemned").parentElement.hidden = false;
   document.getElementById("modified-title").textContent = "2\u00a0fichiers modifiés depuis l’analyse\u00a0:";
   const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: null };
   document.getElementById("modified").replaceChildren(file(data), file(data));

@@ -1,7 +1,7 @@
 //! La question avant toute action : le plan montré, sa liste complète à la demande,
 //! et la seule réponse qui approuve. Partagée par `clean` et `purge`.
 
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, ErrorKind, Read, Write};
 
 /// Lignes d'une page de la liste.
 const PAGE: usize = 100;
@@ -45,7 +45,7 @@ pub fn ask(
         let answer = match read_answer(input, longest) {
             Answer::Line(answer) => answer,
             Answer::End => return Decision::Abandoned,
-            Answer::TooLong => return Decision::NotRecognised,
+            Answer::Garbled => return Decision::NotRecognised,
         };
         if answer == word {
             return Decision::Approved;
@@ -97,7 +97,8 @@ fn pages(
             return Some(Decision::NotShown);
         }
         match read_answer(input, longest) {
-            Answer::End | Answer::TooLong => return Some(Decision::Abandoned),
+            Answer::End => return Some(Decision::Abandoned),
+            Answer::Garbled => return Some(Decision::NotRecognised),
             Answer::Line(answer) if answer.is_empty() => {}
             Answer::Line(_) => break,
         }
@@ -119,21 +120,25 @@ enum Answer {
     Line(String),
     /// Fin de l'entrée, ou entrée illisible.
     End,
-    /// Lue en partie : son reste passerait pour la réponse suivante, plus rien n'est lu.
-    TooLong,
+    /// Trop longue, ou pas du texte. Lue en partie : son reste passerait pour la réponse
+    /// suivante, plus rien n'est lu.
+    Garbled,
 }
 
 fn read_answer(input: &mut dyn BufRead, longest: usize) -> Answer {
     // « \r\n » et un caractère de plus : une longue entrée n'est pas lue en entier.
     let bound = longest + 3;
     let mut line = String::new();
-    let Ok(read) = input.take(bound as u64).read_line(&mut line) else {
-        return Answer::End;
+    let read = match input.take(bound as u64).read_line(&mut line) {
+        Ok(read) => read,
+        // La borne peut couper un caractère accentué en deux.
+        Err(error) if error.kind() == ErrorKind::InvalidData => return Answer::Garbled,
+        Err(_) => return Answer::End,
     };
     match line.strip_suffix('\n') {
         Some(answer) => Answer::Line(answer.strip_suffix('\r').unwrap_or(answer).to_owned()),
         None if read == 0 => Answer::End,
-        None if read == bound => Answer::TooLong,
+        None if read == bound => Answer::Garbled,
         None => Answer::Line(line),
     }
 }

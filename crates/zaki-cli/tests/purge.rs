@@ -121,6 +121,9 @@ fn refused_answer_says_which_word_is_expected() {
         ("purger \n", true),
         ("oui\n", true),
         (&*long, true),
+        // La lecture bornée coupe un caractère accentué en deux.
+        ("Purger, évidemment\n", true),
+        ("«purger»\n", true),
         ("non\n", false),
         ("Non\n", false),
         ("\n", false),

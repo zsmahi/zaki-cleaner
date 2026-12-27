@@ -202,6 +202,8 @@ async function askDeletion(id, title) {
   $("deletion-from").textContent = `${title}\u{a0}: ${plan.from.join(", ")}.`;
   text($("deletion-linked"), plan.linked);
   text($("deletion-excluded"), plan.excluded);
+  text($("deletion-condemned"), plan.condemned);
+  $("deletion-condemned").parentElement.hidden = !plan.condemned;
   const { length } = plan.modified;
   const plural = length > 1 ? "s" : "";
   text($("modified-title"), length && `${number(length)}\u{a0}fichier${plural} modifié${plural} depuis l’analyse\u{a0}:`);

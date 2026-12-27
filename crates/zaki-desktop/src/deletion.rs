@@ -72,12 +72,6 @@ fn view(plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
             screen_files(n)
         )),
     };
-    // La boîte prend toute la ligne : une partie ne reste que si des fichiers sont écartés.
-    let condemned = if partial_cache {
-        " Ce qui reste d'un cache de navigateur ne pourra plus être remis en place."
-    } else {
-        ""
-    };
     json!({
         "state": "deletion",
         "count": total.count,
@@ -90,7 +84,11 @@ fn view(plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
             kept.note = None; // dit une fois, au-dessus de la liste
             described(&kept.shown())
         }).collect::<Vec<_>>(),
-        "excluded": excluded.map(|text| text + condemned),
+        "excluded": excluded,
+        // La boîte prend toute la ligne : une partie ne reste que si des fichiers sont écartés.
+        "condemned": partial_cache.then_some(
+            "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place."
+        ),
         "linked": match total.linked {
             0 => None,
             1 => Some("1\u{a0}fichier existe aussi ailleurs : le supprimer ne libère rien.".to_owned()),

@@ -311,6 +311,16 @@ fn approval_word_inside_pages_never_approves() {
     }
 }
 
+/// Une réponse trop longue dans une page abandonne tout : la raison est dite aussi.
+#[test]
+fn overlong_answer_in_a_page_is_explained() {
+    let bench = with_files(120);
+    assert_eq!(clean(&bench, "oui\n").0, 0);
+    let (code, output) = purged(&bench, &format!("liste\n{}\n", "x".repeat(200)));
+    assert_eq!((code, in_quarantine(&bench)), (4, 120), "{output}");
+    assert!(output.contains("Réponse non reconnue"), "{output}");
+}
+
 #[test]
 fn end_of_input_in_pages_abandons() {
     let bench = with_files(120);

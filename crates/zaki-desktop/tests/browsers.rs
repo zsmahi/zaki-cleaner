@@ -284,16 +284,17 @@ fn a_file_left_from_a_whole_cache_is_said_in_the_box() {
         let id = json!({ "id": vivaldi["id"] });
         bench.call("prepare_deletion", id).unwrap()
     };
-    assert_eq!(boxed()["excluded"], Value::Null);
+    assert_eq!(boxed()["condemned"], Value::Null);
     let page = &listing.executions[1].elements.as_ref().unwrap()[0].in_quarantine;
     let other = env.temp.join("autre");
     std::fs::write(&other, "un autre fichier").unwrap();
     std::fs::remove_file(page).unwrap();
     std::fs::rename(&other, page).unwrap();
+    let shown = boxed();
+    assert!(shown["excluded"].is_string(), "{shown}");
     assert_eq!(
-        boxed()["excluded"],
-        "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé. Ce qui reste \
-         d'un cache de navigateur ne pourra plus être remis en place."
+        shown["condemned"],
+        "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place."
     );
 }
 

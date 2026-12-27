@@ -343,7 +343,7 @@ impl<'a> Caches<'a> {
 
     /// Purger `purged` condamne-t-il un reste, encore de côté, qui pouvait revenir ? Pas si un
     /// élément du cache est déjà perdu : `gone`, vu absent maintenant, ou d'après le journal.
-    /// Limite : absent hors de la sélection, ou exécution plus récente, n'est pas cherché.
+    /// Limite : rien d'autre n'est cherché de ce qui ferait refuser la remise (`refusal`).
     pub(crate) fn condemned(&self, purged: &HashSet<u64>, gone: &HashSet<u64>) -> bool {
         let has = |items: &HashSet<u64>, state: &ElementState| items.contains(&state.planned.item);
         let lost = |state: &ElementState| {
