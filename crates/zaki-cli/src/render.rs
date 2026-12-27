@@ -13,8 +13,8 @@ pub use zaki_application::text::{
     ignore_reason, issue_label, plain_path, unavailable, visible,
 };
 use zaki_application::{
-    EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled, RuleError,
-    ScanIssue, ScanReport, SkipReason, SkippedRule,
+    BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled,
+    RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
 use zaki_domain::{
     EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
@@ -177,18 +177,22 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     SkipReason::Moved { variable } => ("moved", Some(*variable), None),
                     SkipReason::NotAFolder => ("not_a_folder", None, None),
                     SkipReason::Unreadable(error) => ("unreadable", None, Some(error.as_str())),
-                    SkipReason::BrowserOpen => ("browser_open", None, None),
-                    SkipReason::ProcessesUnreadable => ("processes_unreadable", None, None),
-                    SkipReason::ProfileList(why) => ("profile_list", None, Some(why.as_str())),
-                    SkipReason::ProfilesElsewhere(n) => {
+                    SkipReason::Browser(BrowserSkip::BrowserOpen) => ("browser_open", None, None),
+                    SkipReason::Browser(BrowserSkip::ProcessesUnreadable) => {
+                        ("processes_unreadable", None, None)
+                    }
+                    SkipReason::Browser(BrowserSkip::ProfileList(why)) => {
+                        ("profile_list", None, Some(why.as_str()))
+                    }
+                    SkipReason::Browser(BrowserSkip::ProfilesElsewhere(n)) => {
                         count = Some(*n);
                         ("profiles_elsewhere", None, None)
                     }
-                    SkipReason::ProfilesUnlisted(n) => {
+                    SkipReason::Browser(BrowserSkip::ProfilesUnlisted(n)) => {
                         count = Some(*n);
                         ("profiles_unlisted", None, None)
                     }
-                    SkipReason::IndexMissing => ("index_missing", None, None),
+                    SkipReason::Browser(BrowserSkip::IndexMissing) => ("index_missing", None, None),
                 };
                 JsonSkipped {
                     rule_id: &rule.rule_id.0,
@@ -307,7 +311,8 @@ pub fn skipped_lines<'a>(
     let partial = |rule: &SkippedRule| {
         matches!(
             rule.reason,
-            SkipReason::ProfilesElsewhere(_) | SkipReason::ProfilesUnlisted(_)
+            SkipReason::Browser(BrowserSkip::ProfilesElsewhere(_))
+                | SkipReason::Browser(BrowserSkip::ProfilesUnlisted(_))
         ) || found.contains(&rule.rule_id)
     };
     let mut out = String::from(if skipped.iter().any(partial) {
@@ -327,8 +332,8 @@ pub fn skipped_lines<'a>(
             SkipReason::Unreadable(error) => {
                 format!("dossier illisible ({}) : {path}", visible(error))
             }
-            browser if path.is_empty() => browser_reason(browser),
-            browser => format!("{} : {path}", browser_reason(browser)),
+            SkipReason::Browser(reason) if path.is_empty() => browser_reason(reason),
+            SkipReason::Browser(reason) => format!("{} : {path}", browser_reason(reason)),
         };
         let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);
     }

@@ -7,7 +7,7 @@ use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
 use crate::browser::CacheLeft;
 use crate::ports::QuarantineUnavailable;
 use crate::quarantine::QuarantineRefused;
-use crate::scan::{IssueKind, SkipReason};
+use crate::scan::{BrowserSkip, IssueKind, SkipReason};
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
@@ -239,35 +239,30 @@ pub fn screen_size(bytes: u64) -> String {
 }
 
 /// Pourquoi un navigateur, ou une partie de ses profils, est laissé. Aucun nom de profil.
-pub fn browser_reason(reason: &SkipReason) -> String {
+pub fn browser_reason(reason: &BrowserSkip) -> String {
     let several = |n: usize, one: &str, many: &str| match n {
         1 => format!("1 {one}"),
         n => format!("{n} {many}"),
     };
     match reason {
-        SkipReason::BrowserOpen => "navigateur ouvert, peut-être sans fenêtre visible".into(),
-        SkipReason::ProcessesUnreadable => {
+        BrowserSkip::BrowserOpen => "navigateur ouvert, peut-être sans fenêtre visible".into(),
+        BrowserSkip::ProcessesUnreadable => {
             "impossible de savoir si le navigateur est ouvert".into()
         }
-        SkipReason::ProfileList(why) => format!("liste des profils {}", visible(why)),
-        SkipReason::ProfilesElsewhere(n) => several(
+        BrowserSkip::ProfileList(why) => format!("liste des profils {}", visible(why)),
+        BrowserSkip::ProfilesElsewhere(n) => several(
             *n,
             "profil rangé ailleurs, laissé tel quel",
             "profils rangés ailleurs, laissés tels quels",
         ),
-        SkipReason::ProfilesUnlisted(n) => several(
+        BrowserSkip::ProfilesUnlisted(n) => several(
             *n,
             "dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
             "dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
         ),
-        SkipReason::IndexMissing => {
+        BrowserSkip::IndexMissing => {
             "index du cache absent ou illisible, cache laissé tel quel".into()
         }
-        // Dites par l'appelant, avec le dossier.
-        SkipReason::Absent
-        | SkipReason::Moved { .. }
-        | SkipReason::NotAFolder
-        | SkipReason::Unreadable(_) => "dossier inutilisable".into(),
     }
 }
 
@@ -281,7 +276,9 @@ pub fn cache_left(left: &CacheLeft) -> String {
         CacheLeft::Skipped(SkipReason::Unreadable(error)) => {
             format!("dossier de cache illisible ({})", visible(error))
         }
-        CacheLeft::Skipped(reason) => browser_reason(reason),
+        // Jamais rendu pour un navigateur : aucune variable ne le déplace.
+        CacheLeft::Skipped(SkipReason::Moved { .. }) => "dossier inutilisable".into(),
+        CacheLeft::Skipped(SkipReason::Browser(reason)) => browser_reason(reason),
         CacheLeft::IndexBlocked => "l'index de ce cache n'a pas pu être déplacé".into(),
         CacheLeft::PartlyPurged => "une partie de ce cache a déjà été supprimée : le reste ne \
              peut plus être remis en place, vous pouvez le supprimer"

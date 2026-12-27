@@ -11,9 +11,9 @@ use zaki_application::text::{
     Tally, browser_reason, display_path, issue_label, screen_size, unavailable, visible,
 };
 use zaki_application::{
-    Environment, ExecutionRefused, FileSystem, IssueKind, Progress, QuarantineUnavailable,
-    Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list, prepare, prepare_purge,
-    quarantine_volume, restore, rules_for, scan_while, tools_in_use,
+    BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Progress,
+    QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
+    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
 };
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
@@ -487,7 +487,7 @@ fn left_alone(rule: &Rule, left: &[String]) -> Option<Value> {
 fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
     Some(match reason {
         SkipReason::Absent => return None,
-        SkipReason::BrowserOpen => format!(
+        SkipReason::Browser(BrowserSkip::BrowserOpen) => format!(
             "{} est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous \
              le demande, puis cliquez sur « Analyser à nouveau ».",
             words_of(rule).tool
@@ -504,7 +504,7 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
             format!("Un de ses dossiers est illisible, laissé tel quel : {error}.")
         }
         // Un seul de ses dossiers de cache, lui aussi.
-        SkipReason::IndexMissing => {
+        SkipReason::Browser(BrowserSkip::IndexMissing) => {
             "L'index d'un de ses dossiers de cache est absent ou illisible : dossier laissé tel quel.".to_owned()
         }
         SkipReason::NotAFolder => {
@@ -513,10 +513,10 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
         SkipReason::Unreadable(error) => {
             format!("Dossier illisible, laissé tel quel : {}", visible(error))
         }
-        SkipReason::ProfilesElsewhere(_) | SkipReason::ProfilesUnlisted(_) => {
-            format!("{}.", browser_reason(reason))
-        }
-        browser => format!("Laissé tel quel : {}.", browser_reason(browser)),
+        SkipReason::Browser(
+            reason @ (BrowserSkip::ProfilesElsewhere(_) | BrowserSkip::ProfilesUnlisted(_)),
+        ) => format!("{}.", browser_reason(reason)),
+        SkipReason::Browser(reason) => format!("Laissé tel quel : {}.", browser_reason(reason)),
     })
 }
 

@@ -215,7 +215,9 @@ fn results(report: &ExecutionReport) -> Vec<ItemResult> {
 }
 
 const DONE: ItemResult = ItemResult::Done;
-const OPEN: ItemResult = ItemResult::CacheLeft(CacheLeft::Skipped(SkipReason::BrowserOpen));
+const OPEN: ItemResult = ItemResult::CacheLeft(CacheLeft::Skipped(SkipReason::Browser(
+    BrowserSkip::BrowserOpen,
+)));
 const BLOCKED: ItemResult = ItemResult::CacheLeft(CacheLeft::IndexBlocked);
 
 #[test]
@@ -276,8 +278,14 @@ fn blocked_file_with_a_closed_browser_is_an_ordinary_failure() {
 #[test]
 fn browser_open_before_its_first_file() {
     for (browser, left) in [
-        (Browser::OpenFrom(0), SkipReason::BrowserOpen),
-        (Browser::UnreadableFrom(0), SkipReason::ProcessesUnreadable),
+        (
+            Browser::OpenFrom(0),
+            SkipReason::Browser(BrowserSkip::BrowserOpen),
+        ),
+        (
+            Browser::UnreadableFrom(0),
+            SkipReason::Browser(BrowserSkip::ProcessesUnreadable),
+        ),
     ] {
         let mut bench = bench(&FILES, browser);
         let report = bench.run(&FILES);
@@ -748,8 +756,14 @@ fn refused_folder_stays_whole_and_the_rest_comes_back() {
 #[test]
 fn open_browser_gets_nothing_back() {
     for (browser, reason) in [
-        (Browser::OpenFrom(0), SkipReason::BrowserOpen),
-        (Browser::UnreadableFrom(0), SkipReason::ProcessesUnreadable),
+        (
+            Browser::OpenFrom(0),
+            SkipReason::Browser(BrowserSkip::BrowserOpen),
+        ),
+        (
+            Browser::UnreadableFrom(0),
+            SkipReason::Browser(BrowserSkip::ProcessesUnreadable),
+        ),
     ] {
         let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES));
         let env = BrowserEnv::new(&disk, browser);
@@ -770,7 +784,9 @@ fn browser_opened_before_the_index_then_closed() {
     let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), aside(&FILES[..3]));
     let env = BrowserEnv::new(&disk, Browser::OpenUnder(1));
     let report = put_back(&quarantine, &env, None).unwrap();
-    let open = left(CacheLeft::Skipped(SkipReason::BrowserOpen));
+    let open = left(CacheLeft::Skipped(SkipReason::Browser(
+        BrowserSkip::BrowserOpen,
+    )));
     assert_eq!(outcomes(&report), [(1, BACK), (2, BACK), (0, open)]);
     env.browser.set(Browser::Closed);
     // Nommer ce qui reste, c'est nommer tout ce qui est encore de côté.
@@ -868,7 +884,9 @@ fn noted_rule_does_not_bypass_the_conditions() {
     let (quarantine, disk) = crate::restore::tests::bench(&Log::default(), stored);
     let env = BrowserEnv::new(&disk, Browser::OpenFrom(0));
     let report = put_back(&quarantine, &env, None).unwrap();
-    let open = left(CacheLeft::Skipped(SkipReason::BrowserOpen));
+    let open = left(CacheLeft::Skipped(SkipReason::Browser(
+        BrowserSkip::BrowserOpen,
+    )));
     assert!(outcomes(&report).iter().all(|(_, result)| *result == open));
     let refused = put_back(&quarantine, &env, Some(&[Selector::Item(1)]));
     assert!(matches!(refused, Err(ExecutionRefused::PartialCache(_))));
@@ -1154,7 +1172,7 @@ fn doubt_keeps_the_folder() {
         Caches::group(&states, &records, rules, &env).leave(&states[1], rules, &env, store)
     };
     assert_eq!(leave(&[chrome()], &store), None);
-    let unknown = CacheLeft::Skipped(SkipReason::ProcessesUnreadable);
+    let unknown = CacheLeft::Skipped(SkipReason::Browser(BrowserSkip::ProcessesUnreadable));
     assert_eq!(leave(&[], &store), Some(unknown));
     store.unreadable_origins = true;
     let left = leave(&[chrome()], &store);

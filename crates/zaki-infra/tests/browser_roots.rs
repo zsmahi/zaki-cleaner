@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use zaki_application::{
-    CacheFolder, CacheLeft, CleanReport, Environment, ExecutionRefused, IssueKind, ItemResult,
-    QuarantineRefused, RestoreReport, RestoreResult, ScanIssue, Selector, SkipReason,
+    BrowserSkip, CacheFolder, CacheLeft, CleanReport, Environment, ExecutionRefused, IssueKind,
+    ItemResult, QuarantineRefused, RestoreReport, RestoreResult, ScanIssue, Selector, SkipReason,
     builtin_rules, clean, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
     validate_quarantine_dir,
 };
@@ -461,7 +461,12 @@ fn unusable_list_leaves_the_browser() {
         let bench = bench();
         bench.fill(browser, "Default");
         let folder = list_folder(&bench, browser);
-        let left = |why: &str| (vec![], vec![SkipReason::ProfileList(why.into())]);
+        let left = |why: &str| {
+            (
+                vec![],
+                vec![SkipReason::Browser(BrowserSkip::ProfileList(why.into()))],
+            )
+        };
         assert_eq!(found(&bench, browser), left("absente"), "{browser:?}");
         for (content, why) in cases {
             fs::write(folder.join("Local State"), content).unwrap();
@@ -482,7 +487,7 @@ fn opera_without_its_list_folder_is_said() {
     let bench = bench();
     bench.fill(RootVar::Opera, "Default");
     fs::remove_dir_all(bench.base.join("Roaming").join("Opera Software")).unwrap();
-    let expected = SkipReason::ProfileList("absente".into());
+    let expected = SkipReason::Browser(BrowserSkip::ProfileList("absente".into()));
     assert_eq!(found(&bench, RootVar::Opera), (vec![], vec![expected]));
 }
 
@@ -511,7 +516,7 @@ fn profile_elsewhere_is_counted_and_left() {
             browser,
             &["Default", absolute, r"..\ailleurs", "../ailleurs", "C:"],
         );
-        let left = vec![SkipReason::ProfilesElsewhere(4)];
+        let left = vec![SkipReason::Browser(BrowserSkip::ProfilesElsewhere(4))];
         assert_eq!(found(&bench, browser), (expected, left), "{browser:?}");
     }
 }
@@ -534,7 +539,7 @@ fn unlisted_folder_with_a_cache_is_counted_and_left() {
         )
         .unwrap();
         write_list(&bench, browser, &["Default"]);
-        let left = vec![SkipReason::ProfilesUnlisted(1)];
+        let left = vec![SkipReason::Browser(BrowserSkip::ProfilesUnlisted(1))];
         assert_eq!(found(&bench, browser), (expected, left), "{browser:?}");
     }
 }
@@ -551,7 +556,7 @@ fn unlisted_link_is_counted_and_not_followed() {
     link_dir(&outside, &place.join("Lien"));
     fs::create_dir(place.join("Profile 2")).unwrap();
     link_dir(&outside, &place.join("Profile 2").join("Cache"));
-    let left = vec![SkipReason::ProfilesUnlisted(2)];
+    let left = vec![SkipReason::Browser(BrowserSkip::ProfilesUnlisted(2))];
     assert_eq!(found(&bench, RootVar::Chrome), (expected, left));
 }
 
@@ -562,7 +567,9 @@ fn endless_list_is_refused() {
     let names: Vec<String> = (0..1001).map(|n| format!("Profile {n}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     write_list(&bench, RootVar::Chrome, &names);
-    let left = vec![SkipReason::ProfileList("trop longue".into())];
+    let left = vec![SkipReason::Browser(BrowserSkip::ProfileList(
+        "trop longue".into(),
+    ))];
     assert_eq!(found(&bench, RootVar::Chrome), (vec![], left));
 }
 
@@ -777,7 +784,13 @@ fn cache_without_its_index_is_left() {
         .iter()
         .map(|s| (&s.path, &s.reason))
         .collect();
-    assert_eq!(left, [(&Some(pages.clone()), &SkipReason::IndexMissing)]);
+    assert_eq!(
+        left,
+        [(
+            &Some(pages.clone()),
+            &SkipReason::Browser(BrowserSkip::IndexMissing)
+        )]
+    );
 }
 
 /// Mêmes formes acceptées que `accepts`, à partir d'un fichier.

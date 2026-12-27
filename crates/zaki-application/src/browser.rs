@@ -13,7 +13,7 @@ use zaki_domain::{
 
 use crate::command::ListedElement;
 use crate::ports::{CacheFolder, Environment, LockedQuarantine, QuarantineStore};
-use crate::scan::SkipReason;
+use crate::scan::{BrowserSkip, SkipReason};
 use crate::tools::maybe_open;
 
 /// Fichiers traités entre deux lectures des processus : environ une seconde. Une lecture coûte
@@ -404,7 +404,9 @@ impl<'a> Caches<'a> {
             cache.left = match rules.iter().find(|rule| rule.root == cache.var) {
                 Some(rule) => cache.watch.before_file(rule, env),
                 // Sans sa règle, rien ne dit quels programmes chercher.
-                None => Some(CacheLeft::Skipped(SkipReason::ProcessesUnreadable)),
+                None => Some(CacheLeft::Skipped(SkipReason::Browser(
+                    BrowserSkip::ProcessesUnreadable,
+                ))),
             };
         }
         cache.left.clone()

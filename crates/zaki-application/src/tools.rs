@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use zaki_domain::{Rule, RuleId};
 
 use crate::ports::{Environment, Processes};
-use crate::scan::SkipReason;
+use crate::scan::{BrowserSkip, SkipReason};
 
 /// Par règle, ses programmes ouverts et leur nombre ; seulement les règles concernées.
 /// `None` : elle nomme des programmes, mais la liste n'a pas pu être lue.
@@ -51,11 +51,11 @@ pub(crate) fn maybe_open(rule: &Rule, env: &(impl Environment + ?Sized)) -> Opti
         return None;
     }
     if rule.used_by.is_empty() {
-        return Some(SkipReason::ProcessesUnreadable);
+        return Some(SkipReason::Browser(BrowserSkip::ProcessesUnreadable));
     }
     let open = tools_in_use([rule], env).remove(&rule.id)?;
     Some(match open {
-        Some(_) => SkipReason::BrowserOpen,
-        None => SkipReason::ProcessesUnreadable,
+        Some(_) => SkipReason::Browser(BrowserSkip::BrowserOpen),
+        None => SkipReason::Browser(BrowserSkip::ProcessesUnreadable),
     })
 }

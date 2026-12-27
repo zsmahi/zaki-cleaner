@@ -14,7 +14,7 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zaki_application::{CacheFolder, IssueKind, ScanIssue, SkipReason};
+use zaki_application::{BrowserSkip, CacheFolder, IssueKind, ScanIssue, SkipReason};
 use zaki_domain::{ProfileName, RootVar, is_within};
 
 use crate::env::canonical_ancestor;
@@ -168,16 +168,24 @@ impl CacheRoots {
         else {
             return match locations.first() {
                 None => alone(absent, SkipReason::Absent),
-                Some(_) => alone(absent, SkipReason::ProfileList("absente".into())),
+                Some(_) => alone(
+                    absent,
+                    SkipReason::Browser(BrowserSkip::ProfileList("absente".into())),
+                ),
             };
         };
         let listed = match profiles::listed(location) {
             Ok(listed) => listed,
-            Err(why) => return alone(Some(location.clone()), SkipReason::ProfileList(why)),
+            Err(why) => {
+                return alone(
+                    Some(location.clone()),
+                    SkipReason::Browser(BrowserSkip::ProfileList(why)),
+                );
+            }
         };
         let mut roots = self.profile_roots(var, &listed.names);
         if listed.elsewhere > 0 {
-            let reason = SkipReason::ProfilesElsewhere(listed.elsewhere);
+            let reason = SkipReason::Browser(BrowserSkip::ProfilesElsewhere(listed.elsewhere));
             roots.push(Err(skipped(Some(location.clone()), reason)));
         }
         let mut unlisted = BTreeSet::new();
@@ -191,7 +199,7 @@ impl CacheRoots {
             }
         }
         if !unlisted.is_empty() {
-            let reason = SkipReason::ProfilesUnlisted(unlisted.len());
+            let reason = SkipReason::Browser(BrowserSkip::ProfilesUnlisted(unlisted.len()));
             roots.push(Err(skipped(Some(location.clone()), reason)));
         }
         if roots.is_empty() {

@@ -34,5 +34,7 @@ pub use purge::{
 pub use quarantine::{QuarantineRefused, validate_quarantine_dir};
 pub use restore::{RestoreReport, RestoreResult, RestoredItem, restore};
 pub use rules::{RuleError, builtin_rules, parse_rule, rules_for};
-pub use scan::{IssueKind, ScanIssue, ScanReport, SkipReason, SkippedRule, scan, scan_while};
+pub use scan::{
+    BrowserSkip, IssueKind, ScanIssue, ScanReport, SkipReason, SkippedRule, scan, scan_while,
+};
 pub use tools::{ToolsInUse, tools_in_use};

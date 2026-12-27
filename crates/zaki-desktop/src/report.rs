@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zaki_application::text::{browser_reason, cache_left, display_path, visible};
 use zaki_application::{
-    CacheLeft, EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult, SkipReason,
+    BrowserSkip, CacheLeft, EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult,
+    SkipReason,
 };
 use zaki_domain::{ElementStatus, Failure, IgnoreReason, RuleId};
 
@@ -193,7 +194,10 @@ pub fn set_aside(result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
         ItemResult::Undecided => unconfirmed(),
         ItemResult::CacheLeft(left) => {
             let text = match (left, words(rule)) {
-                (CacheLeft::Skipped(SkipReason::BrowserOpen), Some(words)) => {
+                (
+                    CacheLeft::Skipped(SkipReason::Browser(BrowserSkip::BrowserOpen)),
+                    Some(words),
+                ) => {
                     format!("Le navigateur {} a été ouvert entre-temps.", words.tool)
                 }
                 (_, Some(words)) => format!("{} laissé : {}.", words.name, cache_left(left)),
@@ -241,14 +245,19 @@ pub fn put_back(
                 SkipReason::Moved { variable } => format!("a été changé par {variable}"),
                 SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
                 SkipReason::Unreadable(error) => format!("est illisible ({})", visible(error)),
-                browser => format!("est laissé tel quel ({})", browser_reason(browser)),
+                SkipReason::Browser(reason) => {
+                    format!("est laissé tel quel ({})", browser_reason(reason))
+                }
             };
             let expected = display_path(expected);
             Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
         }
         RestoreResult::CacheLeft(left) => {
             let text = match (left, words(rule)) {
-                (CacheLeft::Skipped(SkipReason::BrowserOpen), Some(words)) => format!(
+                (
+                    CacheLeft::Skipped(SkipReason::Browser(BrowserSkip::BrowserOpen)),
+                    Some(words),
+                ) => format!(
                     "Le navigateur {} est ouvert, peut-être sans fenêtre visible. Quittez-le, \
                      puis réessayez.",
                     words.tool

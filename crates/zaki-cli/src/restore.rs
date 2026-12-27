@@ -261,7 +261,7 @@ fn cause(reason: &SkipReason) -> (String, &'static str) {
             format!("illisible, {}", visible(error)),
             "Quand il sera lisible, relancez la commande.",
         ),
-        browser => (browser_reason(browser), "Relancez la commande plus tard."),
+        SkipReason::Browser(reason) => (browser_reason(reason), "Relancez la commande plus tard."),
     }
 }
 

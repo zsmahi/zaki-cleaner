@@ -38,6 +38,13 @@ pub enum SkipReason {
     /// Un lien, une jonction ou un fichier dans la partie fixe du chemin.
     NotAFolder,
     Unreadable(String),
+    /// Propre à un navigateur.
+    Browser(BrowserSkip),
+}
+
+/// Pourquoi un navigateur, un de ses profils ou un de ses dossiers de cache est laissé.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BrowserSkip {
     /// Navigateur ouvert : rien n'y est lu.
     BrowserOpen,
     /// Liste des processus illisible : le navigateur est peut-être ouvert.
@@ -265,7 +272,7 @@ fn scan_into(
                     report.skipped.push(SkippedRule {
                         rule_id: rule.id.clone(),
                         path: Some(root),
-                        reason: SkipReason::IndexMissing,
+                        reason: SkipReason::Browser(BrowserSkip::IndexMissing),
                     });
                 } else {
                     folders.insert(root);
@@ -643,7 +650,13 @@ mod tests {
             if closed_for < 5 {
                 assert_eq!(found, ["temp.user"], "{closed_for}");
                 assert_eq!(report.issues, std::slice::from_ref(&vanished));
-                assert_eq!(left[1..], [("chrome.cache", &SkipReason::BrowserOpen)]);
+                assert_eq!(
+                    left[1..],
+                    [(
+                        "chrome.cache",
+                        &SkipReason::Browser(BrowserSkip::BrowserOpen)
+                    )]
+                );
             } else {
                 assert_eq!(found, ["chrome.cache", "chrome.cache", "temp.user"]);
                 assert_eq!(report.issues.len(), 3);
@@ -695,9 +708,21 @@ mod tests {
         }
         let open = || Some(vec!["explorer.exe".into(), "CHROME.EXE".into()]);
         let cases = [
-            (open(), vec!["chrome.exe"], SkipReason::BrowserOpen),
-            (None, vec!["chrome.exe"], SkipReason::ProcessesUnreadable),
-            (open(), vec![], SkipReason::ProcessesUnreadable),
+            (
+                open(),
+                vec!["chrome.exe"],
+                SkipReason::Browser(BrowserSkip::BrowserOpen),
+            ),
+            (
+                None,
+                vec!["chrome.exe"],
+                SkipReason::Browser(BrowserSkip::ProcessesUnreadable),
+            ),
+            (
+                open(),
+                vec![],
+                SkipReason::Browser(BrowserSkip::ProcessesUnreadable),
+            ),
         ];
         for (processes, programs, expected) in cases {
             let mut browser = rule(Platform::Linux);
