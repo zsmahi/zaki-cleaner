@@ -70,7 +70,7 @@ pub struct PreparedPurge<Q: Quarantine> {
     /// `None` : rien à purger, donc aucune question.
     pub plan: Option<PurgePlan>,
     pub excluded: Vec<ExcludedItem>,
-    /// La sélection laisse de côté une partie d'un cache de navigateur, qui ne reviendra plus.
+    /// Une partie d'un cache de navigateur restera de côté, choisie ou non, et ne reviendra plus.
     pub partial_cache: bool,
     named: HashSet<u64>,
     /// Copie du plan montré : seule son approbation est acceptée.
@@ -185,7 +185,6 @@ pub fn prepare_purge<Q: Quarantine>(
                 | ElementStatus::Missing
         )
     })?;
-    let chosen: HashSet<u64> = selected.states.iter().map(|s| s.planned.item).collect();
     let mut entries = Vec::new();
     let mut excluded = Vec::new();
     for state in selected.states {
@@ -200,11 +199,19 @@ pub fn prepare_purge<Q: Quarantine>(
             }),
         }
     }
-    // Sans liste, tout ce qui est de côté est choisi : jamais une partie.
-    let partial_cache = items.is_some() && {
+    // Sans liste, tout ce qui est de côté est choisi : une partie reste seulement si elle est
+    // écartée.
+    let partial_cache = (items.is_some() || !excluded.is_empty()) && {
         let purged = entries.iter().map(|entry| entry.shown.item).collect();
+        let gone = excluded.iter().filter(|item| {
+            matches!(
+                item.reason,
+                NotPurgeable::Missing | NotPurgeable::Substitute
+            )
+        });
+        let gone = gone.map(|item| item.item).collect();
         let rules = builtin_rules().unwrap_or_default();
-        Caches::group(&states, &execution.records, &rules, env).condemned(&chosen, &purged)
+        Caches::group(&states, &execution.records, &rules, env).condemned(&purged, &gone)
     };
     Ok(PreparedPurge {
         reconciled,

@@ -1177,3 +1177,60 @@ fn protected_cache_folder_is_refused() {
     assert_eq!(outcomes(&report)[0], (1, RestoreResult::Refused));
     assert_eq!(disk.borrow().quarantine.len(), 3);
 }
+
+/// Purger condamne ce qui reste de côté d'un cache qui pouvait encore revenir, que ce reste ait
+/// été choisi ou non. Un cache déjà perdu ne l'est pas une seconde fois.
+#[test]
+fn a_purge_says_when_it_condemns_the_rest_of_a_cache() {
+    use crate::execute::tests::{PurgeFault, identity};
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Second {
+        Intact,
+        Unreadable,
+        Replaced,
+        Gone,
+        NotAFile,
+    }
+    let first_and_second = [Selector::Item(0), Selector::Item(1)];
+    let first = [Selector::Item(0)];
+    let second = [Selector::Item(1)];
+    let other_rule = [Selector::Item(6)];
+    let everything = [Selector::Rule("chrome.cache".into())];
+    for (state, items, said) in [
+        (Second::Intact, None, false),
+        (Second::Intact, Some(&everything[..]), false),
+        (Second::Intact, Some(&other_rule[..]), false),
+        (Second::Intact, Some(&first[..]), true),
+        // Choisi, mais il restera : c'est le cas que la v0.4 taisait.
+        (Second::Unreadable, None, true),
+        (Second::Unreadable, Some(&everything[..]), true),
+        (Second::Replaced, None, true),
+        (Second::Replaced, Some(&everything[..]), true),
+        // Rien de ce cache n'est au plan.
+        (Second::Unreadable, Some(&second[..]), false),
+        // Il manquait déjà : ce cache ne pouvait plus revenir.
+        (Second::Gone, None, false),
+        (Second::Gone, Some(&first_and_second[..]), false),
+        (Second::NotAFile, None, false),
+        (Second::NotAFile, Some(&first_and_second[..]), false),
+    ] {
+        let log = Log::default();
+        let (quarantine, disk) = crate::restore::tests::bench(&log, aside(&FILES));
+        match state {
+            Second::Intact => {}
+            Second::Unreadable => quarantine.purge_fault.set(PurgeFault::Unreadable(1)),
+            Second::Replaced => {
+                disk.borrow_mut().quarantine.insert(1, identity(99));
+            }
+            Second::Gone | Second::NotAFile => {
+                disk.borrow_mut().quarantine.remove(&1);
+                if state == Second::NotAFile {
+                    disk.borrow_mut().substitutes.insert(1);
+                }
+            }
+        }
+        let env = BrowserEnv::new(&disk, Browser::Closed);
+        let prepared = crate::prepare_purge("1", items, &env, &&quarantine).unwrap();
+        assert_eq!(prepared.partial_cache, said, "{state:?} {items:?}");
+    }
+}

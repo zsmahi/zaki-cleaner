@@ -341,18 +341,25 @@ impl<'a> Caches<'a> {
         })
     }
 
-    /// Purger `purged` condamne-t-il un reste, encore de côté et hors de `chosen`, qui pouvait
-    /// revenir ?
-    pub(crate) fn condemned(&self, chosen: &HashSet<u64>, purged: &HashSet<u64>) -> bool {
+    /// Purger `purged` condamne-t-il un reste, encore de côté, qui pouvait revenir ? Pas si un
+    /// élément du cache est déjà perdu : `gone`, vu absent maintenant, ou d'après le journal.
+    /// Limite : absent hors de la sélection, ou exécution plus récente, n'est pas cherché.
+    pub(crate) fn condemned(&self, purged: &HashSet<u64>, gone: &HashSet<u64>) -> bool {
+        let has = |items: &HashSet<u64>, state: &ElementState| items.contains(&state.planned.item);
+        let lost = |state: &ElementState| {
+            let there = matches!(
+                state.status,
+                ElementStatus::InQuarantine { .. }
+                    | ElementStatus::NotMoved
+                    | ElementStatus::Restored
+            );
+            !there || has(gone, state)
+        };
         self.caches.iter().any(|cache| {
-            let has =
-                |items: &HashSet<u64>, state: &ElementState| items.contains(&state.planned.item);
-            !cache.partly_purged()
-                && cache.members.iter().any(|state| has(purged, state))
-                && cache
-                    .members
-                    .iter()
-                    .any(|state| in_quarantine(state) && !has(chosen, state))
+            let mut members = cache.members.iter();
+            !members.clone().any(|state| lost(state))
+                && members.clone().any(|state| has(purged, state))
+                && members.any(|state| in_quarantine(state) && !has(purged, state))
         })
     }
 

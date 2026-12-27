@@ -42,7 +42,7 @@ impl Deletion {
         };
         let excluded = noted(&prepared.excluded).count();
         Ok(Self {
-            view: view(&plan, excluded),
+            view: view(&plan, excluded, prepared.partial_cache),
             files: plan.entries().iter().map(kept).collect(),
             approve: Box::new(move |progress| {
                 let done = purge(prepared, plan.approve(), progress);
@@ -52,7 +52,7 @@ impl Deletion {
     }
 }
 
-fn view(plan: &PurgePlan, excluded: usize) -> Value {
+fn view(plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
     let entries = plan.entries();
     let mut total = Tally::default();
     for entry in entries {
@@ -62,6 +62,22 @@ fn view(plan: &PurgePlan, excluded: usize) -> Value {
     let rules: BTreeSet<_> = entries.iter().map(|entry| &entry.rule_id).collect();
     let name = |rule| words(rule).map_or("Autres fichiers", |words| words.name);
     let modified = entries.iter().filter(|entry| entry.modified);
+    let excluded = match excluded {
+        0 => None,
+        1 => Some(
+            "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé.".to_owned(),
+        ),
+        n => Some(format!(
+            "{} introuvables, illisibles ou remplacés ne seront pas supprimés.",
+            screen_files(n)
+        )),
+    };
+    // La boîte prend toute la ligne : une partie ne reste que si des fichiers sont écartés.
+    let condemned = if partial_cache {
+        " Ce qui reste d'un cache de navigateur ne pourra plus être remis en place."
+    } else {
+        ""
+    };
     json!({
         "state": "deletion",
         "count": total.count,
@@ -74,11 +90,7 @@ fn view(plan: &PurgePlan, excluded: usize) -> Value {
             kept.note = None; // dit une fois, au-dessus de la liste
             described(&kept.shown())
         }).collect::<Vec<_>>(),
-        "excluded": match excluded {
-            0 => None,
-            1 => Some("1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé.".to_owned()),
-            n => Some(format!("{} introuvables, illisibles ou remplacés ne seront pas supprimés.", screen_files(n))),
-        },
+        "excluded": excluded.map(|text| text + condemned),
         "linked": match total.linked {
             0 => None,
             1 => Some("1\u{a0}fichier existe aussi ailleurs : le supprimer ne libère rien.".to_owned()),

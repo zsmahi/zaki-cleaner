@@ -273,6 +273,30 @@ fn a_lost_folder_does_not_hide_the_button_of_the_other() {
     );
 }
 
+/// Un fichier remplacé reste de côté : la boîte dit que son cache ne reviendra plus.
+#[test]
+fn a_file_left_from_a_whole_cache_is_said_in_the_box() {
+    let (bench, env) = bench();
+    let vivaldi = aside(&bench)[1].clone();
+    // Avant la boîte, qui tient le verrou.
+    let listing = list(&env, &FsQuarantine).unwrap();
+    let boxed = || {
+        let id = json!({ "id": vivaldi["id"] });
+        bench.call("prepare_deletion", id).unwrap()
+    };
+    assert_eq!(boxed()["excluded"], Value::Null);
+    let page = &listing.executions[1].elements.as_ref().unwrap()[0].in_quarantine;
+    let other = env.temp.join("autre");
+    std::fs::write(&other, "un autre fichier").unwrap();
+    std::fs::remove_file(page).unwrap();
+    std::fs::rename(&other, page).unwrap();
+    assert_eq!(
+        boxed()["excluded"],
+        "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé. Ce qui reste \
+         d'un cache de navigateur ne pourra plus être remis en place."
+    );
+}
+
 /// Opera range un même profil à deux endroits : c'en est un seul.
 #[test]
 fn an_opera_profile_in_two_places_is_counted_once() {

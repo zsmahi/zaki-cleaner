@@ -376,6 +376,40 @@ fn purging_part_of_a_browser_cache_is_said_before_the_question() {
     assert!(!again.contains(said), "{again}");
 }
 
+/// Un cache choisi en entier, dont un fichier a été remplacé : il restera, seul et inutile.
+#[cfg(windows)]
+#[test]
+fn a_replaced_file_left_behind_is_said_before_the_question() {
+    let bench = with_chrome();
+    let cache = r"Local\Google\Chrome\User Data\Default\Cache\a_0";
+    std::fs::write(bench.base.join(cache), b"page").unwrap();
+    assert_eq!(bench.clean_rules(&["chrome.cache"], "oui\n").0, 0);
+    let aside = bench.env.quarantine().join("1").join("files");
+    let is_page = |path: &std::path::PathBuf| std::fs::read(path).unwrap() == b"page";
+    let mut files = std::fs::read_dir(&aside)
+        .unwrap()
+        .map(|e| e.unwrap().path());
+    let page = files.find(is_page).unwrap();
+    let other = bench.base.join("autre");
+    std::fs::write(&other, b"autre").unwrap();
+    std::fs::remove_file(&page).unwrap();
+    std::fs::rename(&other, &page).unwrap();
+    let mut output = Vec::new();
+    let quarantine = &zaki_infra::FsQuarantine;
+    let code = zaki_cli::purge::run(
+        "1",
+        None,
+        &bench.env,
+        quarantine,
+        &mut &b"non\n"[..],
+        &mut output,
+    );
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(code, 4, "{output}");
+    let said = output.find("le reste ne pourra plus être remis en place");
+    assert!(said.is_some() && said < output.find("Tapez"), "{output}");
+}
+
 /// Ouvert entre l'analyse et la question : son cache sera laissé, la question le dit. Elle dit
 /// aussi, ouvert ou non, que la remise en place ne marche en général qu'avant de le rouvrir.
 #[cfg(windows)]
