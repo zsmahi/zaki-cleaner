@@ -1,0 +1,51 @@
+ZAKI CLEANER 0.4.2, PRÉVERSION POUR TESTEURS
+Merci de ne pas la transmettre. Windows 11 seulement.
+
+AVANT DE COMMENCER
+- C'est une version d'essai. Gardez une sauvegarde de vos fichiers importants.
+- Exportez vos favoris depuis le gestionnaire de favoris du navigateur. Zaki
+  n'y touche pas : c'est une précaution.
+- Vérifiez le ZIP dans PowerShell, avec l'empreinte donnée à part :
+      Get-FileHash .\zaki-cleaner-0.4.2-preversion.zip
+  Si elle diffère, n'ouvrez rien et prévenez-moi.
+- Extrayez tout dans C:\Zaki.
+- Windows peut dire que l'éditeur est inconnu : le programme n'est pas signé. Ne
+  continuez que si l'empreinte est la bonne. Si Windows ou votre antivirus le
+  bloque, arrêtez-vous là. Ne désactivez aucune protection.
+
+PREMIER ESSAI : UN SEUL NAVIGATEUR
+Chrome, Edge, Brave, Opera ou Vivaldi. Si possible, pas votre navigateur
+principal.
+1. Fermez-le complètement, puis ouvrez zaki-desktop.exe.
+2. « Analyser ». Cela ne déplace rien.
+3. Décochez tout, sauf ce navigateur. « Continuer », puis « Mettre de côté ».
+4. SANS ROUVRIR LE NAVIGATEUR : « Mis de côté », puis « Remettre en place ».
+5. Rouvrez-le : favoris, sites connectés, onglets. Tout doit être comme avant.
+
+DEUXIÈME ESSAI
+Refaites 1 à 3, puis rouvrez le navigateur et servez-vous-en quelques jours.
+Son ancien cache ne peut alors, en général, plus être remis en place : c'est
+normal, le navigateur en refait un. Attendez une semaine avant « Supprimer
+définitivement… » : cette action est sans retour.
+
+LIMITES
+- Mettre de côté ne libère pas de place. Seule la suppression en libère.
+- Firefox et les versions Beta, Dev et Canary ne sont pas nettoyés.
+- Zaki ne se met pas à jour seul.
+
+SIGNALER UN PROBLÈME
+Arrêtez-vous, ne supprimez rien, et écrivez-moi en privé, pas sur GitHub.
+Recopiez À LA MAIN :
+- version de Zaki (0.4.2) et de Windows (par exemple 25H2) ;
+- navigateur et sa version ;
+- l'étape, ce que vous attendiez, ce qui s'est passé ;
+- le message affiché, en remplaçant tout chemin par [chemin] ;
+- nombre de fichiers et taille affichés.
+N'envoyez ni capture d'écran, ni texte copié d'un terminal, ni fichier du
+dossier ZakiCleaner : ils peuvent contenir votre nom de compte et vos chemins.
+
+ARRÊTER L'ESSAI
+Dans « Mis de côté », remettez en place ou supprimez ce qui reste. Quand la
+page est vide, supprimez C:\Zaki. Il reste un historique et des réglages dans
+%LOCALAPPDATA% : les dossiers ZakiCleaner et io.github.zsmahi.zaki-cleaner.
+Supprimez-les aussi, mais seulement si la page « Mis de côté » était vide.

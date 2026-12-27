@@ -7,7 +7,7 @@ Un outil de nettoyage de PC, libre, qui montre tout ce qu'il va faire avant de l
 - **Aucune version publiée.** Il n'y a ni installateur ni exécutable à télécharger : il faut compiler le code. Les tags `v0.x` marquent des étapes de développement.
 - **Windows seulement.** Les tests tournent aussi sous Linux et macOS, mais ces systèmes ne sont pas encore pris en charge. Leur publication est prévue après la v1.0.
 - **En français seulement** pour l'instant.
-- La version actuelle, 0.4.1, a une ligne de commande et une fenêtre. Elle nettoie le cache de cinq navigateurs. Firefox est prévu pour la v0.4.2, seulement si les essais le prouvent sûr.
+- La version actuelle, 0.4.2, a une ligne de commande et une fenêtre. Elle nettoie le cache de cinq navigateurs. Firefox est prévu pour la v0.4.3, seulement si les essais le prouvent sûr.
 
 Zaki Cleaner est encore jeune. Gardez une sauvegarde de vos fichiers importants.
 
@@ -52,7 +52,7 @@ Ce sont les règles que le code s'impose et que les tests vérifient. Elles ne r
 - **Seule la quarantaine peut être vidée.** La suppression définitive ne porte que sur les fichiers montrés, après une confirmation à part. Un fichier changé entre-temps n'est pas supprimé.
 - **Les liens symboliques et les jonctions ne sont pas suivis.** Les dossiers nettoyés sont fixés dans le code, sauf le nom d'un profil de navigateur, contrôlé avant usage.
 - **Aucun droit d'administrateur** n'est demandé.
-- **Zaki n'envoie aucune donnée.** Il n'a ni télémétrie ni code réseau.
+- **Zaki n'envoie lui-même aucune donnée.** Il n'a ni télémétrie ni code réseau. La fenêtre utilise WebView2, un composant de Microsoft, qui peut lui envoyer des données de diagnostic selon vos réglages Windows (Confidentialité et sécurité, Diagnostics et commentaires). La ligne de commande ne l'utilise pas.
 
 Mettre de côté ne libère pas de place : elle n'est rendue qu'à la suppression définitive. Celle-ci n'efface pas le contenu de façon sécurisée.
 

@@ -1,0 +1,55 @@
+name: Préversion
+
+# Le ZIP à transmettre à la main aux testeurs connus (docs/plans/preversion.md). Lancé à la main
+# seulement. Ni page Release, ni tag : l'artefact expire en un jour.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Construire les deux programmes
+        shell: pwsh
+        run: |
+          rustup toolchain install --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p zaki-cli -p zaki-desktop
+          exit $LASTEXITCODE
+      - name: Assembler et contrôler le ZIP
+        id: preview
+        shell: pwsh
+        run: ./.github/scripts/preview.ps1 -Output preversion
+      # Les programmes du ZIP eux-mêmes : la CI n'essaie que ceux de développement. Même exception
+      # que dans ci.yml ; ces scripts refusent de tourner ailleurs.
+      - name: Fenêtre du ZIP
+        shell: pwsh
+        env:
+          TRIED: ${{ steps.preview.outputs.tried }}
+        run: ./.github/scripts/window-windows.ps1 -App "$env:TRIED/zaki-desktop.exe"
+      - name: Commande du ZIP, de bout en bout
+        shell: pwsh
+        env:
+          TRIED: ${{ steps.preview.outputs.tried }}
+        run: ./.github/scripts/e2e-windows.ps1 -Zaki "$env:TRIED/zaki.exe"
+      - name: Empreinte
+        shell: pwsh
+        env:
+          ZIP: ${{ steps.preview.outputs.zip }}
+          HASH: ${{ steps.preview.outputs.hash }}
+        run: |
+          "Commit : ``$env:GITHUB_SHA```n`n$(Split-Path $env:ZIP -Leaf)`n`nSHA-256 : ``$env:HASH``" |
+            Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ${{ steps.preview.outputs.zip }}
+          archive: false
+          retention-days: 1
+          if-no-files-found: error

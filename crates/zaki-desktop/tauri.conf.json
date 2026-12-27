@@ -3,6 +3,7 @@
   "productName": "Zaki Cleaner",
   "identifier": "io.github.zsmahi.zaki-cleaner",
   "build": { "frontendDist": "ui" },
+  "bundle": { "publisher": "Zakaria Smahi" },
   "app": {
     "withGlobalTauri": true,
     "windows": [

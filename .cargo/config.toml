@@ -1,0 +1,4 @@
+# Bibliothèque C de Microsoft liée dans les programmes : `VCRUNTIME140.dll` n'est pas fournie
+# avec Windows (docs/plans/preversion.md). Une faille s'y corrige en reconstruisant Zaki.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
