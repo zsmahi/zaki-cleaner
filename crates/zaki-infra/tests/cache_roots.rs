@@ -748,11 +748,7 @@ fn moved_temp_is_named() {
         bench.env.root.clone(),
         bench.env.quarantine().join("1/files/0"),
     );
-    let variable = if cfg!(windows) {
-        "TMP ou TEMP"
-    } else {
-        "TMPDIR"
-    };
+    let variable = if cfg!(windows) { "TMP/TEMP" } else { "TMPDIR" };
     bench.env.temp = Some(bench.base.join("Local"));
     assert_root_gone(&bench, &kept, &root, SkipReason::Moved { variable });
     assert!(contents(&bench.base.join("Local")).is_empty());

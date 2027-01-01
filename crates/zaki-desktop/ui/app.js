@@ -10,8 +10,8 @@ let texts = {};
 const t = (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
 const locale = () => (document.documentElement.lang === "fr" ? "fr-FR" : "en-GB");
 
-/** Les règles décochées le restent d'une analyse à l'autre. */
-const unchecked = new Set();
+/** Les règles décochées le restent d'une analyse à l'autre, et quand la langue change. */
+const unchecked = new Set(JSON.parse(sessionStorage.getItem("unchecked")) ?? []);
 /** Seule la dernière demande change l'écran ; « Arrêter » en est une. */
 let latest = 0;
 /** Examens affichés : plus récents que la réponse de l'accueil, ils la remplacent. */
@@ -52,8 +52,8 @@ function text(element, value) {
 
 function show(screen) {
   for (const id of SCREENS) $(id).hidden = id !== screen;
+  for (const button of document.querySelectorAll("nav button")) button.disabled = screen === "moving";
   for (const [id, track] of [["to-cleaning", "cleaning"], ["to-aside", "aside"]]) {
-    $(id).disabled = $("language").disabled = screen === "moving";
     if (track === here) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
@@ -635,16 +635,21 @@ $("to-cleaning").addEventListener("click", () => go("cleaning"));
 $("to-aside").addEventListener("click", () => go("aside"));
 
 // Tout repart de l'accueil : un plan figé, un examen ou un rapport reste dans l'ancienne langue.
-$("language").addEventListener("change", () => {
-  localStorage.setItem("language", $("language").value);
-  location.reload();
-});
+for (const button of document.querySelectorAll("#language button")) {
+  button.addEventListener("click", () => {
+    if (button.lang === document.documentElement.lang) return;
+    localStorage.setItem("language", button.lang);
+    sessionStorage.setItem("unchecked", JSON.stringify([...unchecked]));
+    location.reload();
+  });
+}
 
 /** Pose les textes, puis répond aux clics : jamais avant que l'accueil soit en place. */
 async function start() {
   const page = await invoke("texts", { choice: localStorage.getItem("language") });
   texts = page.texts;
-  document.documentElement.lang = $("language").value = page.lang;
+  document.documentElement.lang = page.lang;
+  document.querySelector(`#language [lang=${page.lang}]`).setAttribute("aria-current", "true");
   for (const part of [document, ...[...document.querySelectorAll("template")].map(({ content }) => content)]) {
     for (const element of part.querySelectorAll("[data-text]")) element.textContent = texts[element.dataset.text];
     for (const element of part.querySelectorAll("[data-label]")) element.ariaLabel = texts[element.dataset.label];

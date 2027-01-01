@@ -295,14 +295,14 @@ impl Alert {
             Self::ManyLost { count, folder } => tr!(
                 lang,
                 "{} introuvables après un arrêt, sans doute effacés ou changés depuis, par exemple par un navigateur. Mise de côté : {}",
-                "{} not found after a stop, probably deleted or changed since, for example by a browser. Set-aside: {}",
+                "{} not found after an interruption, probably deleted or changed since, for example by a browser. Set-aside: {}",
                 screen_files(lang, *count),
                 display_path(folder)
             ),
             Self::Lost(origin) => tr!(
                 lang,
                 "Fichier introuvable après un arrêt : {}",
-                "File not found after a stop: {}",
+                "File not found after an interruption: {}",
                 display_path(origin)
             ),
             Self::Substitute(in_quarantine) => substitute(lang, in_quarantine),

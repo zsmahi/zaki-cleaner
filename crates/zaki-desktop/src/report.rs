@@ -343,8 +343,9 @@ pub fn put_back(
                 SkipReason::Absent => tr!(lang, "n'existe plus", "no longer exists"),
                 SkipReason::Moved { variable } => tr!(
                     lang,
-                    "a été changé par {variable}",
-                    "was changed by {variable}"
+                    "a été changé par {}",
+                    "was changed by {}",
+                    text::variable(lang, variable)
                 ),
                 SkipReason::NotAFolder => tr!(
                     lang,

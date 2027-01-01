@@ -63,6 +63,20 @@ function Send-Keys([string[]] $Steps) {
 
 function Send-Key([string] $Name) { Send-Keys "+$Name", "-$Name" }
 
+# Choisit la langue, comme l'utilisateur. La page revient à l'accueil.
+function Set-Language([string] $Code) {
+    if ((Read-Page 'document.documentElement.lang') -eq $Code) { return }
+    Move-To "#language [lang=$Code]"
+    Send-Key Enter
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        # Entre deux pages, une lecture peut échouer : elle est refaite.
+        try { if (Read-Page "document.documentElement.lang === '$Code' && document.activeElement?.id === 'analyse'") { return } } catch { Write-Host "Lecture à refaire : $_" }
+        if ((Get-Date) -gt $deadline) { throw "La page n'est pas passée en « $Code »." }
+        Start-Sleep -Milliseconds 100
+    }
+}
+
 # Va jusqu'à un élément avec Tab, comme l'utilisateur. Vérifie donc qu'il s'atteint.
 function Move-To([string] $Selector) {
     $target = $Selector | ConvertTo-Json
@@ -119,6 +133,8 @@ function Open-App {
     if ($script:process.Count -ne 1) { throw "$($script:process.Count) applications ouvertes au lieu d'une." }
     $script:process = $script:process[0]
     Wait-Page "document.activeElement?.id === 'analyse'" 'l''accueil, « Analyser » sélectionné'
+    # Le runner est en anglais ; les essais lisent le français.
+    Set-Language 'fr'
     Write-Host "Application ouverte ($($script:attach ? 'rattachée par le registre' : 'lancée par tauri-driver'))."
 }
 
@@ -131,7 +147,7 @@ function Close-App {
 }
 
 # Analyse, ne garde que les fichiers temporaires, puis met de côté.
-function Invoke-SetAside {
+function Invoke-SetAside([string] $Expected = 'fichiers? mis de côté') {
     Move-To '#analyse, #exam .again'
     Send-Key Enter
     # L'examen précédent peut encore être affiché au moment d'appuyer.
@@ -147,7 +163,7 @@ function Invoke-SetAside {
     Wait-Page "document.getElementById('confirm').checkVisibility()" 'la confirmation'
     Move-To '#move'
     Send-Key Enter
-    Read-Report 'mis de côté'
+    Read-Report $Expected
     Send-Key Enter # « Terminer »
 }
 
@@ -155,7 +171,7 @@ function Read-Report([string] $Expected) {
     Wait-Page "document.getElementById('report').checkVisibility()" 'le rapport'
     $title = Read-Page "document.getElementById('report-title').textContent"
     Write-Host (Read-Page "document.getElementById('report').innerText")
-    Test-Expectation ($title -match "^[1-9][\d\s]*fichiers? $Expected$") "rapport : $title"
+    Test-Expectation ($title -match "^[1-9][\d\s,]*$Expected$") "rapport : $title"
     Move-To '#finish'
 }
 
@@ -232,7 +248,7 @@ try {
     Open-Aside
     Move-To '.held .back'
     Send-Key Enter
-    Read-Report 'remis en place'
+    Read-Report 'fichiers? remis en place'
     Test-Expectation ((Get-DeepTree $tree.Dir) -ceq $before) 'les témoins sont revenus, identiques'
     Send-Key Enter
 
@@ -268,7 +284,7 @@ try {
     Test-Expectation ($title -match '^Supprimer définitivement .*\?' -and $title -match 'Impossible à récupérer ensuite') 'la boîte dit ce qui sera supprimé, et que c''est irréversible'
     Test-Expectation (Read-Page "[...document.querySelectorAll('#modified .name')].some((name) => name.textContent === 'modifie.tmp')") 'le fichier modifié est nommé'
     # Le verrou est tenu : la ligne de commande ne peut rien changer pendant ce temps.
-    $refusal = (& $Zaki restore $execution 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $refusal = (& $Zaki --lang fr restore $execution 2>&1 | ForEach-Object { "$_" }) -join "`n"
     Test-Expectation ($LASTEXITCODE -ne 0) "zaki restore refusé tant que la boîte est ouverte : $refusal"
     Test-Expectation ($refusal -match 'utilisée par une autre commande') 'la raison est bien le verrou'
     Test-Kept 'zaki restore'
@@ -302,12 +318,34 @@ try {
         Open-Box
         Select-Delete
         Send-Key $key
-        Read-Report 'supprimés?'
+        Read-Report 'fichiers? supprimés?'
         Test-Expectation (@(Get-Files $files).Count -eq 0) "$key : plus aucun fichier de côté"
         Test-Expectation (Test-Path -LiteralPath (Join-Path (Split-Path $files) 'journal')) 'le journal est toujours là'
         Test-Expectation ((Get-DeepTree $tree.Dir) -ceq $elsewhere) 'rien n''a changé hors de la quarantaine'
         Send-Key Enter
     }
+
+    # 4. En anglais : mettre de côté, lire la boîte, l'abandonner, remettre en place.
+    Set-Language 'en'
+    $english = New-WitnessTree @('english.tmp')
+    $before = Get-DeepTree $english.Dir
+    Invoke-SetAside 'files? set aside'
+    $files = Get-LastFiles
+    $kept = Get-DeepTree $files
+    Open-Aside
+    Open-Box
+    $title = Read-Page "document.getElementById('deletion').innerText"
+    Test-Expectation ($title -match '^Permanently delete .*\?' -and $title -match 'Cannot be recovered afterwards') 'la boîte dit en anglais ce qui sera supprimé, et que c''est irréversible'
+    Test-Expectation ((Read-Page "document.getElementById('delete').textContent") -ceq 'Delete permanently') 'le bouton rouge est en anglais'
+    Send-Key Escape
+    Test-Box $false 'Échap abandonne'
+    Test-Kept 'boîte anglaise abandonnée'
+    Move-To '.held .back'
+    Send-Key Enter
+    Read-Report 'files? put back'
+    Test-Expectation ((Get-DeepTree $english.Dir) -ceq $before) 'le témoin anglais est revenu, identique'
+    Send-Key Enter
+
     $after = Get-Witness $recent
     foreach ($field in 'Hash', 'Length', 'Created', 'Modified') {
         Test-Expectation ($after.$field -eq $recentBefore.$field) "fichier récent : $field identique du début à la fin"

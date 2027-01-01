@@ -106,9 +106,10 @@ function Wait-Page([string] $Expression, [string] $What) {
     }
 }
 
-# Choisit la langue dans la liste, comme à la main : la page repart de l'accueil.
+# Choisit la langue, comme à la main : la page repart de l'accueil.
 function Set-Language([string] $Code) {
-    Restart-Page "document.getElementById('language').value = '$Code'; document.getElementById('language').dispatchEvent(new Event('change'))"
+    if ((Read-Page 'document.documentElement.lang') -eq $Code) { return }
+    Restart-Page "document.querySelector('#language [lang=$Code]').click()"
     if ((Read-Page 'document.documentElement.lang') -ne $Code) { throw "La page n'est pas passée en « $Code »." }
 }
 
@@ -176,10 +177,10 @@ $worst = @'
   document.getElementById("see").textContent = L("Voir les 1\u00a0234\u00a0567\u00a0fichiers", "See the 1,234,567\u00a0files");
   for (const element of document.querySelectorAll(".attention, #other-disk, #issues, .message")) element.hidden = false;
   for (const element of document.querySelectorAll(".message")) element.textContent = L("Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été touché.", "The folder of the files set aside cannot be used. No file was touched.");
-  document.getElementById("other-disk").textContent = L("12\u00a0fichiers sur un autre disque : pas proposés.", "12\u00a0files on another disk: not proposed.");
+  document.getElementById("other-disk").textContent = L("12\u00a0fichiers sur un autre disque : pas proposés.", "12\u00a0files on another disk: not offered.");
   const issues = document.getElementById("issues");
   issues.open = true;
-  issues.querySelector("summary").textContent = L("51 éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.", "51 items could not be checked: they are not proposed.");
+  issues.querySelector("summary").textContent = L("51 éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.", "51 items could not be checked: they are not offered.");
   issues.querySelector("ul").innerHTML = "<li>C:\\" + "dossier-sans-espace".repeat(12) + L(" : accès refusé", ": access denied") + "</li>";
 })()
 '@
@@ -214,7 +215,7 @@ show("aside");
 held({
   aside: { size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), rows: [{ id: "1", date: 1754000000000, files: L("11\u00a0394\u00a0fichiers", "11,394\u00a0files"), size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), restorable: true, listed: true, deletable: true, problem: L("3\u00a0fichiers à vérifier : voir la liste.", "3\u00a0files to check: see the list.") },
     { id: "2", date: 1753000000000, files: L("9\u00a0fichiers", "9\u00a0files"), size: L("1023\u00a0Mo", "1023\u00a0MB"), restorable: false, deletable: true, listed: true, problem: L("Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer.", "Part of the Chrome cache has already been deleted. The rest can no longer be put back; you can delete it.") }] },
-  attention: true, alerts: [L("Fichier introuvable après un arrêt : C:\\", "File not found after a stop: C:\\") + "dossier-sans-espace".repeat(9)],
+  attention: true, alerts: [L("Fichier introuvable après un arrêt : C:\\", "File not found after an interruption: C:\\") + "dossier-sans-espace".repeat(9)],
 })
 '@
 
@@ -224,7 +225,7 @@ $longBox = @'
   document.getElementById("deletion-title").textContent = L("Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins sur le disque)\u00a0?", "Permanently delete 11,394\u00a0files (at least 1023\u00a0MB on disk)?");
   document.getElementById("deletion-from").textContent = L("Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.", "Set aside on 30 September 2025 at 10:00: Temporary files, Packages kept by npm.");
   text(document.getElementById("deletion-linked"), L("12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.", "12\u00a0files also exist elsewhere: deleting them frees nothing."));
-  text(document.getElementById("deletion-excluded"), L("3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.", "3\u00a0files not found, not readable or replaced will not be deleted."));
+  text(document.getElementById("deletion-excluded"), L("3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.", "3\u00a0files that are missing, unreadable or replaced will not be deleted."));
   text(document.getElementById("deletion-condemned"), L("Ce qui reste d'un cache de navigateur ne pourra plus être remis en place.", "It will no longer be possible to put back what remains of a browser cache."));
   document.getElementById("deletion-condemned").parentElement.hidden = false;
   document.getElementById("modified-title").textContent = L("2\u00a0fichiers modifiés depuis l’analyse\u00a0:", "2\u00a0files changed since the scan:");
@@ -260,7 +261,7 @@ $defects = @'
     const walker = document.createTreeWalker(zone, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.data.trim() || !node.parentElement.checkVisibility() || node.parentElement.matches(".unseen, option")) continue;
+      if (!node.data.trim() || !node.parentElement.checkVisibility() || node.parentElement.matches(".unseen")) continue;
       texts++;
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -268,7 +269,7 @@ $defects = @'
       if (!inside(box, limits) || !inside(box, parent)) found.push("texte coupé : " + node.data.trim());
       if (box.height > 2 * box.width && box.height > 60) found.push("texte en colonne : " + node.data.trim());
     }
-    for (const button of zone.querySelectorAll("button, input, select")) {
+    for (const button of zone.querySelectorAll("button, input")) {
       if (!button.checkVisibility()) continue;
       buttons += button.type === "button";
       // Dans une ligne de la liste, un bouton peut demander de défiler.
@@ -330,7 +331,7 @@ function Test-Keyboard([string] $Screen) {
     $wanted = Read-Page @'
 (() => {
   const box = document.querySelector("dialog[open]");
-  window.wanted = new Set([...(box ?? document).querySelectorAll("button:enabled, input:enabled, select:enabled, summary")].filter((e) => e.checkVisibility()));
+  window.wanted = new Set([...(box ?? document).querySelectorAll("button:enabled, input:enabled, summary")].filter((e) => e.checkVisibility()));
   document.activeElement.blur();
   return wanted.size;
 })()
@@ -344,7 +345,7 @@ function Test-Keyboard([string] $Screen) {
     $tree = (Invoke-Page 'Accessibility.getFullAXTree').nodes
     $nodes = $tree | Where-Object { -not $_['ignored'] }
     $temporary = Read-Page "L('Fichiers temporaires', 'Temporary files')"
-    $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'combobox', 'dialog', 'progressbar', 'heading' }
+    $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'dialog', 'progressbar', 'heading' }
     if (-not $controls) { throw "$Screen : aucun nom lu." }
     if ($Screen -eq 'exam' -and -not ($controls | Where-Object { $_['role'].value -eq 'checkbox' -and $_['name']?.value -eq $temporary })) { throw "$Screen : carte « $temporary » absente." }
     foreach ($node in $controls) {
@@ -543,12 +544,18 @@ try {
         # La plus petite fenêtre permise (680 x 400).
         @{ name = 'minimum-texte-200'; width = 340; height = 200; scale = 2 }
     )
+    # Une case décochée le reste quand la langue change.
+    [void] (Read-Page "document.querySelector('#rows input').click()")
     foreach ($language in 'en', 'fr') {
         [void] (Invoke-Page 'Emulation.clearDeviceMetricsOverride')
         Set-Language $language
         [void] (Read-Page "document.getElementById('analyse').click()")
         Wait-Page "document.getElementById('exam').checkVisibility()" 'l''examen'
-        # Boutons par écran, avec les deux de la navigation.
+        if ($language -eq 'en') {
+            if (Read-Page "document.querySelector('#rows input').checked") { throw 'Changer de langue a recoché une case.' }
+            [void] (Read-Page "document.querySelector('#rows input').click()")
+        }
+        # Boutons par écran, avec les deux de la navigation et les deux langues.
         foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
             if ($screen -eq 'worst') { [void] (Read-Page $worst) }
             elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
@@ -580,7 +587,7 @@ try {
                     $where = "$language, $screen, $($size.name), $theme"
                     if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                     if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                    $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 7; box = 10; working = 3; refused = 3 }[$screen]
+                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 6; home = 5; aside = 9; box = 12; working = 5; refused = 5 }[$screen]
                     if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                     Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
                 }

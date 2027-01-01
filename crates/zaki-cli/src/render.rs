@@ -788,7 +788,7 @@ fn reconciled_record(
         Record::PurgeFoundGone { .. } => tr!(
             lang,
             "purgé, constaté après un arrêt",
-            "purged, seen after a stop"
+            "purged, seen after an interruption"
         ),
         // La réconciliation n'ajoute pas ceux-ci ; libellés pour un rapport complet.
         Record::PutBack { .. } => tr!(lang, "remis en place", "put back"),

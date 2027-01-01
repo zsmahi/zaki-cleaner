@@ -121,6 +121,14 @@ pub fn failure(lang: Lang, failure: &Failure) -> String {
     }
 }
 
+/// Le réglage qui mène une racine ailleurs. Windows en lit deux pour le dossier temporaire.
+pub fn variable(lang: Lang, name: &str) -> &str {
+    match name {
+        "TMP/TEMP" => lang.pick(["TMP ou TEMP", "TMP or TEMP"]),
+        name => name,
+    }
+}
+
 pub fn ignore_reason(lang: Lang, reason: IgnoreReason) -> String {
     match reason {
         IgnoreReason::Changed => tr!(lang, "le fichier a changé", "the file has changed"),

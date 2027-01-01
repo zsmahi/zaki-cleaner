@@ -378,7 +378,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
             "rows": rows,
             "otherDisk": match prepared.other_volume.len() {
                 0 => Value::Null,
-                n => tr!(lang, "{} sur un autre disque : pas proposés.", "{} on another disk: not proposed.", screen_files(lang, n)).into(),
+                n => tr!(lang, "{} sur un autre disque : pas proposés.", "{} on another disk: not offered.", screen_files(lang, n)).into(),
             },
             "issues": issues(lang, &report.issues),
         });
@@ -661,12 +661,12 @@ fn issues(lang: Lang, issues: &[ScanIssue]) -> Value {
         1 => tr!(
             lang,
             "1 élément n'a pas pu être vérifié : il n'est pas proposé.",
-            "1 item could not be checked: it is not proposed."
+            "1 item could not be checked: it is not offered."
         ),
         n => tr!(
             lang,
             "{n} éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.",
-            "{n} items could not be checked: they are not proposed."
+            "{n} items could not be checked: they are not offered."
         ),
     };
     json!({

@@ -115,7 +115,7 @@ pub fn texts(
         .collect();
     json!({
         "lang": lang.pick(["fr", "en"]),
-        "notice": notice.map(|notice| lang.pick(notice)),
+        "notice": notice.0.map(|notice| lang.pick(notice)),
         "texts": texts,
     })
 }

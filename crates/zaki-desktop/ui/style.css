@@ -184,14 +184,18 @@ nav > * {
 }
 
 #language {
+  display: flex;
+  gap: 4px;
+  margin-top: auto;
+}
+
+#language button {
+  width: auto;
   min-height: 32px;
-  margin: auto 12px 0;
-  padding: 0 8px;
-  border: 1px solid var(--color-text-muted);
-  border-radius: 4px;
-  background: var(--color-bg);
-  color: var(--color-text);
-  font: inherit;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 18px;
 }
 
 nav [aria-current] {
@@ -818,8 +822,8 @@ dialog .second {
     padding: 8px;
   }
 
-  #language {
-    margin-inline: 8px;
+  #language button {
+    padding-inline: 8px;
   }
 
   .center > button {
@@ -882,6 +886,10 @@ dialog .second {
 
   #language {
     margin: 0 0 0 auto;
+  }
+
+  #language button {
+    padding-inline: 4px;
   }
 
   body > .zone,

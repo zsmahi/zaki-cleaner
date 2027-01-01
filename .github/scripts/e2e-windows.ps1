@@ -174,7 +174,37 @@ Test-Expectation (@(Get-ChildItem -LiteralPath $run.Files -Force).Count -eq 0) '
 Test-Expectation (Test-Path -LiteralPath (Join-Path $run.Folder 'journal')) 'le journal est toujours là'
 Test-Expectation (Test-Path -LiteralPath (Join-Path $run.Dir 'deux.tmp')) 'le restauré est toujours là'
 
-# 9e. `files` remplacé par une jonction vers le dossier témoin.
+# 9e. En anglais : « yes » met de côté et ne purge jamais ; seul « delete » supprime.
+$tree = New-WitnessTree @('english.tmp')
+$witness = Join-Path $tree.Dir 'english.tmp'
+$english = Get-Witness $witness
+foreach ($turn in 'restore', 'purge') {
+    $clean = Invoke-Zaki @('clean', 'temp.user') 'yes' -Lang 'en'
+    Test-Expectation ($clean.Code -eq 0) 'yes | zaki --lang en clean sort en code 0'
+    Test-Expectation (-not (Test-Path -LiteralPath $witness)) 'le témoin anglais a quitté sa place'
+    Test-Expectation ($clean.Text -match '(?m)^Folder of the run: (.+)$') 'le dossier de l''exécution est donné en anglais'
+    $folder = $Matches[1].Trim()
+    $number = Split-Path $folder -Leaf
+    if ($turn -eq 'restore') {
+        $restore = Invoke-Zaki @('restore', $number) -Lang 'en'
+        Test-Expectation ($restore.Code -eq 0) 'zaki --lang en restore sort en code 0'
+        Test-Expectation ((Get-Witness $witness).Hash -eq $english.Hash) 'le témoin anglais est revenu, identique'
+        # La remise en place garde ses dates : il sera repris au tour suivant.
+        continue
+    }
+    $files = Join-Path $folder 'files'
+    $filesBefore = Get-Tree $files
+    foreach ($answer in 'yes', 'purger', 'Delete') {
+        $purge = Invoke-Zaki @('purge', $number) $answer -Lang 'en'
+        Test-Expectation ($purge.Code -eq 4) "$answer | zaki --lang en purge sort en code 4"
+        Test-Expectation ((Get-Tree $files) -ceq $filesBefore) "rien n'a changé dans files après « $answer »"
+    }
+    $purge = Invoke-Zaki @('purge', $number) 'delete' -Lang 'en'
+    Test-Expectation ($purge.Code -eq 0) 'delete | zaki --lang en purge sort en code 0'
+    Test-Expectation (@(Get-ChildItem -LiteralPath $files -Force).Count -eq 0) 'files est vide'
+}
+
+# 9f. `files` remplacé par une jonction vers le dossier témoin.
 $run = New-Quarantined @('quatre.tmp')
 $kept = Join-Path $run.Folder 'files-de-cote'
 Rename-Item -LiteralPath $run.Files -NewName 'files-de-cote'
@@ -184,7 +214,7 @@ $purge = Invoke-Zaki @('purge', $run.Number) 'purger'
 Test-Expectation ($purge.Code -ne 0) "purge derrière une jonction refusée (code $($purge.Code))"
 Test-Expectation ((Get-Tree $kept) -ceq $keptBefore) 'les vrais fichiers sont intacts'
 
-# 9f. Le dossier témoin n'a jamais changé.
+# 9g. Le dossier témoin n'a jamais changé.
 Test-Expectation ((Get-Tree $outside) -ceq $outsideBefore) 'le dossier témoin est identique du début à la fin'
 
 # Retire la jonction seule, jamais sa cible, et rend `files` : laissée là, elle mettrait

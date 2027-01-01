@@ -93,12 +93,12 @@ fn view(lang: Lang, plan: &PurgePlan, excluded: usize, partial_cache: bool) -> V
         1 => Some(tr!(
             lang,
             "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé.",
-            "1\u{a0}file not found, not readable or replaced will not be deleted."
+            "1\u{a0}file that is missing, unreadable or replaced will not be deleted."
         )),
         n => Some(tr!(
             lang,
             "{} introuvables, illisibles ou remplacés ne seront pas supprimés.",
-            "{} not found, not readable or replaced will not be deleted.",
+            "{} that are missing, unreadable or replaced will not be deleted.",
             screen_files(lang, n)
         )),
     };
@@ -171,8 +171,8 @@ fn reported(lang: Lang, done: &PurgeReport, quarantine: &impl Quarantine) -> Rep
     }
     others.extend(noted(lang, &done.excluded));
     let verb = Verb {
-        one: lang.pick(["supprimé", "permanently deleted"]),
-        many: lang.pick(["supprimés", "permanently deleted"]),
+        one: lang.pick(["supprimé", "deleted"]),
+        many: lang.pick(["supprimés", "deleted"]),
         incomplete: lang.pick(["Suppression incomplète", "Not everything was deleted"]),
     };
     Report::new(

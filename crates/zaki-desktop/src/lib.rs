@@ -27,7 +27,7 @@ use zaki_infra::{StdFileSystem, SystemEnvironment, show_error, system_language};
 
 /// Ce que la page affiche en permanence, en français puis en anglais : « Démonstration :
 /// fichiers d'exemple ».
-pub type Notice = Option<[&'static str; 2]>;
+pub struct Notice(pub Option<[&'static str; 2]>);
 
 /// Configuration, page et permissions, embarquées à la compilation.
 pub fn context<R: Runtime>() -> Context<R> {
@@ -107,7 +107,11 @@ pub fn open_window<R: Runtime, M: Manager<R>>(
 
 /// Ouvre la fenêtre et rend la main à sa fermeture.
 pub fn run() -> tauri::Result<()> {
-    show(Desk(SystemEnvironment::new(), StdFileSystem), None, None)
+    show(
+        Desk(SystemEnvironment::new(), StdFileSystem),
+        None,
+        Notice(None),
+    )
 }
 
 /// Comme `run`, sur `engine`, avec les données de la fenêtre dans `data` et un bandeau
@@ -117,7 +121,7 @@ pub fn run_in(
     data: &Path,
     notice: [&'static str; 2],
 ) -> tauri::Result<()> {
-    show(engine, Some(data), Some(notice))
+    show(engine, Some(data), Notice(Some(notice)))
 }
 
 /// Pourquoi la fenêtre ne s'ouvre pas, et que faire. `None` : WebView2 est absent.

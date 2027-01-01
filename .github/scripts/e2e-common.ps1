@@ -23,8 +23,10 @@ function Test-Expectation([bool] $Condition, [string] $Message) {
 }
 
 # Lance `zaki` (avec ses réponses sur l'entrée standard, une par ligne, si elles sont données) et
-# rend son code et sa sortie, affichés dans le journal de la CI.
-function Invoke-Zaki([string[]] $Arguments, [string[]] $Answer) {
+# rend son code et sa sortie, affichés dans le journal de la CI. En français, sauf demande : le
+# runner est en anglais.
+function Invoke-Zaki([string[]] $Arguments, [string[]] $Answer, [string] $Lang = 'fr') {
+    $Arguments = @('--lang', $Lang) + $Arguments
     if ($PSBoundParameters.ContainsKey('Answer')) {
         $lines = $Answer | & $Zaki @Arguments
     } else {

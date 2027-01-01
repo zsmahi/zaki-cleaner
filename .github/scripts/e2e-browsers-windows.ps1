@@ -559,7 +559,7 @@ function Invoke-InterruptedClean([string[]] $Rules, [scriptblock] $Interrupt) {
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $true
     $start.StandardInputEncoding = $start.StandardOutputEncoding = $start.StandardErrorEncoding = $utf8
-    foreach ($argument in @('clean') + $Rules) { $start.ArgumentList.Add($argument) }
+    foreach ($argument in @('--lang', 'fr', 'clean') + $Rules) { $start.ArgumentList.Add($argument) }
     $process = [System.Diagnostics.Process]::Start($start)
     try {
         $output = $process.StandardOutput.ReadToEndAsync()

@@ -38,7 +38,10 @@ fn page_cannot_call_tauri_commands() {
 #[test]
 fn our_commands_need_a_permission() {
     let bench = support::open(None);
-    assert!(bench.call("texts", json!({})).is_ok());
+    assert_eq!(
+        bench.call("texts", json!({})).unwrap()["notice"],
+        json!(null)
+    );
     let other = bench.other_window();
     for cmd in [
         "texts",

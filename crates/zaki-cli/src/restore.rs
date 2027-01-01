@@ -245,7 +245,7 @@ fn status(
         ElementStatus::Purged { found_gone: false } => counted(lang.pick(["purgé", "purged"])),
         ElementStatus::Purged { found_gone: true } => counted(lang.pick([
             "purgé, constaté après un arrêt",
-            "purged, seen after a stop",
+            "purged, seen after an interruption",
         ])),
     }
 }
@@ -339,8 +339,9 @@ fn cause(lang: Lang, reason: &SkipReason) -> (String, String) {
         SkipReason::Moved { variable } => (
             tr!(
                 lang,
-                "la variable {variable} mène ailleurs",
-                "the variable {variable} points elsewhere"
+                "la variable {} mène ailleurs",
+                "the variable {} points elsewhere",
+                zaki_application::text::variable(lang, variable)
             ),
             tr!(
                 lang,

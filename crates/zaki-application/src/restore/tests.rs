@@ -679,7 +679,7 @@ fn check_in_fixed_order(planned: &Planned, env: &RootsEnv) -> Result<RootCheck, 
                 }
             }
             Ok(_) => {
-                let variable = "TMP ou TEMP";
+                let variable = "TMP/TEMP";
                 gone = Some((home.clone(), SkipReason::Moved { variable }));
             }
             Err(_) => gone = Some((home.clone(), SkipReason::Absent)),

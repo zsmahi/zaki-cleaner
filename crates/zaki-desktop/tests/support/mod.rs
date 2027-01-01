@@ -22,7 +22,7 @@ pub struct Bench {
 }
 
 /// Sur des fichiers d'exemple, dans le dossier temporaire du banc.
-pub fn open(notice: zaki_desktop::Notice) -> Bench {
+pub fn open(notice: Option<[&'static str; 2]>) -> Bench {
     let data = tempfile::tempdir().unwrap();
     let env = world::create(data.path(), 1024).unwrap();
     open_with(data, Desk(env, StdFileSystem), notice)
@@ -31,13 +31,13 @@ pub fn open(notice: zaki_desktop::Notice) -> Bench {
 pub fn open_with<E, F>(
     data: tempfile::TempDir,
     engine: Desk<E, F>,
-    notice: zaki_desktop::Notice,
+    notice: Option<[&'static str; 2]>,
 ) -> Bench
 where
     E: Environment + Send + Sync + 'static,
     F: FileSystem + Send + Sync + 'static,
 {
-    let app = zaki_desktop::build(mock_builder(), engine, notice).unwrap();
+    let app = zaki_desktop::build(mock_builder(), engine, zaki_desktop::Notice(notice)).unwrap();
     let window = zaki_desktop::open_window(&app, Some(data.path())).unwrap();
     // La langue du système ne change pas les tests.
     call(&window, "texts", serde_json::json!({ "choice": "fr" })).unwrap();

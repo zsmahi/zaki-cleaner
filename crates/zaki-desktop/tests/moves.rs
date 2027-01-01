@@ -443,6 +443,9 @@ fn the_window_stays_open_during_an_operation() {
         (&moved["closing"], &moved["done"]),
         (&json!(true), &json!(0))
     );
+    // La langue non plus ne change pas : le rapport en mêlerait deux.
+    let page = bench.call("texts", json!({ "choice": "en" })).unwrap();
+    assert_eq!(page["lang"], "fr");
     // Une seconde opération est refusée avant même de regarder ce qu'elle demande.
     let second = bench.call("restore", json!({ "id": "autre" })).unwrap();
     let message = second["message"].as_str().unwrap();
