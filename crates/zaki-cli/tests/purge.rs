@@ -30,7 +30,15 @@ fn cleaned(files: &[(&str, &[u8])]) -> Bench {
 
 fn purge_with(bench: &Bench, items: Option<&[Selector]>, input: &mut dyn BufRead) -> (u8, String) {
     let mut output = Vec::new();
-    let code = run("1", items, &bench.env, &FsQuarantine, input, &mut output);
+    let code = run(
+        zaki_application::Lang::Fr,
+        "1",
+        items,
+        &bench.env,
+        &FsQuarantine,
+        input,
+        &mut output,
+    );
     (code, String::from_utf8(output).unwrap())
 }
 
@@ -215,7 +223,15 @@ fn display_failure_purges_nothing() {
     let (journal, files) = (journal_bytes(&bench), elements(&bench));
     let env = &bench.env;
     let mut input = Cursor::new(b"purger\n");
-    let code = run("1", None, env, &FsQuarantine, &mut input, &mut Closed);
+    let code = run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        env,
+        &FsQuarantine,
+        &mut input,
+        &mut Closed,
+    );
     assert_eq!(code, 1);
     assert_eq!(input.position(), 0, "rien n'est lu");
     assert_eq!(journal_bytes(&bench), journal);
@@ -330,7 +346,15 @@ fn purge_exit_codes() {
     // Refus, code 1, sans question.
     let mut output = Vec::new();
     let env = &bench.env;
-    let code = run("7", None, env, &FsQuarantine, &mut NeverRead, &mut output);
+    let code = run(
+        zaki_application::Lang::Fr,
+        "7",
+        None,
+        env,
+        &FsQuarantine,
+        &mut NeverRead,
+        &mut output,
+    );
     assert_eq!(code, 1);
     assert_eq!(
         String::from_utf8(output).unwrap(),
@@ -345,6 +369,7 @@ fn purge_exit_codes() {
     let restore = zaki_cli::restore::run;
     assert_eq!(
         restore(
+            zaki_application::Lang::Fr,
             "1",
             Some(&[0].map(Selector::Item)),
             env,
@@ -395,7 +420,14 @@ fn purged_element_is_not_restorable() {
         0
     );
     let mut output = Vec::new();
-    let code = zaki_cli::restore::run("1", None, &bench.env, &FsQuarantine, &mut output);
+    let code = zaki_cli::restore::run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert!(
         output.contains("purgé, ne peut plus être restauré"),
@@ -406,6 +438,7 @@ fn purged_element_is_not_restorable() {
     assert!(bench.env.root.join("sub/b.tmp").exists());
     let mut output = Vec::new();
     let code = zaki_cli::restore::run(
+        zaki_application::Lang::Fr,
         "1",
         Some(&[0].map(Selector::Item)),
         &bench.env,
@@ -415,7 +448,13 @@ fn purged_element_is_not_restorable() {
     assert_eq!(code, 3);
 
     let mut output = Vec::new();
-    zaki_cli::restore::quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
+    zaki_cli::restore::quarantine_execution(
+        zaki_application::Lang::Fr,
+        "1",
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains(": purgé"), "{output}");
 }

@@ -76,7 +76,8 @@ pub struct Rule {
     pub min_age: Duration,
     pub risk: RiskLevel,
     pub action: ProposedAction,
-    pub explanation: String,
+    /// En français, puis en anglais.
+    pub explanation: [String; 2],
     /// Noms des processus qui se servent peut-être de la racine ; vide : aucun connu.
     pub used_by: Vec<String>,
 }

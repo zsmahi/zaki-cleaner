@@ -3,9 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
-use zaki_application::Lang;
 
-use zaki_application::Step;
+use zaki_application::{Lang, Step, tr};
 use zaki_domain::RuleId;
 
 pub use zaki_application::text::{Tally, files};
@@ -14,7 +13,9 @@ pub use zaki_application::text::{Tally, files};
 pub const LISTED: usize = 50;
 /// Introuvable depuis un arrêt brutal, au journal : un cache de navigateur est noté d'avance, et
 /// peut en laisser des milliers (ADR 0010).
-pub const LOST: &str = "INTROUVABLE";
+pub fn lost_label(lang: Lang) -> &'static str {
+    lang.pick(["INTROUVABLE", "NOT FOUND"])
+}
 
 /// Les règles dont les introuvables `lost` se comptent : plus de `LISTED` pour elle seule. Hors
 /// d'un cache de navigateur, un arrêt n'en laisse qu'un à la fois : il reste nommé.
@@ -41,7 +42,7 @@ pub struct Line {
 }
 
 /// Jusqu'à `LISTED` lignes, toutes ; au-delà, celles qui se comptent sont comptées.
-pub fn report(lines: &[Line]) -> String {
+pub fn report(lang: Lang, lines: &[Line]) -> String {
     let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     let mut listed = String::new();
     for line in lines {
@@ -56,7 +57,12 @@ pub fn report(lines: &[Line]) -> String {
     }
     let mut text = String::new();
     for ((rule, label), count) in counts {
-        let _ = writeln!(text, "  {rule} : {}, {label}", files(Lang::Fr, count));
+        text.push_str(&tr!(
+            lang,
+            "  {rule} : {}, {label}\n",
+            "  {rule}: {}, {label}\n",
+            files(lang, count)
+        ));
     }
     text + &listed
 }
@@ -64,6 +70,7 @@ pub fn report(lines: &[Line]) -> String {
 /// Une ligne d'avancement par période, au plus. Si elle ne peut pas être écrite, la commande
 /// continue.
 pub fn progress(
+    lang: Lang,
     output: &mut dyn std::io::Write,
     every: Duration,
 ) -> impl FnMut(Step, usize) + use<'_> {
@@ -72,8 +79,13 @@ pub fn progress(
         if step.done() < total && last.elapsed() >= every {
             last = Instant::now();
             let line = match step {
-                Step::Preparing(_) => "  Préparation…\n".to_owned(),
-                Step::Done(done) => format!("  {done} sur {} traités…\n", files(Lang::Fr, total)),
+                Step::Preparing(_) => tr!(lang, "  Préparation…\n", "  Preparing…\n"),
+                Step::Done(done) => tr!(
+                    lang,
+                    "  {done} sur {} traités…\n",
+                    "  {done} of {} processed…\n",
+                    files(lang, total)
+                ),
             };
             let _ = output
                 .write_all(line.as_bytes())
@@ -89,7 +101,7 @@ mod tests {
     #[test]
     fn progress_is_written_once_per_period() {
         let mut output = Vec::new();
-        let mut step = progress(&mut output, Duration::ZERO);
+        let mut step = progress(Lang::Fr, &mut output, Duration::ZERO);
         step(Step::Preparing(0), 3);
         step(Step::Done(1), 3);
         // Un nombre répété ne suffit pas : seul le moteur le dit.
@@ -110,7 +122,7 @@ mod tests {
         assert_eq!(text.lines().collect::<Vec<_>>(), lines);
 
         let mut output = Vec::new();
-        let mut step = progress(&mut output, Duration::from_secs(3600));
+        let mut step = progress(Lang::Fr, &mut output, Duration::from_secs(3600));
         step(Step::Done(1), 2);
         drop(step);
         assert!(output.is_empty());

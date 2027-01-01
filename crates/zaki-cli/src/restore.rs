@@ -2,12 +2,11 @@
 //! confirmation : une restauration n'écrase jamais rien.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write;
 use std::path::PathBuf;
 
 use zaki_application::{
     EntryKind, Environment, ExecutionRefused, ExecutionSummary, Lang, ListedElement, Quarantine,
-    RestoreResult, Selector, SkipReason, list, restore,
+    RestoreResult, Selector, SkipReason, list, restore, tr,
 };
 use zaki_domain::{ElementStatus, RuleId};
 
@@ -15,30 +14,33 @@ use crate::render::{
     browser_reason, cache_left, detail, disk_space, display_path, duration, format_size,
     reconciled, refusal, say, still_there, stopped_line, substitute, unavailable,
 };
-use crate::summary::{LOST, Line, PROGRESS_EVERY, files, many_lost, progress, report};
+use crate::summary::{Line, PROGRESS_EVERY, files, lost_label, many_lost, progress, report};
 
 /// Les exécutions, leurs éléments résumés par règle ; un problème est toujours listé, sauf
 /// les introuvables d'un arrêt s'ils sont nombreux (`many_lost`).
 /// Code 0, 1 (refus) ou 3.
 pub fn quarantine(
+    lang: Lang,
     env: &impl Environment,
     quarantine: &impl Quarantine,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    shown(None, env, quarantine, output)
+    shown(lang, None, env, quarantine, output)
 }
 
 /// Une seule exécution, avec chacun de ses éléments et son numéro.
 pub fn quarantine_execution(
+    lang: Lang,
     execution: &str,
     env: &impl Environment,
     quarantine: &impl Quarantine,
     output: &mut dyn std::io::Write,
 ) -> u8 {
-    shown(Some(execution), env, quarantine, output)
+    shown(lang, Some(execution), env, quarantine, output)
 }
 
 fn shown(
+    lang: Lang,
     only: Option<&str>,
     env: &impl Environment,
     quarantine: &impl Quarantine,
@@ -46,29 +48,34 @@ fn shown(
 ) -> u8 {
     let listing = match list(env, quarantine) {
         Ok(listing) => listing,
-        Err(error) => return say(output, &format!("{}\n", unavailable(Lang::Fr, &error)), 1),
+        Err(error) => return say(output, &format!("{}\n", unavailable(lang, &error)), 1),
     };
-    let mut text = reconciled(&listing.reconciled, quarantine);
+    let mut text = reconciled(lang, &listing.reconciled, quarantine);
     let mut executions = listing.executions.iter();
     if let Some(name) = only {
         let Some(execution) = executions.find(|execution| execution.name == name) else {
-            let unknown = refusal(&ExecutionRefused::UnknownExecution(name.into()));
+            let unknown = refusal(lang, &ExecutionRefused::UnknownExecution(name.into()));
             return say(output, &format!("{text}{unknown}\n"), 1);
         };
-        text.push_str(&execution_text(execution, true, quarantine));
+        text.push_str(&execution_text(lang, execution, true, quarantine));
     } else {
         for execution in executions {
-            text.push_str(&execution_text(execution, false, quarantine));
+            text.push_str(&execution_text(lang, execution, false, quarantine));
         }
         if listing.executions.is_empty() {
-            text.push_str("La quarantaine est vide.\n");
+            text.push_str(&tr!(
+                lang,
+                "La quarantaine est vide.\n",
+                "The quarantine is empty.\n"
+            ));
         } else {
             let (bytes, at_least) = listing.total_occupied();
-            let _ = writeln!(
-                text,
-                "Total : {}\nChaque élément et son numéro : zaki quarantine <exécution>",
-                disk_space(Lang::Fr, bytes, at_least)
-            );
+            text.push_str(&tr!(
+                lang,
+                "Total : {}\nChaque élément et son numéro : zaki quarantine <exécution>\n",
+                "Total: {}\nEach item and its number: zaki quarantine <run>\n",
+                disk_space(lang, bytes, at_least)
+            ));
         }
     }
     say(output, &text, if listing.has_failure() { 3 } else { 0 })
@@ -77,24 +84,43 @@ fn shown(
 /// `every` : un élément par ligne ; sinon comptés par règle et par état, sauf ceux qui
 /// ont un problème. Les introuvables d'un arrêt se comptent aussi s'ils sont nombreux (`many_lost`).
 fn execution_text(
+    lang: Lang,
     execution: &ExecutionSummary,
     every: bool,
     quarantine: &impl Quarantine,
 ) -> String {
     let occupied = &execution.occupied;
     let since = match execution.days {
-        Some(_) => format!("{} en quarantaine", duration(execution.days)),
-        None => duration(None),
+        Some(_) => tr!(
+            lang,
+            "{} en quarantaine",
+            "{} in quarantine",
+            duration(lang, execution.days)
+        ),
+        None => duration(lang, None),
     };
     let space = match occupied.bytes {
-        0 if occupied.at_least => "place sur le disque inconnue".into(),
-        bytes => disk_space(Lang::Fr, bytes, occupied.at_least),
+        0 if occupied.at_least => tr!(
+            lang,
+            "place sur le disque inconnue",
+            "unknown space on disk"
+        ),
+        bytes => disk_space(lang, bytes, occupied.at_least),
     };
-    let mut text = format!("Exécution {} : {since}, {space}\n", execution.name);
+    let mut text = tr!(
+        lang,
+        "Exécution {} : {since}, {space}\n",
+        "Run {}: {since}, {space}\n",
+        execution.name
+    );
     match &execution.elements {
         Err(reason) => {
-            let (reason, folder) = (detail(Lang::Fr, reason), display_path(&execution.folder));
-            let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
+            let (reason, folder) = (detail(lang, reason), display_path(&execution.folder));
+            text.push_str(&tr!(
+                lang,
+                "  ILLISIBLE, {reason}. Son dossier : {folder}\n",
+                "  UNREADABLE, {reason}. Its folder: {folder}\n"
+            ));
         }
         Ok(elements) => {
             let mut counts: BTreeMap<(&RuleId, &str), (usize, u64)> = BTreeMap::new();
@@ -103,9 +129,9 @@ fn execution_text(
             let gone = elements.iter().filter(|element| lost(element));
             let many = many_lost(gone.map(|element| &element.state.planned.rule_id));
             for element in elements {
-                let (status, counted) = status(element, quarantine);
+                let (status, counted) = status(lang, element, quarantine);
                 let many = many.contains(&element.state.planned.rule_id);
-                let counted = counted.or((many && lost(element)).then_some(LOST));
+                let counted = counted.or((many && lost(element)).then_some(lost_label(lang)));
                 let size = size(element);
                 match counted {
                     Some(label) if !every => {
@@ -115,30 +141,44 @@ fn execution_text(
                         *total = total.saturating_add(size);
                     }
                     _ => {
-                        let _ = writeln!(
-                            listed,
-                            "  {}  {}  taille {}  : {status}",
+                        listed.push_str(&tr!(
+                            lang,
+                            "  {}  {}  taille {}  : {status}\n",
+                            "  {}  {}  size {}: {status}\n",
                             element.state.planned.item,
                             display_path(&element.state.planned.origin),
-                            format_size(Lang::Fr, size)
-                        );
+                            format_size(lang, size)
+                        ));
                     }
                 }
             }
             for ((rule, label), (count, total)) in counts {
-                let (count, total) = (files(Lang::Fr, count), format_size(Lang::Fr, total));
-                let _ = writeln!(text, "  {} : {count}, taille {total}, {label}", rule.0);
+                let (count, total) = (files(lang, count), format_size(lang, total));
+                text.push_str(&tr!(
+                    lang,
+                    "  {} : {count}, taille {total}, {label}\n",
+                    "  {}: {count}, size {total}, {label}\n",
+                    rule.0
+                ));
             }
             text.push_str(&listed);
         }
     }
     for path in &occupied.linked {
         let path = display_path(path);
-        let _ = writeln!(text, "  Non compté, autre lien physique : {path}");
+        text.push_str(&tr!(
+            lang,
+            "  Non compté, autre lien physique : {path}\n",
+            "  Not counted, another hard link: {path}\n"
+        ));
     }
     for path in &execution.unexpected {
         let path = display_path(path);
-        let _ = writeln!(text, "  INATTENDU, jamais purgé par l'outil : {path}");
+        text.push_str(&tr!(
+            lang,
+            "  INATTENDU, jamais purgé par l'outil : {path}\n",
+            "  UNEXPECTED, never purged by the tool: {path}\n"
+        ));
     }
     text
 }
@@ -153,38 +193,67 @@ fn size(element: &ListedElement) -> u64 {
 
 /// L'état d'un élément, et le libellé qui le compte ; `None` : un problème, toujours
 /// listé.
-fn status(element: &ListedElement, quarantine: &impl Quarantine) -> (String, Option<&'static str>) {
+fn status(
+    lang: Lang,
+    element: &ListedElement,
+    quarantine: &impl Quarantine,
+) -> (String, Option<&'static str>) {
     let place = display_path(&element.in_quarantine);
     let counted = |label: &'static str| (label.to_owned(), Some(label));
     match &element.state.status {
         // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
         ElementStatus::InQuarantine { .. } => match quarantine.kind_of(&element.in_quarantine) {
             EntryKind::File => {
-                let label = "en quarantaine";
+                let label = lang.pick(["en quarantaine", "in quarantine"]);
                 (format!("{label} ({place})"), Some(label))
             }
-            EntryKind::Nothing => (format!("INTROUVABLE en quarantaine ({place})"), None),
-            EntryKind::Unreadable => (format!("ILLISIBLE en quarantaine ({place})"), None),
-            kind => (substitute(&element.in_quarantine, kind), None),
+            EntryKind::Nothing => (
+                tr!(
+                    lang,
+                    "INTROUVABLE en quarantaine ({place})",
+                    "NOT FOUND in quarantine ({place})"
+                ),
+                None,
+            ),
+            EntryKind::Unreadable => (
+                tr!(
+                    lang,
+                    "ILLISIBLE en quarantaine ({place})",
+                    "UNREADABLE in quarantine ({place})"
+                ),
+                None,
+            ),
+            kind => (substitute(lang, &element.in_quarantine, kind), None),
         },
-        ElementStatus::NotMoved => counted("resté à sa place"),
-        ElementStatus::Restored => counted("restauré"),
-        ElementStatus::Missing => (LOST.into(), None),
+        ElementStatus::NotMoved => counted(lang.pick(["resté à sa place", "left in place"])),
+        ElementStatus::Restored => counted(lang.pick(["restauré", "restored"])),
+        ElementStatus::Missing => (lost_label(lang).into(), None),
         ElementStatus::KeptSubstitute => {
             let kind = quarantine.kind_of(&element.in_quarantine);
-            (substitute(&element.in_quarantine, kind), None)
+            (substitute(lang, &element.in_quarantine, kind), None)
         }
         ElementStatus::Pending
         | ElementStatus::RestorePending { .. }
-        | ElementStatus::PurgePending { .. } => ("en attente de réconciliation".into(), None),
-        ElementStatus::Purged { found_gone: false } => counted("purgé"),
-        ElementStatus::Purged { found_gone: true } => counted("purgé, constaté après un arrêt"),
+        | ElementStatus::PurgePending { .. } => (
+            tr!(
+                lang,
+                "en attente de réconciliation",
+                "waiting for reconciliation"
+            ),
+            None,
+        ),
+        ElementStatus::Purged { found_gone: false } => counted(lang.pick(["purgé", "purged"])),
+        ElementStatus::Purged { found_gone: true } => counted(lang.pick([
+            "purgé, constaté après un arrêt",
+            "purged, seen after a stop",
+        ])),
     }
 }
 
 /// Restaure les éléments nommés, ou tous ceux qui ont quitté leur place. Code 0,
 /// 1 (refus) ou 3.
 pub fn run(
+    lang: Lang,
     execution: &str,
     items: Option<&[Selector]>,
     env: &impl Environment,
@@ -196,14 +265,18 @@ pub fn run(
         items,
         env,
         quarantine,
-        &mut progress(output, PROGRESS_EVERY),
+        &mut progress(lang, output, PROGRESS_EVERY),
     );
     let done = match restored {
         Ok(done) => done,
-        Err(refused) => return say(output, &format!("{}\n", refusal(&refused)), 1),
+        Err(refused) => return say(output, &format!("{}\n", refusal(lang, &refused)), 1),
     };
-    let mut text = reconciled(&done.reconciled, quarantine);
-    let _ = writeln!(text, "Exécution {execution} :");
+    let mut text = reconciled(lang, &done.reconciled, quarantine);
+    text.push_str(&tr!(
+        lang,
+        "Exécution {execution} :\n",
+        "Run {execution}:\n"
+    ));
     let lost = |result: &RestoreResult| {
         matches!(result, RestoreResult::NotRestorable(ElementStatus::Missing))
     };
@@ -213,16 +286,22 @@ pub fn run(
         .items
         .iter()
         .map(|item| {
-            let label = result(&item.result, &item.in_quarantine, quarantine);
+            let label = result(lang, &item.result, &item.in_quarantine, quarantine);
             let many = many.contains(&item.rule_id);
             Line {
                 rule: item.rule_id.clone(),
-                text: format!("{}  {} : {label}", item.item, display_path(&item.origin)),
+                text: tr!(
+                    lang,
+                    "{}  {} : {label}",
+                    "{}  {}: {label}",
+                    item.item,
+                    display_path(&item.origin)
+                ),
                 counted: (counts(&item.result) || many && lost(&item.result)).then_some(label),
             }
         })
         .collect();
-    text.push_str(&report(&lines));
+    text.push_str(&report(lang, &lines));
     let gone: BTreeSet<(&PathBuf, &SkipReason)> = done
         .items
         .iter()
@@ -232,38 +311,70 @@ pub fn run(
         })
         .collect();
     for (expected, reason) in gone {
-        let (why, then) = cause(reason);
+        let (why, then) = cause(lang, reason);
         let expected = display_path(expected);
-        let _ = writeln!(text, "Dossier attendu : {expected} ({why}). {then}");
+        text.push_str(&tr!(
+            lang,
+            "Dossier attendu : {expected} ({why}). {then}\n",
+            "Expected folder: {expected} ({why}). {then}\n"
+        ));
     }
     if let Some(stopped) = &done.stopped {
-        text.push_str(&stopped_line(stopped));
+        text.push_str(&stopped_line(lang, stopped));
     }
     say(output, &text, if done.has_failure() { 3 } else { 0 })
 }
 
 /// Pourquoi le dossier attendu ne reçoit rien, et quoi faire.
-fn cause(reason: &SkipReason) -> (String, &'static str) {
+fn cause(lang: Lang, reason: &SkipReason) -> (String, String) {
     match reason {
         SkipReason::Absent => (
-            "absent".into(),
-            "Zaki ne le recrée pas : quand il sera de nouveau là, relancez la commande.",
+            tr!(lang, "absent", "missing"),
+            tr!(
+                lang,
+                "Zaki ne le recrée pas : quand il sera de nouveau là, relancez la commande.",
+                "Zaki does not create it again: when it is back, run the command again."
+            ),
         ),
         SkipReason::Moved { variable } => (
-            format!("la variable {variable} mène ailleurs"),
-            "Rien n'est restauré ailleurs : retirez cette variable, puis relancez la commande.",
+            tr!(
+                lang,
+                "la variable {variable} mène ailleurs",
+                "the variable {variable} points elsewhere"
+            ),
+            tr!(
+                lang,
+                "Rien n'est restauré ailleurs : retirez cette variable, puis relancez la commande.",
+                "Nothing is restored elsewhere: remove this variable, then run the command again."
+            ),
         ),
         SkipReason::NotAFolder => (
-            "un lien, une jonction ou un fichier a pris sa place".into(),
-            "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
+            tr!(
+                lang,
+                "un lien, une jonction ou un fichier a pris sa place",
+                "a link, a junction or a file has taken its place"
+            ),
+            tr!(
+                lang,
+                "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
+                "Nothing is restored through it: put a real folder back, then run the command again."
+            ),
         ),
         SkipReason::Unreadable(error) => (
-            format!("illisible, {}", detail(Lang::Fr, error)),
-            "Quand il sera lisible, relancez la commande.",
+            tr!(lang, "illisible, {}", "unreadable, {}", detail(lang, error)),
+            tr!(
+                lang,
+                "Quand il sera lisible, relancez la commande.",
+                "When it can be read, run the command again."
+            ),
         ),
         SkipReason::Browser(reason) => (
-            browser_reason(Lang::Fr, reason),
-            "Relancez la commande plus tard.",
+            browser_reason(lang, reason),
+            tr!(
+                lang,
+                "Relancez la commande plus tard.",
+                "Run the command again later."
+            ),
         ),
     }
 }
@@ -289,46 +400,82 @@ fn counts(result: &RestoreResult) -> bool {
 }
 
 fn result(
+    lang: Lang,
     result: &RestoreResult,
     in_quarantine: &std::path::Path,
     quarantine: &impl Quarantine,
 ) -> String {
     match result {
-        RestoreResult::Restored { modified: false } => "restauré".into(),
+        RestoreResult::Restored { modified: false } => tr!(lang, "restauré", "restored"),
         RestoreResult::Restored { modified: true } => {
-            "restauré, MODIFIÉ depuis sa mise en quarantaine".into()
+            tr!(
+                lang,
+                "restauré, MODIFIÉ depuis sa mise en quarantaine",
+                "restored, CHANGED since it was quarantined"
+            )
         }
-        RestoreResult::AlreadyRestored => "déjà restauré".into(),
+        RestoreResult::AlreadyRestored => tr!(lang, "déjà restauré", "already restored"),
         RestoreResult::Refused => {
-            "REFUSÉ : hors de toute racine acceptée ou protégé, rien n'est écrit".into()
+            tr!(
+                lang,
+                "REFUSÉ : hors de toute racine acceptée ou protégé, rien n'est écrit",
+                "REFUSED: outside every accepted root or protected, nothing is written"
+            )
         }
-        RestoreResult::RootGone { expected, .. } => format!(
+        RestoreResult::RootGone { expected, .. } => tr!(
+            lang,
             "REFUSÉ, dossier attendu indisponible : {}",
+            "REFUSED, expected folder not available: {}",
             display_path(expected)
         ),
         RestoreResult::CacheLeft(left) => {
-            format!("LAISSÉ en quarantaine, {}", cache_left(Lang::Fr, left))
+            tr!(
+                lang,
+                "LAISSÉ en quarantaine, {}",
+                "LEFT in quarantine, {}",
+                cache_left(lang, left)
+            )
         }
-        RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
-        RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),
+        RestoreResult::Failed(reason) => still_there(lang, reason, in_quarantine, quarantine),
+        RestoreResult::Missing => tr!(
+            lang,
+            "INTROUVABLE en quarantaine",
+            "NOT FOUND in quarantine"
+        ),
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
-            substitute(in_quarantine, quarantine.kind_of(in_quarantine))
+            substitute(lang, in_quarantine, quarantine.kind_of(in_quarantine))
         }
-        RestoreResult::SubstituteRemoved => "substitut retiré".into(),
-        RestoreResult::NotRestorable(ElementStatus::Missing) => LOST.into(),
+        RestoreResult::SubstituteRemoved => tr!(lang, "substitut retiré", "substitute removed"),
+        RestoreResult::NotRestorable(ElementStatus::Missing) => lost_label(lang).into(),
         RestoreResult::NotRestorable(
             ElementStatus::Pending
             | ElementStatus::RestorePending { .. }
             | ElementStatus::PurgePending { .. },
-        ) => "en attente de réconciliation, non restauré".into(),
+        ) => tr!(
+            lang,
+            "en attente de réconciliation, non restauré",
+            "waiting for reconciliation, not restored"
+        ),
         RestoreResult::NotRestorable(ElementStatus::Purged { .. }) => {
-            "purgé, ne peut plus être restauré".into()
+            tr!(
+                lang,
+                "purgé, ne peut plus être restauré",
+                "purged, can no longer be restored"
+            )
         }
         RestoreResult::NotRestorable(
             ElementStatus::NotMoved | ElementStatus::Restored | ElementStatus::InQuarantine { .. },
-        ) => "pas en quarantaine : resté à sa place".into(),
-        RestoreResult::Interrupted => "interrompu, sera réconcilié".into(),
-        RestoreResult::NotStarted => "non traité".into(),
+        ) => tr!(
+            lang,
+            "pas en quarantaine : resté à sa place",
+            "not in quarantine: left in place"
+        ),
+        RestoreResult::Interrupted => tr!(
+            lang,
+            "interrompu, sera réconcilié",
+            "interrupted, will be reconciled"
+        ),
+        RestoreResult::NotStarted => tr!(lang, "non traité", "not processed"),
     }
 }
 
@@ -374,7 +521,7 @@ mod tests {
     #[test]
     fn each_cause_has_its_own_words() {
         let said = |reason: SkipReason| {
-            let (why, then) = cause(&reason);
+            let (why, then) = cause(Lang::Fr, &reason);
             format!("{why} | {then}")
         };
         let absent = said(SkipReason::Absent);
@@ -440,17 +587,25 @@ mod tests {
             EntryKind::FileLink,
             EntryKind::Other,
         ] {
-            assert_eq!(status(&element(kept()), &Fixed(kind)).1, None, "{kind:?}");
+            assert_eq!(
+                status(Lang::Fr, &element(kept()), &Fixed(kind)).1,
+                None,
+                "{kind:?}"
+            );
         }
         for problem in [
             ElementStatus::Missing,
             ElementStatus::KeptSubstitute,
             ElementStatus::Pending,
         ] {
-            let listed = status(&element(problem.clone()), &Fixed(EntryKind::Directory));
+            let listed = status(
+                Lang::Fr,
+                &element(problem.clone()),
+                &Fixed(EntryKind::Directory),
+            );
             assert_eq!(listed.1, None, "{problem:?}");
         }
-        let ordinary = status(&element(kept()), &Fixed(EntryKind::File));
+        let ordinary = status(Lang::Fr, &element(kept()), &Fixed(EntryKind::File));
         assert_eq!(ordinary.1, Some("en quarantaine"));
     }
 }

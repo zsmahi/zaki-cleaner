@@ -86,7 +86,7 @@ fn substitute_kind_and_advice() {
     for (name, kind, advice) in cases {
         let path = base.join(name);
         assert_eq!(FsQuarantine.kind_of(&path), kind, "{name}");
-        let text = substitute(&path, kind);
+        let text = substitute(zaki_application::Lang::Fr, &path, kind);
         assert!(text.contains(advice), "{name} : {text}");
         let proposed = removal_command(&path, kind);
         assert_eq!(proposed.is_some(), name.starts_with("lien"), "{name}");
@@ -104,7 +104,7 @@ fn unreadable_kind_gives_no_command() {
     let path = Path::new("/q/1/files/3");
     for kind in [EntryKind::Unreadable, EntryKind::Other] {
         assert_eq!(removal_command(path, kind), None);
-        assert!(substitute(path, kind).contains("type inconnu"));
+        assert!(substitute(zaki_application::Lang::Fr, path, kind).contains("type inconnu"));
     }
 }
 

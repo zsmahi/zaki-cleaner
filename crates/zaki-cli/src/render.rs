@@ -1,4 +1,4 @@
-//! Rendu en français du rapport de scan, en texte ou en JSON.
+//! Rendu du rapport de scan, en texte ou en JSON.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -7,14 +7,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::summary::{LISTED, LOST, files};
+use crate::summary::{LISTED, files, lost_label};
 pub use zaki_application::text::{
     browser_reason, cache_left, detail, disk_space, display_path, failure, format_size, hidden,
-    ignore_reason, issue_label, plain_path, profile_list, unavailable, visible,
+    ignore_reason, issue_label, plain_path, profile_list, raw_detail, unavailable, visible,
 };
 use zaki_application::{
     BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Lang, Quarantine, ReconcileError,
-    Reconciled, RuleError, RuleProblem, ScanIssue, ScanReport, SkipReason, SkippedRule,
+    Reconciled, RuleError, RuleProblem, ScanIssue, ScanReport, SkipReason, SkippedRule, tr,
 };
 use zaki_domain::{
     Detail, EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
@@ -22,11 +22,8 @@ use zaki_domain::{
 
 /// Exemples affichés au plus par type de problème.
 const EXAMPLES: usize = 3;
-const NOTICE: &str = "Simulation : rien n'a été modifié.";
-const LINKS_UNKNOWN: &str =
-    "Liens physiques non détectés sur ce système : l'estimation peut être trop haute.";
 
-pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
+pub fn text(lang: Lang, report: &ScanReport, rules: &[Rule]) -> String {
     let mut out = String::new();
     // Une règle écartée n'a rien examiné : jamais « 0 fichier », voir plus bas. Un seul
     // profil écarté ne cache pas ce qui est trouvé dans les autres.
@@ -36,69 +33,137 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
     };
     for rule in rules.iter().filter(examined) {
         let (count, size) = rule_totals(report, rule);
-        let files = if count <= 1 { "fichier" } else { "fichiers" };
-        let _ = writeln!(
-            out,
-            "Règle {} (v{}) : {count} {files}, {} (estimation)",
+        out.push_str(&tr!(
+            lang,
+            "Règle {} (v{}) : {}, {} (estimation)\n",
+            "Rule {} (v{}): {}, {} (estimate)\n",
             rule.id.0,
             rule.version,
-            format_size(Lang::Fr, size)
-        );
-        let _ = writeln!(
-            out,
-            "  risque {}, action proposée : {}",
-            risk_label(rule.risk),
-            action_label(rule.action)
-        );
-        let _ = writeln!(out, "  {}", rule.explanation);
+            files(lang, count),
+            format_size(lang, size)
+        ));
+        out.push_str(&tr!(
+            lang,
+            "  risque {}, action proposée : {}\n",
+            "  risk {}, proposed action: {}\n",
+            risk_label(lang, rule.risk),
+            action_label(lang, rule.action)
+        ));
+        let _ = writeln!(out, "  {}", explanation(lang, rule));
     }
     if !report.skipped.is_empty() {
         let _ = write!(
             out,
             "\n{}",
-            skipped_lines(&report.skipped, &report.findings)
+            skipped_lines(lang, &report.skipped, &report.findings)
         );
     }
     if !report.issues.is_empty() {
-        let _ = write!(out, "\nProblèmes :\n{}", issue_lines(&report.issues));
+        out.push_str(&tr!(
+            lang,
+            "\nProblèmes :\n{}",
+            "\nProblems:\n{}",
+            issue_lines(lang, &report.issues)
+        ));
     }
     if links_unknown(report) {
-        let _ = writeln!(out, "\n{LINKS_UNKNOWN}");
+        out.push_str(&tr!(
+            lang,
+            "\nLiens physiques non détectés sur ce système : l'estimation peut être trop haute.\n",
+            "\nHard links not detected on this system: the estimate may be too high.\n"
+        ));
     }
-    let _ = writeln!(out, "\n{NOTICE}");
+    out.push_str(&tr!(
+        lang,
+        "\nSimulation : rien n'a été modifié.\n",
+        "\nSimulation: nothing was changed.\n"
+    ));
     out
 }
 
-/// Message français ; le texte d'origine de `toml` (en anglais) vient en détail.
-pub fn rule_error(error: &RuleError) -> String {
-    let reason = match error {
-        RuleError::Syntax(detail) => format!("fichier TOML illisible. Détail : {detail}"),
-        RuleError::Refused(problem) => rule_problem(*problem).into(),
-        RuleError::UnsupportedSchema(version) => {
-            format!("version de schéma {version} non prise en charge (attendues : 1, 2 et 3).")
-        }
-        RuleError::NoPlatform => "aucune plateforme dans « platforms ».".into(),
-        RuleError::EmptyField(field) => format!("le champ « {field} » est vide."),
-        RuleError::DuplicatePlatform => "plateforme en double dans « platforms ».".into(),
-        RuleError::ZeroMinAge => "« min_age_days » doit être supérieur à 0.".into(),
-        RuleError::MissingUsedBy => "« used_by » manque.".into(),
-    };
-    format!("Règle invalide : {reason}")
+fn explanation(lang: Lang, rule: &Rule) -> &str {
+    let [fr, en] = &rule.explanation;
+    lang.pick([fr, en])
 }
 
-fn rule_problem(problem: RuleProblem) -> &'static str {
+/// Le texte d'origine de `toml` (en anglais) vient en détail.
+pub fn rule_error(lang: Lang, error: &RuleError) -> String {
+    let reason = match error {
+        RuleError::Syntax(detail) => tr!(
+            lang,
+            "fichier TOML illisible. Détail : {detail}",
+            "unreadable TOML file. Detail: {detail}"
+        ),
+        RuleError::Refused(problem) => rule_problem(lang, *problem),
+        RuleError::UnsupportedSchema(version) => {
+            tr!(
+                lang,
+                "version de schéma {version} non prise en charge (attendues : 1, 2 et 3).",
+                "schema version {version} not supported (expected: 1, 2 and 3)."
+            )
+        }
+        RuleError::NoPlatform => tr!(
+            lang,
+            "aucune plateforme dans « platforms ».",
+            "no platform in “platforms”."
+        ),
+        RuleError::EmptyField(field) => tr!(
+            lang,
+            "le champ « {field} » est vide.",
+            "the field “{field}” is empty."
+        ),
+        RuleError::DuplicatePlatform => tr!(
+            lang,
+            "plateforme en double dans « platforms ».",
+            "duplicate platform in “platforms”."
+        ),
+        RuleError::ZeroMinAge => tr!(
+            lang,
+            "« min_age_days » doit être supérieur à 0.",
+            "“min_age_days” must be greater than 0."
+        ),
+        RuleError::MissingUsedBy => tr!(lang, "« used_by » manque.", "“used_by” is missing."),
+    };
+    tr!(lang, "Règle invalide : {reason}", "Invalid rule: {reason}")
+}
+
+fn rule_problem(lang: Lang, problem: RuleProblem) -> String {
     match problem {
         RuleProblem::BrowserSchema => {
-            "le schéma 3 et une racine de navigateur vont toujours ensemble"
+            tr!(
+                lang,
+                "le schéma 3 et une racine de navigateur vont toujours ensemble",
+                "schema 3 and a browser root always go together"
+            )
         }
-        RuleProblem::AgeInSchema3 => "« min_age_days » et « used_by » n'existent pas au schéma 3",
-        RuleProblem::WholeCacheNotTrue => "le schéma 3 demande « whole_cache = true »",
-        RuleProblem::SkipIfOpenMissing => "« skip_if_open » manque",
+        RuleProblem::AgeInSchema3 => tr!(
+            lang,
+            "« min_age_days » et « used_by » n'existent pas au schéma 3",
+            "“min_age_days” and “used_by” do not exist in schema 3"
+        ),
+        RuleProblem::WholeCacheNotTrue => tr!(
+            lang,
+            "le schéma 3 demande « whole_cache = true »",
+            "schema 3 requires “whole_cache = true”"
+        ),
+        RuleProblem::SkipIfOpenMissing => {
+            tr!(lang, "« skip_if_open » manque", "“skip_if_open” is missing")
+        }
         RuleProblem::BrowserFields => {
-            "« whole_cache » et « skip_if_open » demandent « schema_version = 3 »"
+            tr!(
+                lang,
+                "« whole_cache » et « skip_if_open » demandent « schema_version = 3 »",
+                "“whole_cache” and “skip_if_open” require “schema_version = 3”"
+            )
         }
-        RuleProblem::MinAgeMissing => "« min_age_days » manque",
-        RuleProblem::UsedByInSchema1 => "« used_by » demande « schema_version = 2 »",
+        RuleProblem::MinAgeMissing => {
+            tr!(lang, "« min_age_days » manque", "“min_age_days” is missing")
+        }
+        RuleProblem::UsedByInSchema1 => tr!(
+            lang,
+            "« used_by » demande « schema_version = 2 »",
+            "“used_by” requires “schema_version = 2”"
+        ),
     }
 }
 
@@ -164,7 +229,7 @@ struct JsonIssue {
 
 /// Les chemins passent en texte avec remplacement : un nom non Unicode ne fait
 /// échouer ni le rendu ni le JSON.
-pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
+pub fn json(lang: Lang, report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
     let document = JsonReport {
         simulation: true,
         refused_root: report.has_refused_root(),
@@ -178,7 +243,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     version: rule.version,
                     risk: risk_id(rule.risk),
                     action: action_id(rule.action),
-                    explanation: &rule.explanation,
+                    explanation: explanation(lang, rule),
                     files,
                     reclaimable_bytes,
                 }
@@ -193,14 +258,18 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     SkipReason::Absent => ("absent", None, None),
                     SkipReason::Moved { variable } => ("moved", Some(*variable), None),
                     SkipReason::NotAFolder => ("not_a_folder", None, None),
-                    SkipReason::Unreadable(error) => ("unreadable", None, Some(raw_detail(error))),
+                    SkipReason::Unreadable(error) => {
+                        ("unreadable", None, Some(raw_detail(lang, error)))
+                    }
                     SkipReason::Browser(BrowserSkip::BrowserOpen) => ("browser_open", None, None),
                     SkipReason::Browser(BrowserSkip::ProcessesUnreadable) => {
                         ("processes_unreadable", None, None)
                     }
-                    SkipReason::Browser(BrowserSkip::ProfileList(why)) => {
-                        ("profile_list", None, Some(profile_list(Lang::Fr, why)))
-                    }
+                    SkipReason::Browser(BrowserSkip::ProfileList(why)) => (
+                        "profile_list",
+                        None,
+                        Some(profile_list(lang, why, raw_detail)),
+                    ),
                     SkipReason::Browser(BrowserSkip::ProfilesElsewhere(n)) => {
                         count = Some(*n);
                         ("profiles_elsewhere", None, None)
@@ -237,7 +306,7 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
             .issues
             .iter()
             .map(|issue| {
-                let (kind, detail) = issue_id(&issue.kind);
+                let (kind, detail) = issue_id(lang, &issue.kind);
                 JsonIssue {
                     kind,
                     path: issue.path.as_deref().map(plain_path),
@@ -270,16 +339,7 @@ fn unix_seconds(time: SystemTime) -> i64 {
     }
 }
 
-/// Pour le JSON, qui échappe à sa façon : un message du système y reste à l'identique.
-fn raw_detail(problem: &Detail) -> String {
-    match problem {
-        Detail::Zaki(_) => detail(Lang::Fr, problem),
-        Detail::System { message, code } => Detail::joined(message, *code),
-        Detail::Noted(text) => text.clone(),
-    }
-}
-
-fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
+fn issue_id(lang: Lang, kind: &IssueKind) -> (&'static str, Option<String>) {
     match kind {
         IssueKind::PermissionDenied => ("permission_denied", None),
         IssueKind::Vanished => ("vanished", None),
@@ -292,7 +352,7 @@ fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => ("future_timestamp", None),
         IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => ("protected_target", None),
         IssueKind::Skipped(_) => ("rule_skipped", None),
-        IssueKind::Other(message) => ("other", Some(raw_detail(message))),
+        IssueKind::Other(message) => ("other", Some(raw_detail(lang, message))),
     }
 }
 
@@ -330,6 +390,7 @@ fn rule_totals(report: &ScanReport, rule: &Rule) -> (usize, u64) {
 /// Une ligne par règle écartée. Même rendu pour `zaki scan` et `zaki clean`. Une règle qui a
 /// quand même des constats dans `found` ne l'est qu'en partie.
 pub fn skipped_lines<'a>(
+    lang: Lang,
     skipped: &[SkippedRule],
     found: impl IntoIterator<Item = &'a Finding>,
 ) -> String {
@@ -341,40 +402,67 @@ pub fn skipped_lines<'a>(
                 | SkipReason::Browser(BrowserSkip::ProfilesUnlisted(_))
         ) || found.contains(&rule.rule_id)
     };
-    let mut out = String::from(if skipped.iter().any(partial) {
-        "Règles écartées, en tout ou en partie :\n"
+    let mut out = if skipped.iter().any(partial) {
+        tr!(
+            lang,
+            "Règles écartées, en tout ou en partie :\n",
+            "Rules skipped, fully or in part:\n"
+        )
     } else {
-        "Règles écartées :\n"
-    });
+        tr!(lang, "Règles écartées :\n", "Rules skipped:\n")
+    };
     for rule in skipped {
         let path = rule.path.as_deref().map(display_path).unwrap_or_default();
         let reason = match &rule.reason {
-            SkipReason::Absent if path.is_empty() => "cache absent".into(),
-            SkipReason::Absent => format!("cache absent : {path}"),
-            SkipReason::Moved { variable } => format!("déplacé par {variable} vers {path}"),
+            SkipReason::Absent if path.is_empty() => tr!(lang, "cache absent", "no cache"),
+            SkipReason::Absent => tr!(lang, "cache absent : {path}", "no cache: {path}"),
+            SkipReason::Moved { variable } => tr!(
+                lang,
+                "déplacé par {variable} vers {path}",
+                "moved by {variable} to {path}"
+            ),
             SkipReason::NotAFolder => {
-                format!("lien, jonction ou fichier à la place d'un dossier : {path}")
+                tr!(
+                    lang,
+                    "lien, jonction ou fichier à la place d'un dossier : {path}",
+                    "link, junction or file in place of a folder: {path}"
+                )
             }
             SkipReason::Unreadable(error) => {
-                format!("dossier illisible ({}) : {path}", detail(Lang::Fr, error))
+                tr!(
+                    lang,
+                    "dossier illisible ({}) : {path}",
+                    "unreadable folder ({}): {path}",
+                    detail(lang, error)
+                )
             }
-            SkipReason::Browser(reason) if path.is_empty() => browser_reason(Lang::Fr, reason),
-            SkipReason::Browser(reason) => format!("{} : {path}", browser_reason(Lang::Fr, reason)),
+            SkipReason::Browser(reason) if path.is_empty() => browser_reason(lang, reason),
+            SkipReason::Browser(reason) => tr!(
+                lang,
+                "{} : {path}",
+                "{}: {path}",
+                browser_reason(lang, reason)
+            ),
         };
-        let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);
+        out.push_str(&tr!(
+            lang,
+            "  {} : {reason}\n",
+            "  {}: {reason}\n",
+            rule.rule_id.0
+        ));
     }
     out
 }
 
 /// Une ligne par sorte de problème : libellé, compte et premiers exemples. Même
 /// rendu pour `zaki scan` et `zaki clean`.
-pub fn issue_lines(issues: &[ScanIssue]) -> String {
+pub fn issue_lines(lang: Lang, issues: &[ScanIssue]) -> String {
     let mut out = String::new();
-    for (label, (count, examples)) in issue_groups(issues) {
+    for (label, (count, examples)) in issue_groups(lang, issues) {
         let _ = write!(out, "- {label} ({count})");
         if !examples.is_empty() {
             let more = if count > examples.len() { ", …" } else { "" };
-            let _ = write!(out, " : {}{more}", examples.join(", "));
+            out.push_str(&tr!(lang, " : {}{more}", ": {}{more}", examples.join(", ")));
         }
         out.push('\n');
     }
@@ -382,12 +470,10 @@ pub fn issue_lines(issues: &[ScanIssue]) -> String {
 }
 
 /// Problèmes regroupés par libellé (ordre stable) : `(compte, exemples)`.
-fn issue_groups(issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> {
+fn issue_groups(lang: Lang, issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> {
     let mut groups: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
     for issue in issues {
-        let group = groups
-            .entry(issue_label(Lang::Fr, &issue.kind))
-            .or_default();
+        let group = groups.entry(issue_label(lang, &issue.kind)).or_default();
         group.0 += 1;
         if let Some(path) = &issue.path
             && group.1.len() < EXAMPLES
@@ -398,18 +484,18 @@ fn issue_groups(issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> 
     groups
 }
 
-fn risk_label(risk: RiskLevel) -> &'static str {
+fn risk_label(lang: Lang, risk: RiskLevel) -> &'static str {
     match risk {
-        RiskLevel::Low => "faible",
-        RiskLevel::Medium => "moyen",
-        RiskLevel::High => "élevé",
+        RiskLevel::Low => lang.pick(["faible", "low"]),
+        RiskLevel::Medium => lang.pick(["moyen", "medium"]),
+        RiskLevel::High => lang.pick(["élevé", "high"]),
     }
 }
 
-fn action_label(action: ProposedAction) -> &'static str {
+fn action_label(lang: Lang, action: ProposedAction) -> &'static str {
     match action {
-        ProposedAction::Delete => "suppression",
-        ProposedAction::Quarantine => "quarantaine",
+        ProposedAction::Delete => lang.pick(["suppression", "deletion"]),
+        ProposedAction::Quarantine => lang.pick(["quarantaine", "quarantine"]),
     }
 }
 
@@ -449,100 +535,156 @@ pub fn removal_command(path: &Path, kind: EntryKind) -> Option<String> {
 }
 
 /// « moins d'un jour », « 3 jours » ou « durée inconnue ».
-pub fn duration(days: Option<u64>) -> String {
+pub fn duration(lang: Lang, days: Option<u64>) -> String {
     match days {
-        None => "durée inconnue".into(),
-        Some(0) => "moins d'un jour".into(),
-        Some(1) => "1 jour".into(),
-        Some(days) => format!("{days} jours"),
+        None => tr!(lang, "durée inconnue", "unknown duration"),
+        Some(0) => tr!(lang, "moins d'un jour", "less than a day"),
+        Some(1) => tr!(lang, "1 jour", "1 day"),
+        Some(days) => tr!(lang, "{days} jours", "{days} days"),
     }
 }
 
 /// Un substitut conservé : jamais restauré ni purgé par l'outil. Ce que c'est d'après
 /// le disque, son chemin en quarantaine, et comment le retirer à la main. Même texte
 /// pour toutes les commandes.
-pub fn substitute(in_quarantine: &Path, kind: EntryKind) -> String {
+pub fn substitute(lang: Lang, in_quarantine: &Path, kind: EntryKind) -> String {
     let what = match kind {
-        EntryKind::Nothing => return "substitut retiré".into(),
-        EntryKind::File => "fichier ordinaire",
-        EntryKind::Directory => "dossier",
-        EntryKind::DirectoryLink => "lien vers un dossier ou jonction",
-        EntryKind::FileLink if cfg!(windows) => "lien vers un fichier",
-        EntryKind::FileLink => "lien",
-        EntryKind::Other | EntryKind::Unreadable => "type inconnu",
+        EntryKind::Nothing => return tr!(lang, "substitut retiré", "substitute removed"),
+        EntryKind::File => lang.pick(["fichier ordinaire", "ordinary file"]),
+        EntryKind::Directory => lang.pick(["dossier", "folder"]),
+        EntryKind::DirectoryLink => lang.pick([
+            "lien vers un dossier ou jonction",
+            "link to a folder or junction",
+        ]),
+        EntryKind::FileLink if cfg!(windows) => {
+            lang.pick(["lien vers un fichier", "link to a file"])
+        }
+        EntryKind::FileLink => lang.pick(["lien", "link"]),
+        EntryKind::Other | EntryKind::Unreadable => lang.pick(["type inconnu", "unknown type"]),
     };
     let advice = match (removal_command(in_quarantine, kind), kind) {
         (Some(command), _) if cfg!(windows) => {
-            format!("Pour retirer le lien seul, dans PowerShell : {command}")
+            tr!(
+                lang,
+                "Pour retirer le lien seul, dans PowerShell : {command}",
+                "To remove only the link, in PowerShell: {command}"
+            )
         }
-        (Some(command), _) => format!("Pour retirer le lien seul : {command}"),
+        (Some(command), _) => tr!(
+            lang,
+            "Pour retirer le lien seul : {command}",
+            "To remove only the link: {command}"
+        ),
         (None, EntryKind::Directory) => {
-            "Ouvrez-le et vérifiez son contenu avant de le supprimer".into()
+            tr!(
+                lang,
+                "Ouvrez-le et vérifiez son contenu avant de le supprimer",
+                "Open it and check its content before deleting it"
+            )
         }
-        (None, _) => "À vérifier à la main".into(),
+        (None, _) => tr!(lang, "À vérifier à la main", "Check it by hand"),
     };
-    format!(
+    tr!(
+        lang,
         "SUBSTITUT CONSERVÉ, {what} : {}. {advice}",
+        "SUBSTITUTE KEPT, {what}: {}. {advice}",
         display_path(in_quarantine)
     )
 }
 
 /// `reason`, dit d'un élément resté en quarantaine ; si le disque y montre un dossier ou
 /// un lien, ce que c'est et comment le retirer.
-pub fn still_there(reason: &Failure, in_quarantine: &Path, quarantine: &impl Quarantine) -> String {
+pub fn still_there(
+    lang: Lang,
+    reason: &Failure,
+    in_quarantine: &Path,
+    quarantine: &impl Quarantine,
+) -> String {
     let kind = quarantine.kind_of(in_quarantine);
     let place = match kind {
         EntryKind::Nothing | EntryKind::File | EntryKind::Unreadable => {
             format!("({})", display_path(in_quarantine))
         }
-        _ => format!(": {}", substitute(in_quarantine, kind)),
+        _ => format!(": {}", substitute(lang, in_quarantine, kind)),
     };
-    format!("ÉCHEC, {} {place}", failure(Lang::Fr, reason))
+    tr!(
+        lang,
+        "ÉCHEC, {} {place}",
+        "FAILED, {} {place}",
+        failure(lang, reason)
+    )
 }
 
-pub fn stopped_line(stopped: &Detail) -> String {
-    let stopped = detail(Lang::Fr, stopped);
-    format!("ARRÊT : {stopped}. La suite n'a pas été traitée.\n")
+pub fn stopped_line(lang: Lang, stopped: &Detail) -> String {
+    let stopped = detail(lang, stopped);
+    tr!(
+        lang,
+        "ARRÊT : {stopped}. La suite n'a pas été traitée.\n",
+        "STOPPED: {stopped}. The rest was not processed.\n"
+    )
 }
 
 /// L'espace libéré : nul, il est dit en toutes lettres.
-pub fn freed(bytes: u64) -> String {
+pub fn freed(lang: Lang, bytes: u64) -> String {
     if bytes == 0 {
-        "0 octet".into()
+        tr!(lang, "0 octet", "0 bytes")
     } else {
-        format_size(Lang::Fr, bytes)
+        format_size(lang, bytes)
     }
 }
 
 /// Exécution refusée avant toute action.
-pub fn refusal(refused: &ExecutionRefused) -> String {
+pub fn refusal(lang: Lang, refused: &ExecutionRefused) -> String {
     match refused {
-        ExecutionRefused::Unavailable(error) => unavailable(Lang::Fr, error),
-        ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
+        ExecutionRefused::Unavailable(error) => unavailable(lang, error),
+        ExecutionRefused::UnknownExecution(name) => {
+            tr!(lang, "Exécution inconnue : {name}", "Unknown run: {name}")
+        }
         ExecutionRefused::Unreadable(reason) => {
-            let reason = detail(Lang::Fr, reason);
-            format!(
-                "Exécution illisible, rien n'est fait : {reason}. Son dossier : zaki quarantine"
+            let reason = detail(lang, reason);
+            tr!(
+                lang,
+                "Exécution illisible, rien n'est fait : {reason}. Son dossier : zaki quarantine",
+                "Unreadable run, nothing is done: {reason}. Its folder: zaki quarantine"
             )
         }
         ExecutionRefused::NotReconciled => {
-            "Exécution non réconciliée, rien n'est purgé. Détail : zaki quarantine".into()
+            tr!(
+                lang,
+                "Exécution non réconciliée, rien n'est purgé. Détail : zaki quarantine",
+                "Run not reconciled, nothing is purged. Details: zaki quarantine"
+            )
         }
         ExecutionRefused::UnknownElements(items) => {
             let items: Vec<String> = items.iter().map(u64::to_string).collect();
-            format!("Éléments inconnus : {}", items.join(", "))
+            tr!(
+                lang,
+                "Éléments inconnus : {}",
+                "Unknown items: {}",
+                items.join(", ")
+            )
         }
         ExecutionRefused::UnknownRule(rule) => {
-            format!("Règle absente de cette exécution : {}", visible(rule))
+            tr!(
+                lang,
+                "Règle absente de cette exécution : {}",
+                "Rule not in this run: {}",
+                visible(rule)
+            )
         }
         ExecutionRefused::ReversedRange(first, last) => {
-            format!("Plage inversée : {first}-{last}")
+            tr!(
+                lang,
+                "Plage inversée : {first}-{last}",
+                "Reversed range: {first}-{last}"
+            )
         }
         ExecutionRefused::PartialCache(rule) => {
             let rule = visible(&rule.0);
-            format!(
-                "Rien n'est fait : un cache de navigateur se remet en place entier. \
-                 Désignez toute la règle : {rule}"
+            tr!(
+                lang,
+                "Rien n'est fait : un cache de navigateur se remet en place entier. Désignez toute la règle : {rule}",
+                "Nothing is done: a browser cache is put back whole. Name the whole rule: {rule}"
             )
         }
     }
@@ -552,13 +694,18 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
 /// évidence, avec les deux chemins. Rien si elle n'a rien ajouté. Au-delà de `LISTED`, les
 /// fichiers restés à leur place et les introuvables sont comptés, à part : un cache de navigateur
 /// est noté d'avance en entier, et le navigateur l'a peut-être refait depuis.
-pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
+pub fn reconciled(lang: Lang, all: &[Reconciled], quarantine: &impl Quarantine) -> String {
     let mut out = String::new();
     for execution in all {
         match &execution.outcome {
             Ok(items) if items.is_empty() => {}
             Ok(items) => {
-                let _ = writeln!(out, "Exécution {} réconciliée :", execution.execution);
+                out.push_str(&tr!(
+                    lang,
+                    "Exécution {} réconciliée :\n",
+                    "Run {} reconciled:\n",
+                    execution.execution
+                ));
                 let many = |kind: fn(&Record) -> bool| {
                     let count = items.iter().filter(|item| kind(&item.record)).count();
                     (count > LISTED).then_some(count)
@@ -566,16 +713,15 @@ pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
                 let stayed = many(|record| matches!(record, Record::NotExecuted { .. }));
                 let lost = many(|record| matches!(record, Record::Missing { .. }));
                 if let Some(count) = stayed {
-                    let _ = writeln!(out, "  {} restés à leur place", files(Lang::Fr, count));
+                    out.push_str(&tr!(
+                        lang,
+                        "  {} restés à leur place\n",
+                        "  {} left in place\n",
+                        files(lang, count)
+                    ));
                 }
                 if let Some(count) = lost {
-                    let _ = writeln!(
-                        out,
-                        "  {} {LOST}S après un arrêt, sans doute effacés ou changés depuis. \
-                         Leur liste : zaki quarantine {}",
-                        files(Lang::Fr, count),
-                        execution.execution
-                    );
+                    out.push_str(&tr!(lang, "  {} INTROUVABLES après un arrêt, sans doute effacés ou changés depuis. Leur liste : zaki quarantine {}\n", "  {} NOT FOUND after a stop, probably deleted or changed since. Their list: zaki quarantine {}\n", files(lang, count), execution.execution));
                 }
                 let counted = |record: &Record| match record {
                     Record::NotExecuted { .. } => stayed.is_some(),
@@ -583,84 +729,127 @@ pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
                     _ => false,
                 };
                 for item in items.iter().filter(|item| !counted(&item.record)) {
-                    let _ = writeln!(
-                        out,
-                        "  {} : {}",
-                        display_path(&item.origin),
-                        if item.not_a_file {
-                            let kind = quarantine.kind_of(&item.in_quarantine);
-                            substitute(&item.in_quarantine, kind)
-                        } else {
-                            reconciled_record(&item.record, &item.in_quarantine, quarantine)
-                        }
-                    );
+                    let what = if item.not_a_file {
+                        let kind = quarantine.kind_of(&item.in_quarantine);
+                        substitute(lang, &item.in_quarantine, kind)
+                    } else {
+                        reconciled_record(lang, &item.record, &item.in_quarantine, quarantine)
+                    };
+                    out.push_str(&tr!(
+                        lang,
+                        "  {} : {what}\n",
+                        "  {}: {what}\n",
+                        display_path(&item.origin)
+                    ));
                 }
             }
             Err(error) => {
-                let _ = writeln!(
-                    out,
-                    "ATTENTION : exécution {} non réconciliée : {}",
+                out.push_str(&tr!(
+                    lang,
+                    "ATTENTION : exécution {} non réconciliée : {}\n",
+                    "WARNING: run {} not reconciled: {}\n",
                     execution.execution,
-                    reconcile_error(error)
-                );
+                    reconcile_error(lang, error)
+                ));
             }
         }
     }
     out
 }
 
-/// Exhaustif : un nouvel enregistrement ne s'affiche pas sans libellé français.
+/// Exhaustif : un nouvel enregistrement ne s'affiche pas sans libellé.
 fn reconciled_record(
+    lang: Lang,
     record: &Record,
     in_quarantine: &Path,
     quarantine: &impl Quarantine,
 ) -> String {
     let place = display_path(in_quarantine);
     match record {
-        Record::Done { .. } => format!("en quarantaine ({place})"),
-        Record::KeptModified { .. } => format!("en quarantaine, modifié ({place})"),
-        Record::NotExecuted { .. } => "resté à sa place".into(),
-        Record::Missing { .. } | Record::RestoreMissing { .. } => LOST.into(),
+        Record::Done { .. } => tr!(lang, "en quarantaine ({place})", "in quarantine ({place})"),
+        Record::KeptModified { .. } => tr!(
+            lang,
+            "en quarantaine, modifié ({place})",
+            "in quarantine, changed ({place})"
+        ),
+        Record::NotExecuted { .. } => tr!(lang, "resté à sa place", "left in place"),
+        Record::Missing { .. } | Record::RestoreMissing { .. } => lost_label(lang).into(),
         Record::KeptSubstitute { .. } => {
-            substitute(in_quarantine, quarantine.kind_of(in_quarantine))
+            substitute(lang, in_quarantine, quarantine.kind_of(in_quarantine))
         }
-        Record::Restored { .. } => "restauré".into(),
+        Record::Restored { .. } => tr!(lang, "restauré", "restored"),
         Record::RestoreNotExecuted { .. } | Record::PurgeNotExecuted { .. } => {
-            format!("toujours en quarantaine ({place})")
+            tr!(
+                lang,
+                "toujours en quarantaine ({place})",
+                "still in quarantine ({place})"
+            )
         }
-        Record::PurgeFoundGone { .. } => "purgé, constaté après un arrêt".into(),
+        Record::PurgeFoundGone { .. } => tr!(
+            lang,
+            "purgé, constaté après un arrêt",
+            "purged, seen after a stop"
+        ),
         // La réconciliation n'ajoute pas ceux-ci ; libellés pour un rapport complet.
-        Record::PutBack { .. } => "remis en place".into(),
-        Record::Ignored { reason, .. } => format!("ignoré, {}", ignore_reason(Lang::Fr, *reason)),
+        Record::PutBack { .. } => tr!(lang, "remis en place", "put back"),
+        Record::Ignored { reason, .. } => tr!(
+            lang,
+            "ignoré, {}",
+            "skipped, {}",
+            ignore_reason(lang, *reason)
+        ),
         Record::Failed { reason, .. }
         | Record::RestoreFailed { reason, .. }
-        | Record::PurgeFailed { reason, .. } => format!("ÉCHEC, {}", failure(Lang::Fr, reason)),
-        Record::PurgePlanned { .. } => "purge prévue".into(),
-        Record::Purged { .. } => "purgé".into(),
-        Record::PurgeIgnored { .. } => format!("changé, non purgé ({place})"),
-        Record::RestorePlanned { .. } => "restauration prévue".into(),
+        | Record::PurgeFailed { reason, .. } => {
+            tr!(lang, "ÉCHEC, {}", "FAILED, {}", failure(lang, reason))
+        }
+        Record::PurgePlanned { .. } => tr!(lang, "purge prévue", "purge planned"),
+        Record::Purged { .. } => tr!(lang, "purgé", "purged"),
+        Record::PurgeIgnored { .. } => tr!(
+            lang,
+            "changé, non purgé ({place})",
+            "changed, not purged ({place})"
+        ),
+        Record::RestorePlanned { .. } => tr!(lang, "restauration prévue", "restore planned"),
         Record::Header(_)
         | Record::Planned(_)
         | Record::DirCreated { .. }
         | Record::Finished
-        | Record::SchemaRaised => "prévu".into(),
+        | Record::SchemaRaised => tr!(lang, "prévu", "planned"),
     }
 }
 
-fn reconcile_error(error: &ReconcileError) -> String {
+fn reconcile_error(lang: Lang, error: &ReconcileError) -> String {
     match error {
-        ReconcileError::Inconsistent(inconsistent) => format!(
+        ReconcileError::Inconsistent(inconsistent) => tr!(
+            lang,
             "journal incohérent (enregistrement {})",
+            "journal inconsistent (record {})",
             inconsistent.record + 1
         ),
         ReconcileError::Journal(error) => {
-            format!("journal non écrit : {}", detail(Lang::Fr, &error.into()))
+            tr!(
+                lang,
+                "journal non écrit : {}",
+                "journal not written: {}",
+                detail(lang, &error.into())
+            )
         }
         ReconcileError::Read(error) => {
-            format!("disque illisible : {}", detail(Lang::Fr, &error.into()))
+            tr!(
+                lang,
+                "disque illisible : {}",
+                "disk unreadable: {}",
+                detail(lang, &error.into())
+            )
         }
         ReconcileError::Unreadable(reason) => {
-            format!("journal illisible : {}", detail(Lang::Fr, reason))
+            tr!(
+                lang,
+                "journal illisible : {}",
+                "journal unreadable: {}",
+                detail(lang, reason)
+            )
         }
     }
 }
@@ -692,7 +881,7 @@ mod tests {
                 execution: "1".into(),
                 outcome: Ok(items.into_iter().map(item).collect()),
             };
-            reconciled(&[one], &zaki_infra::FsQuarantine)
+            reconciled(Lang::Fr, &[one], &zaki_infra::FsQuarantine)
         };
         let few = shown(LISTED, 50);
         assert_eq!(few.matches("resté à sa place").count(), LISTED);
@@ -744,7 +933,7 @@ mod tests {
             issues: vec![issue(Some("/t/locked"), IssueKind::PermissionDenied)],
             skipped: Vec::new(),
         };
-        let out = text(&report, &builtin_rules().unwrap());
+        let out = text(Lang::Fr, &report, &builtin_rules().unwrap());
         let expected = [
             "temp.user",
             "2 fichiers",
@@ -772,7 +961,7 @@ mod tests {
             issues: vec![issue(None, IssueKind::InvalidProtectedPath(entry))],
             skipped: Vec::new(),
         };
-        let out = text(&report, &builtin_rules().unwrap());
+        let out = text(Lang::Fr, &report, &builtin_rules().unwrap());
         assert!(out.contains("liste protégée invalide : relatif"), "{out}");
         assert!(!out.contains("racine non autorisée"), "{out}");
         assert_eq!(exit_code(&report), 1);
@@ -785,7 +974,7 @@ mod tests {
             issues: vec![issue(Some("/absent"), IssueKind::UnresolvedRoot)],
             skipped: Vec::new(),
         };
-        let out = text(&report, &builtin_rules().unwrap());
+        let out = text(Lang::Fr, &report, &builtin_rules().unwrap());
         assert!(
             out.contains("dossier temporaire introuvable (1) : /absent"),
             "{out}"
@@ -804,7 +993,7 @@ mod tests {
             issues,
             skipped: Vec::new(),
         };
-        let out = text(&report, &builtin_rules().unwrap());
+        let out = text(Lang::Fr, &report, &builtin_rules().unwrap());
         let lines: Vec<&str> = out.lines().filter(|l| l.contains("accès refusé")).collect();
         assert_eq!(lines, vec!["- accès refusé (10) : /t/0, /t/1, /t/2, …"]);
     }
@@ -818,13 +1007,13 @@ mod tests {
             issues: vec![],
             skipped: Vec::new(),
         };
-        assert!(!text(&known, &builtin_rules().unwrap()).contains(warning));
+        assert!(!text(Lang::Fr, &known, &builtin_rules().unwrap()).contains(warning));
         let unknown = ScanReport {
             findings: vec![finding("/t/a.tmp", 1, 10, None)],
             issues: vec![],
             skipped: Vec::new(),
         };
-        assert!(text(&unknown, &builtin_rules().unwrap()).contains(warning));
+        assert!(text(Lang::Fr, &unknown, &builtin_rules().unwrap()).contains(warning));
     }
 
     #[test]
@@ -838,11 +1027,11 @@ mod tests {
             (RuleError::ZeroMinAge, "« min_age_days »"),
         ];
         for (error, culprit) in cases {
-            let message = rule_error(&error);
+            let message = rule_error(Lang::Fr, &error);
             assert!(message.starts_with("Règle invalide : "), "{message}");
             assert!(message.contains(culprit), "{message}");
         }
-        let syntax = rule_error(&RuleError::Syntax("expected `=`".into()));
+        let syntax = rule_error(Lang::Fr, &RuleError::Syntax("expected `=`".into()));
         assert!(
             syntax.starts_with("Règle invalide : fichier TOML illisible."),
             "{syntax}"
@@ -864,8 +1053,8 @@ mod tests {
     #[test]
     fn json_is_deterministic() {
         let rules = builtin_rules().unwrap();
-        let first = json(&sample(), &rules).unwrap();
-        assert_eq!(first, json(&sample(), &rules).unwrap());
+        let first = json(Lang::Fr, &sample(), &rules).unwrap();
+        assert_eq!(first, json(Lang::Fr, &sample(), &rules).unwrap());
         let value: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(value["simulation"], true);
         assert_eq!(value["rules"][0]["id"], "temp.user");
@@ -885,7 +1074,10 @@ mod tests {
     #[test]
     fn text_is_deterministic() {
         let rules = builtin_rules().unwrap();
-        assert_eq!(text(&sample(), &rules), text(&sample(), &rules));
+        assert_eq!(
+            text(Lang::Fr, &sample(), &rules),
+            text(Lang::Fr, &sample(), &rules)
+        );
     }
 
     /// Fichier réel listé par `StdFileSystem`, dans le dossier `tempfile` du test.
@@ -914,22 +1106,22 @@ mod tests {
         };
         let rules = builtin_rules().unwrap();
         let value: serde_json::Value =
-            serde_json::from_str(&json(&report, &rules).unwrap()).unwrap();
+            serde_json::from_str(&json(Lang::Fr, &report, &rules).unwrap()).unwrap();
         let shown = value["findings"][0]["path"].as_str().unwrap();
         assert!(shown.ends_with("bad\u{FFFD}.tmp"), "{shown}");
-        assert!(text(&report, &rules).contains("bad\u{FFFD}.tmp"));
+        assert!(text(Lang::Fr, &report, &rules).contains("bad\u{FFFD}.tmp"));
     }
 
     #[test]
     fn zero_and_one_are_singular() {
         let rules = builtin_rules().unwrap();
-        assert!(text(&ScanReport::default(), &rules).contains(": 0 fichier,"));
+        assert!(text(Lang::Fr, &ScanReport::default(), &rules).contains(": 0 fichier,"));
         let one = ScanReport {
             findings: vec![finding("/t/a.tmp", 1, 10, Some(1))],
             issues: vec![],
             skipped: Vec::new(),
         };
-        assert!(text(&one, &rules).contains(": 1 fichier,"));
+        assert!(text(Lang::Fr, &one, &rules).contains(": 1 fichier,"));
     }
 
     /// Les chemins canonisés de Windows s'affichent sans le préfixe `\\?\`.
@@ -945,14 +1137,14 @@ mod tests {
             skipped: Vec::new(),
         };
         let rules = builtin_rules().unwrap();
-        let out = text(&report, &rules);
+        let out = text(Lang::Fr, &report, &rules);
         assert!(out.contains(r"accès refusé (1) : C:\t\x"), "{out}");
         assert!(
             out.contains(r"pendant le scan (1) : \\srv\share\y"),
             "{out}"
         );
         let value: serde_json::Value =
-            serde_json::from_str(&json(&report, &rules).unwrap()).unwrap();
+            serde_json::from_str(&json(Lang::Fr, &report, &rules).unwrap()).unwrap();
         assert_eq!(value["findings"][0]["path"], r"C:\t\a.tmp");
     }
 

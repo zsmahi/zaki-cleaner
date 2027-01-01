@@ -40,7 +40,7 @@ pub(crate) fn rule(version: u32, min_age: Duration) -> Rule {
         min_age,
         risk: RiskLevel::Low,
         action: ProposedAction::Quarantine,
-        explanation: "Fichiers temporaires.".into(),
+        explanation: ["Fichiers temporaires.".into(), "Temporary files.".into()],
         used_by: Vec::new(),
     }
 }
@@ -518,7 +518,7 @@ pub(crate) fn finding(path: &str, file: u128) -> Finding {
         allocated: Some(10),
         risk: RiskLevel::Low,
         action: ProposedAction::Quarantine,
-        explanation: "Fichiers temporaires.".into(),
+        explanation: ["Fichiers temporaires.".into(), "Temporary files.".into()],
     }
 }
 

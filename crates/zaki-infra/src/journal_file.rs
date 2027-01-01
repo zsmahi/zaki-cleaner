@@ -608,9 +608,7 @@ fn noted(detail: &Detail) -> String {
         Detail::Zaki(Cause::RenameRefused(reason)) => {
             format!("renommage impossible ({reason:?})")
         }
-        Detail::Zaki(cause) => text::cause(Lang::Fr, cause),
-        Detail::System { message, code } => Detail::joined(message, *code),
-        Detail::Noted(text) => text.clone(),
+        _ => text::raw_detail(Lang::Fr, detail),
     }
 }
 
@@ -656,6 +654,10 @@ fn parse_noted(message: String) -> Detail {
         if let Some(path) = path {
             return folder(path.into()).into();
         }
+    }
+    let status = message.strip_prefix("NTSTATUS inattendu : 0x");
+    if let Some(status) = status.and_then(|hex| u32::from_str_radix(hex, 16).ok()) {
+        return Cause::UnexpectedStatus(status.cast_signed()).into();
     }
     Detail::split(&message).unwrap_or(Detail::Noted(message))
 }
@@ -856,6 +858,16 @@ mod tests {
             (
                 Cause::FolderOfOther(folder()),
                 "dossier d'un autre utilisateur : /q/1",
+            ),
+            // Un caractère invisible reste tel quel : il n'est écrit `\u{…}` qu'à l'écran.
+            (
+                Cause::FolderMoved("/q/a\u{200d}b".into()),
+                "/q/a\u{200d}b a été déplacé ou remplacé",
+            ),
+            (Cause::UnexpectedStatus(0x103), "NTSTATUS inattendu : 0x103"),
+            (
+                Cause::UnexpectedStatus(-1),
+                "NTSTATUS inattendu : 0xffffffff",
             ),
         ]
     }

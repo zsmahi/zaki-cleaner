@@ -171,7 +171,7 @@ fn finding(path: PathBuf, volume: u64, action: ProposedAction) -> Finding {
         allocated: Some(10),
         risk: RiskLevel::Low,
         action,
-        explanation: String::new(),
+        explanation: Default::default(),
     }
 }
 
@@ -179,6 +179,7 @@ fn decide(bench: &Bench, prepared: Prepared, answer: &str) -> (u8, String) {
     let rules = builtin_rules().unwrap();
     let mut output = Vec::new();
     let code = confirm_and_clean(
+        zaki_application::Lang::Fr,
         prepared,
         &rules,
         &bench.env,

@@ -64,7 +64,15 @@ fn question_is_flushed_before_the_answer_is_read() {
     let question = "Tapez « oui » pour mettre ces fichiers en quarantaine : ";
     let mut answer = Answer(&screen, question, b"non\n");
     let output = &mut Output(&screen);
-    let code = clean::run(&[], env, &StdFileSystem, &FsQuarantine, &mut answer, output);
+    let code = clean::run(
+        zaki_application::Lang::Fr,
+        &[],
+        env,
+        &StdFileSystem,
+        &FsQuarantine,
+        &mut answer,
+        output,
+    );
     assert_eq!(code, 4);
     assert!(answer.2.is_empty(), "la réponse a été lue");
 
@@ -73,7 +81,15 @@ fn question_is_flushed_before_the_answer_is_read() {
     let question = "Tapez « purger » pour détruire ces fichiers : ";
     let mut answer = Answer(&screen, question, b"non\n");
     let output = &mut Output(&screen);
-    let code = purge::run("1", None, env, &FsQuarantine, &mut answer, output);
+    let code = purge::run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        env,
+        &FsQuarantine,
+        &mut answer,
+        output,
+    );
     assert_eq!(code, 4);
     assert!(answer.2.is_empty(), "la réponse a été lue");
 }

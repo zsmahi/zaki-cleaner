@@ -10,4 +10,5 @@ min_age_days = 7
 risk = "low"
 action = "quarantine"
 explanation = "Téléchargements gardés par pip depuis au moins 7 jours. L'âge compte depuis le téléchargement : des fichiers utilisés récemment peuvent être pris. pip les refait au besoin ; hors ligne, une installation peut échouer."
+explanation_en = "Downloads kept by pip for at least 7 days. The age counts from the download: files used recently may be taken. pip downloads them again when needed; offline, an installation may fail."
 used_by = ["pip.exe", "python.exe", "pythonw.exe", "py.exe"]

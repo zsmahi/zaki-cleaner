@@ -60,6 +60,7 @@ fn clean_to(bench: &Bench, input: &mut dyn io::BufRead, output: &mut dyn Write) 
     let (prepared, rules) = prepared(bench);
     let env = &bench.env;
     confirm_and_clean(
+        zaki_application::Lang::Fr,
         prepared,
         &rules,
         env,
@@ -79,6 +80,7 @@ fn clean(bench: &Bench, answers: &str) -> (u8, String) {
 fn purged(bench: &Bench, answers: &str) -> (u8, String) {
     let (mut output, mut input) = (Vec::new(), answers.as_bytes());
     let code = purge::run(
+        zaki_application::Lang::Fr,
         "1",
         None,
         &bench.env,
@@ -425,7 +427,11 @@ fn display_failure_executes_nothing() {
 fn progress_failure_does_not_stop() {
     let mut calls = 0;
     let mut closed = Closing { left: 0 };
-    let mut step = zaki_cli::summary::progress(&mut closed, std::time::Duration::ZERO);
+    let mut step = zaki_cli::summary::progress(
+        zaki_application::Lang::Fr,
+        &mut closed,
+        std::time::Duration::ZERO,
+    );
     for done in 1..=3 {
         step(zaki_application::Step::Done(done), 3);
         calls += 1;
@@ -473,6 +479,7 @@ fn skipped_rules_are_repeated_with_the_question() {
     let mut input = &b"liste\n\nnon\n"[..];
     let now = env.now();
     let code = confirm_and_clean(
+        zaki_application::Lang::Fr,
         prepared,
         &rules,
         env,
@@ -517,7 +524,14 @@ fn every_failure_is_listed() {
         fs::write(origin, b"repris").unwrap();
     }
     let mut output = Vec::new();
-    let code = restore::run("1", None, &bench.env, &FsQuarantine, &mut output);
+    let code = restore::run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert_eq!(code, 3);
     for (item, origin) in origins.iter().enumerate() {
@@ -575,6 +589,7 @@ fn every_purge_problem_is_listed() {
     );
     let (mut output, mut input) = (Vec::new(), io::BufReader::new(late));
     let code = purge::run(
+        zaki_application::Lang::Fr,
         "1",
         None,
         &bench.env,
@@ -612,6 +627,7 @@ fn missing_root_is_named() {
     let mut input = &b"oui\n"[..];
     let rules = [rule];
     let code = confirm_and_clean(
+        zaki_application::Lang::Fr,
         prepared,
         &rules,
         env,
@@ -623,7 +639,14 @@ fn missing_root_is_named() {
     assert_eq!(code, 0);
     fs::remove_dir_all(bench.base.join("Local").join("npm-cache")).unwrap();
     let mut output = Vec::new();
-    let code = restore::run("1", None, env, &FsQuarantine, &mut output);
+    let code = restore::run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert_eq!(code, 3);
     let line = format!("Dossier attendu : {} (absent). ", display_path(&folder));
@@ -658,7 +681,11 @@ fn entry(item: u64, modified: bool, links: u64, allocated: Option<u64>) -> Purge
 }
 
 fn shown_plan(entries: Vec<PurgeEntry>) -> String {
-    plan_text(&PurgePlan::new("1".into(), entries).unwrap(), "")
+    plan_text(
+        zaki_application::Lang::Fr,
+        &PurgePlan::new("1".into(), entries).unwrap(),
+        "",
+    )
 }
 
 /// 11 000 éléments dont 200 « MODIFIÉ » dans trois règles : ces 200 chemins entiers sont
@@ -757,6 +784,7 @@ fn quarantine_summary_and_detail() {
     let env = &bench.env;
     assert_eq!(
         restore::run(
+            zaki_application::Lang::Fr,
             "1",
             Some(&[1].map(Selector::Item)),
             env,
@@ -769,7 +797,10 @@ fn quarantine_summary_and_detail() {
     fs::rename(files.join("3"), bench.base.join("ailleurs")).unwrap();
 
     let mut output = Vec::new();
-    assert_eq!(restore::quarantine(env, &FsQuarantine, &mut output), 0);
+    assert_eq!(
+        restore::quarantine(zaki_application::Lang::Fr, env, &FsQuarantine, &mut output),
+        0
+    );
     let summary = String::from_utf8(output).unwrap();
     assert!(
         summary.contains("  temp.pair : 2 fichiers, taille 20 o, en quarantaine\n"),
@@ -788,14 +819,26 @@ fn quarantine_summary_and_detail() {
     assert!(summary.contains("Total : "), "{summary}");
 
     let mut output = Vec::new();
-    let code = restore::quarantine_execution("1", env, &FsQuarantine, &mut output);
+    let code = restore::quarantine_execution(
+        zaki_application::Lang::Fr,
+        "1",
+        env,
+        &FsQuarantine,
+        &mut output,
+    );
     let detail = String::from_utf8(output).unwrap();
     assert_eq!((code, detail.matches(".tmp  ").count()), (0, 4), "{detail}");
     for item in 0..4 {
         assert!(detail.contains(&format!("\n  {item}  ")), "{detail}");
     }
     let mut output = Vec::new();
-    let code = restore::quarantine_execution("2", env, &FsQuarantine, &mut output);
+    let code = restore::quarantine_execution(
+        zaki_application::Lang::Fr,
+        "2",
+        env,
+        &FsQuarantine,
+        &mut output,
+    );
     assert_eq!(
         (code, output),
         (1, b"Ex\xc3\xa9cution inconnue : 2\n".to_vec())

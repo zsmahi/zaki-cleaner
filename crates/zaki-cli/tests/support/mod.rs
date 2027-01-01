@@ -142,6 +142,7 @@ impl Bench {
         let rules: Vec<String> = rules.iter().map(|&rule| rule.into()).collect();
         let mut output = Vec::new();
         let code = zaki_cli::clean::run(
+            zaki_application::Lang::Fr,
             &rules,
             &self.env,
             &zaki_infra::StdFileSystem,

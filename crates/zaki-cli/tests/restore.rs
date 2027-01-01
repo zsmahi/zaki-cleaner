@@ -12,20 +12,38 @@ use support::{Bench, TWO, bench};
 
 fn listing(bench: &Bench) -> (u8, String) {
     let mut output = Vec::new();
-    let code = quarantine(&bench.env, &FsQuarantine, &mut output);
+    let code = quarantine(
+        zaki_application::Lang::Fr,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     (code, String::from_utf8(output).unwrap())
 }
 
 /// `zaki quarantine 1` : chaque élément.
 fn detail(bench: &Bench) -> (u8, String) {
     let mut output = Vec::new();
-    let code = quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
+    let code = quarantine_execution(
+        zaki_application::Lang::Fr,
+        "1",
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     (code, String::from_utf8(output).unwrap())
 }
 
 fn restored(bench: &Bench, execution: &str, items: Option<&[Selector]>) -> (u8, String) {
     let mut output = Vec::new();
-    let code = run(execution, items, &bench.env, &FsQuarantine, &mut output);
+    let code = run(
+        zaki_application::Lang::Fr,
+        execution,
+        items,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     (code, String::from_utf8(output).unwrap())
 }
 

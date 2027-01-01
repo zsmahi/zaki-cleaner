@@ -145,7 +145,14 @@ pub fn detail(lang: Lang, detail: &Detail) -> String {
         Detail::System { message, code } => {
             let message = visible(message.trim_end().trim_end_matches('.'));
             let number = code.map(|code| format!(" {code}")).unwrap_or_default();
-            if cfg!(windows) {
+            if code.is_none() {
+                // Sans numéro, il vient de Rust, pas du système.
+                tr!(
+                    lang,
+                    "message technique : {message}",
+                    "technical message: {message}"
+                )
+            } else if cfg!(windows) {
                 tr!(
                     lang,
                     "message de Windows{number} : {message}",
@@ -171,7 +178,26 @@ pub fn detail(lang: Lang, detail: &Detail) -> String {
 /// Le français de ce texte est aussi ce que le journal garde : le changer changerait son
 /// format (test `noted_texts_never_change`).
 pub fn cause(lang: Lang, cause: &Cause) -> String {
-    let path = |path: &Path| visible(&path.display().to_string());
+    worded(lang, cause, visible, detail)
+}
+
+/// Comme `detail`, sans rien échapper ni annoncer : pour le JSON, qui a son propre
+/// échappement, et pour le journal.
+pub fn raw_detail(lang: Lang, detail: &Detail) -> String {
+    match detail {
+        Detail::Zaki(cause) => worded(lang, cause, str::to_owned, raw_detail),
+        Detail::System { message, code } => Detail::joined(message, *code),
+        Detail::Noted(text) => text.clone(),
+    }
+}
+
+fn worded(
+    lang: Lang,
+    cause: &Cause,
+    shown: fn(&str) -> String,
+    detail: fn(Lang, &Detail) -> String,
+) -> String {
+    let path = |path: &Path| shown(&path.display().to_string());
     match cause {
         Cause::FolderOnOtherVolume(folder) => tr!(
             lang,
@@ -236,7 +262,7 @@ pub fn cause(lang: Lang, cause: &Cause) -> String {
             lang,
             "nom invalide pour un renommage : {}",
             "invalid name for a rename: {}",
-            visible(name)
+            shown(name)
         ),
         Cause::NameTooLong => tr!(lang, "nom trop long", "name too long"),
         Cause::NoSafeRename => self::failure(lang, &Failure::Unsupported),
@@ -312,7 +338,7 @@ pub fn cause(lang: Lang, cause: &Cause) -> String {
             lang,
             "exécution inconnue : {}",
             "unknown run: {}",
-            visible(name)
+            shown(name)
         ),
         Cause::FilesUnreadable(error) => tr!(
             lang,
@@ -641,7 +667,7 @@ pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
             lang,
             "liste des profils {}",
             "profile list {}",
-            profile_list(lang, why)
+            profile_list(lang, why, detail)
         ),
         BrowserSkip::ProfilesElsewhere(1) => tr!(
             lang,
@@ -672,7 +698,11 @@ pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
 }
 
 /// Ce qui ne va pas dans la liste des profils : la suite de « liste des profils ».
-pub fn profile_list(lang: Lang, problem: &ProfileListProblem) -> String {
+pub fn profile_list(
+    lang: Lang,
+    problem: &ProfileListProblem,
+    detail: fn(Lang, &Detail) -> String,
+) -> String {
     match problem {
         ProfileListProblem::Absent => tr!(lang, "absente", "missing"),
         ProfileListProblem::Unreadable(error) => tr!(

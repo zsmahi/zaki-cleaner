@@ -22,6 +22,7 @@ fn clean(bench: &Bench, used_by: &[&str], answer: &str) -> (u8, String) {
     let mut output = Vec::new();
     let (now, mut answer) = (env.now(), answer.as_bytes());
     let code = confirm_and_clean(
+        zaki_application::Lang::Fr,
         prepared,
         &rules,
         env,

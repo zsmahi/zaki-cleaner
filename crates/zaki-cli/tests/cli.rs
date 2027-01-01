@@ -19,7 +19,9 @@ fn zaki() -> Command {
         cfg!(not(windows)) || runner,
         "refusé : lirait les vrais caches de cette machine"
     );
-    Command::new(env!("CARGO_BIN_EXE_zaki"))
+    let mut zaki = Command::new(env!("CARGO_BIN_EXE_zaki"));
+    zaki.args(["--lang", "fr"]);
+    zaki
 }
 
 /// `zaki` avec `TMP`, `TEMP` et `TMPDIR` redirigés vers `temp`.

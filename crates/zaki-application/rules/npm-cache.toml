@@ -9,4 +9,5 @@ min_age_days = 7
 risk = "low"
 action = "quarantine"
 explanation = "Paquets gardés par npm depuis au moins 7 jours. L'âge compte depuis le téléchargement : des fichiers utilisés récemment peuvent être pris. npm les retélécharge au besoin ; hors ligne, une installation peut échouer."
+explanation_en = "Packages kept by npm for at least 7 days. The age counts from the download: files used recently may be taken. npm downloads them again when needed; offline, an installation may fail."
 used_by = ["node.exe"]

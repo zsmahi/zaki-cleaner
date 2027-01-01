@@ -26,14 +26,35 @@ fn hidden_name_is_visible_in_every_list() {
     let report = output.split("Exécution 1 :").nth(1).unwrap();
     assert_all_visible(report);
 
-    let (_, output) = text(|out| restore::quarantine_execution("1", env, &FsQuarantine, out));
+    let (_, output) = text(|out| {
+        restore::quarantine_execution(zaki_application::Lang::Fr, "1", env, &FsQuarantine, out)
+    });
     assert_all_visible(&output);
-    let (_, output) = text(|out| restore::run("1", None, env, &FsQuarantine, out));
+    let (_, output) = text(|out| {
+        restore::run(
+            zaki_application::Lang::Fr,
+            "1",
+            None,
+            env,
+            &FsQuarantine,
+            out,
+        )
+    });
     assert_all_visible(&output);
 
     assert_eq!(bench.answer("oui\n").0, 0);
     let answer = &mut "purger\n".as_bytes();
-    let (code, output) = text(|out| purge::run("2", None, env, &FsQuarantine, answer, out));
+    let (code, output) = text(|out| {
+        purge::run(
+            zaki_application::Lang::Fr,
+            "2",
+            None,
+            env,
+            &FsQuarantine,
+            answer,
+            out,
+        )
+    });
     assert_eq!(code, 0, "{output:?}");
     let (before, after) = output.split_once("Tapez « purger »").unwrap();
     assert_all_visible(before);
@@ -79,11 +100,15 @@ fn hidden_characters_are_visible_in_scan_issues() {
         ],
         skipped: Vec::new(),
     };
-    let lines = render::issue_lines(&report.issues);
+    let lines = render::issue_lines(zaki_application::Lang::Fr, &report.issues);
     assert_all_visible(&lines);
     assert_eq!(lines.matches(SHOWN).count(), 2, "{lines:?}");
     assert_eq!(lines.lines().count(), 2, "{lines:?}");
-    let output = render::text(&report, &builtin_rules().unwrap());
+    let output = render::text(
+        zaki_application::Lang::Fr,
+        &report,
+        &builtin_rules().unwrap(),
+    );
     assert_all_visible(&output);
 }
 
@@ -99,7 +124,7 @@ fn json_is_visible_and_faithful() {
         path: None,
         kind: IssueKind::Other(system(message.clone())),
     });
-    let output = render::json(&report, &rules).unwrap();
+    let output = render::json(zaki_application::Lang::Fr, &report, &rules).unwrap();
     assert!(!output.contains(invisible), "{output:?}");
     assert!(output.contains(r"a\u202eb\u2066"), "{output}");
     assert!(output.contains(r"g\udb40\udc41.tmp"), "{output}");

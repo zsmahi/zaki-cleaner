@@ -74,7 +74,11 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
     if dto.platforms.is_empty() {
         return Err(RuleError::NoPlatform);
     }
-    for (name, value) in [("id", &dto.id), ("explanation", &dto.explanation)] {
+    for (name, value) in [
+        ("id", &dto.id),
+        ("explanation", &dto.explanation),
+        ("explanation_en", &dto.explanation_en),
+    ] {
         if value.trim().is_empty() {
             return Err(RuleError::EmptyField(name));
         }
@@ -122,7 +126,7 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
         min_age: Duration::from_secs(u64::from(min_age_days) * 24 * 60 * 60),
         risk: dto.risk.into(),
         action: dto.action.into(),
-        explanation: dto.explanation,
+        explanation: [dto.explanation, dto.explanation_en],
         used_by,
     })
 }
@@ -158,6 +162,7 @@ struct RuleDto {
     risk: RiskDto,
     action: ActionDto,
     explanation: String,
+    explanation_en: String,
     used_by: Option<Vec<String>>,
     whole_cache: Option<bool>,
     skip_if_open: Option<Vec<String>>,
@@ -307,11 +312,14 @@ mod tests {
             assert_eq!(rule.risk, RiskLevel::Low);
             assert_eq!(rule.action, ProposedAction::Quarantine);
             // Hors ligne, une installation peut échouer : la règle le dit.
-            assert!(rule.explanation.contains("ors ligne"), "{id}");
+            assert!(rule.explanation[0].contains("ors ligne"), "{id}");
+            assert!(rule.explanation[1].contains("ffline"), "{id}");
             // L'âge n'est pas celui de la dernière utilisation : la règle le dit aussi.
             let age = "L'âge compte depuis le téléchargement : \
                        des fichiers utilisés récemment peuvent être pris.";
-            assert!(rule.explanation.contains(age), "{id}");
+            assert!(rule.explanation[0].contains(age), "{id}");
+            let age = "The age counts from the download: files used recently may be taken.";
+            assert!(rule.explanation[1].contains(age), "{id}");
         }
     }
 
@@ -387,7 +395,8 @@ mod tests {
             assert_eq!(rule.platforms, [Platform::Windows]);
             assert_eq!(rule.risk, RiskLevel::Low);
             assert_eq!(rule.action, ProposedAction::Quarantine);
-            assert!(rule.explanation.contains("plus lents"), "{id}");
+            assert!(rule.explanation[0].contains("plus lents"), "{id}");
+            assert!(rule.explanation[1].contains("slower"), "{id}");
         }
     }
 
@@ -488,6 +497,13 @@ mod tests {
     fn rejects_empty_explanation() {
         let src = VALID.replace("Fichiers temporaires âgés d'au moins 7 jours.", " \\t ");
         assert_eq!(parse_rule(&src), Err(RuleError::EmptyField("explanation")));
+        let src = VALID.replace("Temporary files at least 7 days old.", " ");
+        assert_eq!(
+            parse_rule(&src),
+            Err(RuleError::EmptyField("explanation_en"))
+        );
+        let src = VALID.replace("explanation_en = ", "# ");
+        assert!(matches!(parse_rule(&src), Err(RuleError::Syntax(_))));
     }
 
     #[test]

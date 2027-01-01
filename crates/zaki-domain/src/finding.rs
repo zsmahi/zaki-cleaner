@@ -38,5 +38,6 @@ pub struct Finding {
     pub allocated: Option<u64>,
     pub risk: RiskLevel,
     pub action: ProposedAction,
-    pub explanation: String,
+    /// En français, puis en anglais.
+    pub explanation: [String; 2],
 }

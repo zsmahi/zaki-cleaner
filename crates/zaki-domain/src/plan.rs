@@ -114,7 +114,7 @@ mod tests {
             allocated: Some(10),
             risk: RiskLevel::Low,
             action: ProposedAction::Quarantine,
-            explanation: "Fichiers temporaires.".into(),
+            explanation: ["Fichiers temporaires.".into(), "Temporary files.".into()],
         }
     }
 

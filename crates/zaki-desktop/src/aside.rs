@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use zaki_application::text::{display_path, visible};
+use zaki_application::text::{detail, display_path};
 use zaki_application::{
-    EntryKind, Environment, ExecutionSummary, ListedElement, Listing, Quarantine, ReconcileError,
-    Reconciled, partly_purged,
+    EntryKind, Environment, ExecutionSummary, Lang, ListedElement, Listing, Quarantine,
+    ReconcileError, Reconciled, partly_purged,
 };
 use zaki_domain::{ElementStatus, Record, Rule};
 
@@ -215,13 +215,13 @@ pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
                     ReconcileError::Journal(error) => {
                         format!(
                             "son journal ne peut pas être écrit ({})",
-                            visible(&error.to_string())
+                            detail(Lang::Fr, &error.into())
                         )
                     }
                     ReconcileError::Read(error) => {
                         format!(
                             "le disque ne peut pas être lu ({})",
-                            visible(&error.to_string())
+                            detail(Lang::Fr, &error.into())
                         )
                     }
                 };
@@ -261,6 +261,22 @@ pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
 mod tests {
     use super::*;
     use zaki_application::ReconciledItem;
+
+    /// Jamais un nom du code : la phrase de la ligne de commande.
+    #[test]
+    fn a_journal_problem_is_said_in_words() {
+        let one = Reconciled {
+            execution: "1".into(),
+            outcome: Err(ReconcileError::Journal(
+                zaki_domain::Cause::JournalTouched.into(),
+            )),
+        };
+        let said = alerts(&[one], Path::new("q")).concat();
+        assert!(
+            said.contains("(journal modifié par un autre programme)"),
+            "{said}"
+        );
+    }
 
     /// Un seul introuvable est nommé ; des milliers ne font qu'une alerte, avec leur nombre.
     #[test]

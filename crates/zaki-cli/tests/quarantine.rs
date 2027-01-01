@@ -19,7 +19,12 @@ const BIG: [(&str, &[u8]); 2] = [("a.tmp", &[7; 102_400]), ("b.tmp", &[8; 102_40
 
 fn listing(bench: &Bench) -> (u8, String) {
     let mut output = Vec::new();
-    let code = quarantine(&bench.env, &FsQuarantine, &mut output);
+    let code = quarantine(
+        zaki_application::Lang::Fr,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     (code, String::from_utf8(output).unwrap())
 }
 
@@ -40,7 +45,7 @@ fn durations_are_written_in_words() {
         (Some(12), "12 jours"),
         (None, "durée inconnue"),
     ] {
-        assert_eq!(duration(days), words);
+        assert_eq!(duration(zaki_application::Lang::Fr, days), words);
     }
 }
 
@@ -103,6 +108,7 @@ fn unexpected_file_in_files_is_reported() {
     let mut restored = Vec::new();
     assert_eq!(
         run(
+            zaki_application::Lang::Fr,
             "1",
             Some(&[1].map(Selector::Item)),
             &bench.env,
@@ -227,12 +233,20 @@ fn files_lost_after_a_crash_are_counted() {
     assert_eq!((code, lines(&output)), (0, (1, 1)), "{output}");
 
     let mut output = Vec::new();
-    let code = run("1", None, &bench.env, &FsQuarantine, &mut output);
+    let code = run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert_eq!((code, lines(&output)), (3, (1, 1)), "{output}");
 
     let (mut output, mut input) = (Vec::new(), &b""[..]);
     let code = zaki_cli::purge::run(
+        zaki_application::Lang::Fr,
         "1",
         None,
         &bench.env,
@@ -245,7 +259,13 @@ fn files_lost_after_a_crash_are_counted() {
     assert!(output.contains("Rien à purger"), "{output}");
 
     let mut output = Vec::new();
-    quarantine_execution("1", &bench.env, &FsQuarantine, &mut output);
+    quarantine_execution(
+        zaki_application::Lang::Fr,
+        "1",
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     let output = String::from_utf8(output).unwrap();
     assert_eq!(lines(&output), (60, 0), "{output}");
 }
@@ -265,11 +285,26 @@ fn lost_files_of_another_rule_stay_named() {
     };
     check(&listing(&bench).1);
     let mut output = Vec::new();
-    run("1", None, &bench.env, &FsQuarantine, &mut output);
+    run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
     check(&String::from_utf8(output).unwrap());
     let (mut output, mut input) = (Vec::new(), &b""[..]);
     let env = &bench.env;
-    zaki_cli::purge::run("1", None, env, &FsQuarantine, &mut input, &mut output);
+    zaki_cli::purge::run(
+        zaki_application::Lang::Fr,
+        "1",
+        None,
+        env,
+        &FsQuarantine,
+        &mut input,
+        &mut output,
+    );
     check(&String::from_utf8(output).unwrap());
 }
 
@@ -368,6 +403,7 @@ fn restore_describes_a_substitute() {
     fs::create_dir(&place).unwrap();
     let mut output = Vec::new();
     let code = run(
+        zaki_application::Lang::Fr,
         "1",
         Some(&[0].map(Selector::Item)),
         &bench.env,

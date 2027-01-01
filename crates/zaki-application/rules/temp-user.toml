@@ -7,3 +7,4 @@ min_age_days = 7
 risk = "low"
 action = "quarantine"
 explanation = "Fichiers temporaires âgés d'au moins 7 jours."
+explanation_en = "Temporary files at least 7 days old."

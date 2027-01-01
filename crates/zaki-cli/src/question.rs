@@ -3,9 +3,15 @@
 
 use std::io::{BufRead, ErrorKind, Read, Write};
 
+use zaki_application::{Lang, tr};
+
 /// Lignes d'une page de la liste.
 const PAGE: usize = 100;
-const LIST: &str = "liste";
+
+/// Le mot qui montre la liste complète.
+pub fn list_word(lang: Lang) -> &'static str {
+    lang.pick(["liste", "list"])
+}
 
 /// Liste complète d'un plan résumé.
 pub struct List<'a> {
@@ -18,7 +24,7 @@ pub struct List<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Approved,
-    /// Refus simple : « non », ligne vide ou fin de l'entrée.
+    /// Refus simple : « non » ou « no », ligne vide ou fin de l'entrée.
     Abandoned,
     /// Autre chose que le mot attendu : l'utilisateur croit peut-être avoir approuvé.
     NotRecognised,
@@ -35,10 +41,24 @@ pub enum Word<'a> {
     AnyCase(&'a str),
 }
 
+/// Seul le mot de la langue affichée approuve ; celui de l'autre abandonne.
+impl Word<'static> {
+    /// Pour mettre en quarantaine.
+    pub fn quarantine(lang: Lang) -> Self {
+        Self::AnyCase(lang.pick(["oui", "yes"]))
+    }
+
+    /// Pour détruire.
+    pub fn purge(lang: Lang) -> Self {
+        Self::Exact(lang.pick(["purger", "delete"]))
+    }
+}
+
 impl Word<'_> {
-    fn len(self) -> usize {
+    /// Le mot annoncé est le mot attendu.
+    pub fn text(&self) -> &str {
         let (Self::Exact(word) | Self::AnyCase(word)) = self;
-        word.len()
+        word
     }
 
     fn is(self, answer: &str) -> bool {
@@ -52,6 +72,7 @@ impl Word<'_> {
 /// Montre `shown`, qui finit par la question, puis lit la réponse. Seul `word`
 /// approuve, et seulement ici : jamais depuis une page de la liste.
 pub fn ask(
+    lang: Lang,
     shown: &dyn Fn() -> String,
     list: Option<&List>,
     word: Word,
@@ -59,8 +80,10 @@ pub fn ask(
     output: &mut dyn Write,
 ) -> Decision {
     let named = list.into_iter().flat_map(|list| &list.rules);
-    let longest = named.map(|rule| LIST.len() + 1 + rule.len()).max();
-    let longest = longest.unwrap_or(0).max(word.len());
+    let longest = named
+        .map(|rule| list_word(lang).len() + 1 + rule.len())
+        .max();
+    let longest = longest.unwrap_or(0).max(word.text().len());
     loop {
         if !show(output, &shown()) {
             return Decision::NotShown;
@@ -73,22 +96,22 @@ pub fn ask(
         if word.is(&answer) {
             return Decision::Approved;
         }
-        let asked = list.and_then(|list| Some((list, listed_rule(&answer, &list.rules)?)));
+        let asked = list.and_then(|list| Some((list, listed_rule(lang, &answer, &list.rules)?)));
         let Some((list, rule)) = asked else {
-            if answer.is_empty() || answer.eq_ignore_ascii_case("non") {
+            if answer.is_empty() || answer.eq_ignore_ascii_case(lang.pick(["non", "no"])) {
                 return Decision::Abandoned;
             }
             return Decision::NotRecognised;
         };
-        if let Some(end) = pages(&(list.lines)(rule), longest, input, output) {
+        if let Some(end) = pages(lang, &(list.lines)(rule), longest, input, output) {
             return end;
         }
     }
 }
 
 /// `liste` : `Some(None)` ; `liste <règle>` : `Some(Some(règle))` ; sinon `None`.
-fn listed_rule<'a>(answer: &str, rules: &[&'a str]) -> Option<Option<&'a str>> {
-    let rest = answer.strip_prefix(LIST)?;
+fn listed_rule<'a>(lang: Lang, answer: &str, rules: &[&'a str]) -> Option<Option<&'a str>> {
+    let rest = answer.strip_prefix(list_word(lang))?;
     if rest.is_empty() {
         return Some(None);
     }
@@ -99,6 +122,7 @@ fn listed_rule<'a>(answer: &str, rules: &[&'a str]) -> Option<Option<&'a str>> {
 /// Montre les pages ; `None` : retour à la question. Chaque page, la dernière comprise,
 /// attend une réponse : un « oui » tapé ici ne peut pas être lu par la question.
 fn pages(
+    lang: Lang,
     lines: &[String],
     longest: usize,
     input: &mut dyn BufRead,
@@ -107,15 +131,28 @@ fn pages(
     let count = lines.len().div_ceil(PAGE);
     for (index, page) in lines.chunks(PAGE).enumerate() {
         let next = if index + 1 < count {
-            "Entrée pour la suite, toute autre réponse pour revenir à la question : "
+            tr!(
+                lang,
+                "Entrée pour la suite, toute autre réponse pour revenir à la question : ",
+                "Enter for more, any other answer to go back to the question: "
+            )
         } else {
-            "Fin de la liste. Entrée pour revenir à la question : "
+            tr!(
+                lang,
+                "Fin de la liste. Entrée pour revenir à la question : ",
+                "End of the list. Enter to go back to the question: "
+            )
         };
         let mut text = String::from("\n");
         for line in page {
             text.push_str(&format!("  {line}\n"));
         }
-        text.push_str(&format!("Page {} sur {count}. {next}", index + 1));
+        text.push_str(&tr!(
+            lang,
+            "Page {} sur {count}. {next}",
+            "Page {} of {count}. {next}",
+            index + 1
+        ));
         if !show(output, &text) {
             return Some(Decision::NotShown);
         }

@@ -10,4 +10,5 @@ whole_cache = true
 risk = "low"
 action = "quarantine"
 explanation = "Copies de pages, d'images et de scripts gardées par Chrome pour aller plus vite, dans chaque profil. Tout le cache est pris, même récent : les sites seront plus lents à la première visite. Mots de passe, favoris, historique et sites connectés ne changent pas."
+explanation_en = "Copies of pages, images and scripts kept by Chrome to go faster, in each profile. The whole cache is taken, even recent files: sites will be slower on the first visit. Passwords, bookmarks, history and signed-in sites do not change."
 skip_if_open = ["chrome.exe"]

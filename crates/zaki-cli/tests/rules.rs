@@ -146,7 +146,7 @@ fn skipped_rules_in_scan_text_and_json() {
             SkipReason::Unreadable(zaki_domain::Detail::Noted("refusé\n".into())),
         ),
     ];
-    let text = render::text(&report, &rules);
+    let text = render::text(zaki_application::Lang::Fr, &report, &rules);
     for expected in [
         "Règles écartées :\n",
         "  npm.cache : cache absent : ",
@@ -162,7 +162,8 @@ fn skipped_rules_in_scan_text_and_json() {
     assert_eq!(render::exit_code(&report), 0);
 
     let json: serde_json::Value =
-        serde_json::from_str(&render::json(&report, &rules).unwrap()).unwrap();
+        serde_json::from_str(&render::json(zaki_application::Lang::Fr, &report, &rules).unwrap())
+            .unwrap();
     let reasons: Vec<_> = json["skipped"]
         .as_array()
         .unwrap()
@@ -212,7 +213,7 @@ fn no_personal_name_in_text_nor_json() {
     let mut rules = rules_for(Platform::Windows).unwrap();
     rules.retain(|rule| rule.id.0 == "chrome.cache");
     let report = scan(&rules, &bench.env, &StdFileSystem);
-    let text = render::text(&report, &rules);
+    let text = render::text(zaki_application::Lang::Fr, &report, &rules);
     assert!(
         text.contains("Règle chrome.cache (v1) : 1 fichier"),
         "{text}"
@@ -221,7 +222,7 @@ fn no_personal_name_in_text_nor_json() {
         text.contains("  chrome.cache : 1 profil rangé ailleurs, laissé tel quel : "),
         "{text}"
     );
-    let json = render::json(&report, &rules).unwrap();
+    let json = render::json(zaki_application::Lang::Fr, &report, &rules).unwrap();
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["skipped"][0]["reason"], "profiles_elsewhere");
     assert_eq!(value["skipped"][0]["count"], 1);
@@ -273,7 +274,14 @@ fn browser_cache_is_put_back_whole_or_not_at_all() {
     let put_back = |bench: &support::Bench, items: Option<&[Selector]>| {
         let mut output = Vec::new();
         let quarantine = &zaki_infra::FsQuarantine;
-        let code = zaki_cli::restore::run("1", items, &bench.env, quarantine, &mut output);
+        let code = zaki_cli::restore::run(
+            zaki_application::Lang::Fr,
+            "1",
+            items,
+            &bench.env,
+            quarantine,
+            &mut output,
+        );
         (code, String::from_utf8(output).unwrap())
     };
     let (code, output) = put_back(&bench, Some(&[Selector::Item(0)]));
@@ -338,8 +346,15 @@ fn purging_part_of_a_browser_cache_is_said_before_the_question() {
         let mut output = Vec::new();
         let quarantine = &zaki_infra::FsQuarantine;
         let mut answer = answer.as_bytes();
-        let code =
-            zaki_cli::purge::run("1", items, &bench.env, quarantine, &mut answer, &mut output);
+        let code = zaki_cli::purge::run(
+            zaki_application::Lang::Fr,
+            "1",
+            items,
+            &bench.env,
+            quarantine,
+            &mut answer,
+            &mut output,
+        );
         (code, String::from_utf8(output).unwrap())
     };
     let asked = |items: Option<&[Selector]>| {
@@ -400,6 +415,7 @@ fn a_replaced_file_left_behind_is_said_before_the_question() {
     let mut output = Vec::new();
     let quarantine = &zaki_infra::FsQuarantine;
     let code = zaki_cli::purge::run(
+        zaki_application::Lang::Fr,
         "1",
         None,
         &bench.env,
@@ -449,6 +465,7 @@ fn browser_opened_before_the_question_is_said() {
             let (env, mut output) = (&bench.env, Vec::new());
             let (now, mut answer) = (env.now(), &b"non\n"[..]);
             let code = confirm_and_clean(
+                zaki_application::Lang::Fr,
                 prepared,
                 &rules,
                 env,
@@ -485,7 +502,10 @@ fn heading_says_when_only_a_part_is_left() {
     let said = || {
         let scanned = scan(&rules, &bench.env, &StdFileSystem);
         let (_, cleaned) = bench.clean_rules(&["chrome.cache"], "non\n");
-        [render::text(&scanned, &rules), cleaned]
+        [
+            render::text(zaki_application::Lang::Fr, &scanned, &rules),
+            cleaned,
+        ]
     };
     for text in said() {
         assert!(
@@ -526,13 +546,15 @@ fn open_browser_is_said_and_keeps_the_exit_code() {
         assert_eq!(report.findings, []);
         assert_eq!(render::exit_code(&report), 0);
         let line = format!("  chrome.cache : {reason}");
-        let text = render::text(&report, &rules);
+        let text = render::text(zaki_application::Lang::Fr, &report, &rules);
         assert!(
             text.contains(&line) && !text.contains("0 fichier"),
             "{text}"
         );
-        let json: serde_json::Value =
-            serde_json::from_str(&render::json(&report, &rules).unwrap()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(
+            &render::json(zaki_application::Lang::Fr, &report, &rules).unwrap(),
+        )
+        .unwrap();
         assert_eq!(json["skipped"][0]["reason"], id);
         assert_eq!(json["skipped"][0]["path"], serde_json::Value::Null);
         let (code, output) = bench.clean_rules(&["chrome.cache"], "");
