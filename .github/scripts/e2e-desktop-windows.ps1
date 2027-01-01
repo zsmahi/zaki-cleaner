@@ -340,7 +340,9 @@ try {
     Send-Key Escape
     Test-Box $false 'Échap abandonne'
     Test-Kept 'boîte anglaise abandonnée'
-    Move-To '.held .back'
+    # La première ligne, la plus récente : d'autres essais ont laissé des mises de côté, et Tab
+    # repart du bouton qui a ouvert la boîte, après celui-ci.
+    Move-To '#held-rows > :first-child .back'
     Send-Key Enter
     Read-Report 'files? put back'
     Test-Expectation ((Get-DeepTree $english.Dir) -ceq $before) 'le témoin anglais est revenu, identique'
