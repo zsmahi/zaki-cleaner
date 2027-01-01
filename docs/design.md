@@ -404,7 +404,7 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 - Ligne de commande : `--lang fr` ou `--lang en`, sinon la langue du système. Rien n'est retenu.
 - La langue ne change que les textes : jamais les fichiers trouvés, le plan, les codes de sortie, le journal, ni les noms de commandes, de règles et de champs JSON.
 - Seul le mot de la langue affichée approuve. Celui de l'autre langue abandonne, avec la raison.
-- Chaque phrase est écrite une fois, avec ses deux versions : en oublier une ne compile pas. Un test refuse toute phrase écrite ailleurs, un autre compare les deux langues sur chaque issue et chaque écran.
+- Chaque phrase est écrite une fois, avec ses deux versions : en oublier une ne compile pas. Un test refuse toute phrase écrite ailleurs, un autre compare les deux versions de chacune.
 - Un message du système est montré tel quel, dans sa langue, et annoncé comme tel.
 
 ### Rappel
