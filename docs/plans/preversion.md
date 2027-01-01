@@ -136,7 +136,12 @@ La CI ne peut pas le prouver : le runner a déjà la DLL. Lire les imports (tâc
   - Lignes 4 et 5 : aide et code 2 ; « La quarantaine est vide. » et code 0.
   - Ligne 6 : accueil affiché avec « Analyser », vu aussi sur une capture. Lancé par le script, pas par un double-clic.
   - Pas prouvé : un Windows sans WebView2, et un compte sans droits d'administrateur.
-- [ ] Facultatif, puis fermer : suivre le guide avec l'Edge du bac à sable. Aucune donnée personnelle ne s'y trouve.
+- [x] Facultatif, puis fermer : suivre le guide avec l'Edge du bac à sable. Aucune donnée personnelle ne s'y trouve. Fait le 1er janvier 2027 par un script, avec le ZIP `32DB65D8…01C69BD`, Edge 159.0.4402.78 et un petit site local :
+  - Premier essai : 29 fichiers (9,5 Mo) mis de côté, tous dans `Cache` et `Code Cache`, puis remis en place. Les 297 fichiers du profil ont alors la même empreinte qu'avant. Edge rouvert : site toujours connecté, favori et historique présents, cache réutilisé.
+  - Deuxième essai : Edge rouvert refait son cache, site toujours connecté, favori présent. La remise en place est refusée avec le bon message, et les 29 fichiers restent de côté.
+  - **Obstacle :** fenêtre fermée, Edge reste ouvert en fond (`--no-startup-window`), et Zaki refuse alors son cache. C'est voulu, mais ni le guide ni le message ne disent comment le quitter. Le script a arrêté ces programmes de force. Réglage d'Edge coupé par une stratégie (`StartupBoostEnabled` à 0), plus rien ne reste en fond. Dans les textes français d'Edge, il s'appelle « Démarrage rapide » ; le chemin dans ses paramètres n'a pas été suivi à l'écran.
+  - **Petit défaut, sans danger :** une fois, « Analyser » pressé par le script dès l'ouverture est revenu à l'accueil sans analyse. Cause probable, lue dans `app.js` : l'accueil du démarrage arrive après le clic et annule l'analyse. Pas revu en cinq autres lancements. À corriger dans une prochaine version.
+  - Pas essayé : les onglets, « Supprimer définitivement », quelques jours d'usage.
 
 **Si WebView2 manque :** la fenêtre doit afficher son message en français. Cela prouve que le programme démarre, pas que l'accueil s'affiche. Relancer alors le bac à sable avec le réseau, installer WebView2 depuis le site de Microsoft, puis refaire les lignes 1 et 6.
 
