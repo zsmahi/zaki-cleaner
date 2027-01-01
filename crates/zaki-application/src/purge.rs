@@ -7,8 +7,8 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ApprovedPurge, Comparison, ElementState, ElementStatus, Failure, IgnoreReason, PurgeEntry,
-    PurgePlan, Record, RuleId, Seen, Shown, compare_with_journal,
+    ApprovedPurge, Cause, Comparison, Detail, ElementState, ElementStatus, Failure, IgnoreReason,
+    PurgeEntry, PurgePlan, Record, RuleId, Seen, Shown, compare_with_journal,
 };
 
 use crate::browser::Caches;
@@ -36,7 +36,7 @@ pub enum NotPurgeable {
     /// Resté à sa place, ou restauré.
     NotInQuarantine(ElementStatus),
     /// Le disque n'a pas pu être lu.
-    Unreadable(String),
+    Unreadable(Detail),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +122,7 @@ pub struct PurgeReport {
     /// Journal non écrit, effacé ou remplacé sur le disque, dossiers non synchronisés,
     /// déplacés ou illisibles, ou élément
     /// encore visible après sa destruction : tout s'est arrêté là.
-    pub stopped: Option<String>,
+    pub stopped: Option<Detail>,
 }
 
 impl PurgeReport {
@@ -232,7 +232,7 @@ fn entry(state: &ElementState, store: &impl QuarantineStore) -> Result<PurgeEntr
     let inspect = || {
         store
             .inspect(planned.item)
-            .map_err(|error| NotPurgeable::Unreadable(error.to_string()))
+            .map_err(|error| NotPurgeable::Unreadable(error.into()))
     };
     let noted = match &state.status {
         ElementStatus::InQuarantine { identity } => identity,
@@ -293,7 +293,7 @@ pub fn purge<Q: Quarantine>(
         mut execution,
     } = prepared;
     let mut stop = if approved.execution() != execution.name || approved.entries() != shown {
-        Some(io::Error::other("approbation d'un autre plan de purge"))
+        Some(Cause::OtherPurgePlan.into())
     } else if execution.records.contains(&Record::SchemaRaised) {
         None
     } else {
@@ -322,7 +322,7 @@ pub fn purge<Q: Quarantine>(
         excluded,
         items,
         named,
-        stopped: stop.map(|error| error.to_string()),
+        stopped: stop.map(Detail::from),
     }
 }
 
@@ -364,10 +364,8 @@ fn purge_one<S: QuarantineStore>(
                     Ok(Seen::File(_)) => {
                         (PurgeResult::Ignored(reason), Record::PurgeIgnored { item })
                     }
-                    Ok(Seen::Nothing) => failed(Failure::Io("introuvable en quarantaine".into())),
-                    Ok(Seen::NotAFile) => failed(Failure::Io(
-                        "un dossier ou un lien a pris sa place en quarantaine".into(),
-                    )),
+                    Ok(Seen::Nothing) => failed(Failure::Io(Cause::MissingFromQuarantine.into())),
+                    Ok(Seen::NotAFile) => failed(Failure::Io(Cause::ReplacedInQuarantine.into())),
                     Err(error) => return undecided(error),
                 },
             }
@@ -399,12 +397,10 @@ fn purge_one<S: QuarantineStore>(
                 ),
                 (Err(reason), Seen::File(_) | Seen::NotAFile) => failed(reason),
                 (Ok(()), Seen::File(_) | Seen::NotAFile) => {
-                    return undecided(io::Error::other("encore visible après sa destruction"));
+                    return undecided(Cause::StillVisible.into());
                 }
                 (Err(_), Seen::Nothing) => {
-                    return undecided(io::Error::other(
-                        "destruction en échec, mais plus rien en quarantaine",
-                    ));
+                    return undecided(Cause::GoneAfterFailure.into());
                 }
             }
         }

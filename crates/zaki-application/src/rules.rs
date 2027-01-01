@@ -23,7 +23,9 @@ const BUILTIN: [&str; 10] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleError {
+    /// Message de `toml`, en anglais.
     Syntax(String),
+    Refused(RuleProblem),
     UnsupportedSchema(u32),
     NoPlatform,
     /// Champ vide ou fait d'espaces.
@@ -32,6 +34,22 @@ pub enum RuleError {
     ZeroMinAge,
     /// Schéma 2 sans `used_by`.
     MissingUsedBy,
+}
+
+/// Champs qui ne vont pas avec le schéma.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleProblem {
+    /// Le schéma 3 et une racine de navigateur vont toujours ensemble.
+    BrowserSchema,
+    /// « min_age_days » ou « used_by » au schéma 3.
+    AgeInSchema3,
+    WholeCacheNotTrue,
+    SkipIfOpenMissing,
+    /// « whole_cache » ou « skip_if_open » hors du schéma 3.
+    BrowserFields,
+    MinAgeMissing,
+    /// « used_by » au schéma 1.
+    UsedByInSchema1,
 }
 
 /// Règles livrées avec le binaire ; aucun fichier externe n'est lu en v0.1.
@@ -67,36 +85,30 @@ pub fn parse_rule(source: &str) -> Result<Rule, RuleError> {
     }
     let root: RootVar = dto.root.into();
     if root.is_browser() != (dto.schema_version == 3) {
-        return Err(refused(
-            "le schéma 3 et une racine de navigateur vont toujours ensemble",
-        ));
+        return Err(RuleError::Refused(RuleProblem::BrowserSchema));
     }
     let (min_age_days, used_by) = if dto.schema_version == 3 {
         if dto.min_age_days.is_some() || dto.used_by.is_some() {
-            return Err(refused(
-                "« min_age_days » et « used_by » n'existent pas au schéma 3",
-            ));
+            return Err(RuleError::Refused(RuleProblem::AgeInSchema3));
         }
         if dto.whole_cache != Some(true) {
-            return Err(refused("le schéma 3 demande « whole_cache = true »"));
+            return Err(RuleError::Refused(RuleProblem::WholeCacheNotTrue));
         }
         let names = dto.skip_if_open;
-        let names = names.ok_or_else(|| refused("« skip_if_open » manque"))?;
+        let names = names.ok_or(RuleError::Refused(RuleProblem::SkipIfOpenMissing))?;
         (0, programs("skip_if_open", names)?)
     } else {
         if dto.whole_cache.is_some() || dto.skip_if_open.is_some() {
-            return Err(refused(
-                "« whole_cache » et « skip_if_open » demandent « schema_version = 3 »",
-            ));
+            return Err(RuleError::Refused(RuleProblem::BrowserFields));
         }
         let age = dto.min_age_days;
-        let age = age.ok_or_else(|| refused("« min_age_days » manque"))?;
+        let age = age.ok_or(RuleError::Refused(RuleProblem::MinAgeMissing))?;
         if age == 0 {
             return Err(RuleError::ZeroMinAge);
         }
         let used_by = match (dto.schema_version, dto.used_by) {
             (1, None) => Vec::new(),
-            (1, Some(_)) => return Err(refused("« used_by » demande « schema_version = 2 »")),
+            (1, Some(_)) => return Err(RuleError::Refused(RuleProblem::UsedByInSchema1)),
             (_, None) => return Err(RuleError::MissingUsedBy),
             (_, Some(names)) => programs("used_by", names)?,
         };
@@ -121,10 +133,6 @@ fn programs(field: &'static str, names: Vec<String>) -> Result<Vec<String>, Rule
         return Err(RuleError::EmptyField(field));
     }
     Ok(names)
-}
-
-fn refused(why: &str) -> RuleError {
-    RuleError::Syntax(why.into())
 }
 
 fn syntax(error: toml::de::Error) -> RuleError {
@@ -391,7 +399,7 @@ mod tests {
         assert!(chrome.contains("chrome.cache") && parse_rule(chrome).is_ok());
         let refused = |source: &str| {
             let parsed = parse_rule(source);
-            assert!(matches!(parsed, Err(RuleError::Syntax(_))), "{source}");
+            assert!(matches!(parsed, Err(RuleError::Refused(_))), "{source}");
         };
         for root in [
             "user_temp",
@@ -438,7 +446,10 @@ mod tests {
         );
         // Schéma 1 : le champ n'existe pas.
         let schema_1 = format!("{VALID}\nused_by = [\"a.exe\"]");
-        assert!(matches!(parse_rule(&schema_1), Err(RuleError::Syntax(_))));
+        assert!(matches!(
+            parse_rule(&schema_1),
+            Err(RuleError::Refused(RuleProblem::UsedByInSchema1))
+        ));
     }
 
     #[test]

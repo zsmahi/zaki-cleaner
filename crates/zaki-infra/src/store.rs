@@ -6,7 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::{Inspected, Outcome, QuarantineRefused, QuarantineStore, RootCheck};
-use zaki_domain::{Candidate, Failure, IgnoreReason, Seen, Shown, TargetIdentity, is_within};
+use zaki_domain::{
+    Candidate, Cause, Failure, IgnoreReason, Seen, Shown, TargetIdentity, is_within,
+};
 
 use crate::destroy::{ElementToDestroy, VerifiedFiles, destroy};
 use crate::{identity, sys};
@@ -17,7 +19,7 @@ use crate::{identity, sys};
 /// autres. Windows : ACL héritée du profil, sans manipulation. Enfin, le chemin
 /// réel doit être encore celui qui a été validé (forme canonique).
 pub fn prepare_store(quarantine: &Path) -> Result<(), QuarantineRefused> {
-    let io = |error: std::io::Error| QuarantineRefused::Io(quarantine.into(), error.to_string());
+    let io = |error: std::io::Error| QuarantineRefused::Io(quarantine.into(), error.into());
     let parent = quarantine.parent().ok_or(QuarantineRefused::Unresolved)?;
     // Au-dessus : les données de l'utilisateur, hors de notre responsabilité.
     if let Some(above) = parent.parent() {
@@ -133,10 +135,7 @@ pub fn check_destination_owner(dir: &Path, owner_uid: u32, euid: u32) -> Result<
     if owner_uid == euid {
         Ok(())
     } else {
-        Err(Failure::Io(format!(
-            "dossier d'un autre utilisateur : {}",
-            dir.display()
-        )))
+        Err(Failure::Io(Cause::FolderOfOther(dir.into()).into()))
     }
 }
 
@@ -147,7 +146,7 @@ fn names_under<'a>(
     check: &RootCheck,
 ) -> Result<(Vec<&'a std::ffi::OsStr>, &'a std::ffi::OsStr), Failure> {
     use std::path::Component;
-    let refused = || Failure::Io("hors de la racine acceptée".into());
+    let refused = || Failure::Io(Cause::OutsideRoot.into());
     allowed(origin, check).map_err(|_| refused())?;
     // Windows : l'outil a pu recréer sa racine dans une autre casse (`pip\Cache`).
     // `allowed` vient de comparer les deux composant par composant, sans la casse.
@@ -168,24 +167,20 @@ fn names_under<'a>(
     Ok((names, name))
 }
 
-const NOT_A_DIRECTORY: &str = "un lien ou un fichier à la place d'un dossier";
-
 /// Erreur système pendant une restauration ou une purge : toujours un échec explicite.
 fn restore_failure(error: io::Error) -> Failure {
     match outcome(error) {
         Outcome::Failed(failure) => failure,
-        Outcome::Ignored(IgnoreReason::Vanished) => Failure::Io("introuvable".into()),
-        Outcome::Ignored(_) => Failure::Io(NOT_A_DIRECTORY.into()),
+        Outcome::Ignored(IgnoreReason::Vanished) => Failure::Io(Cause::NotFound.into()),
+        Outcome::Ignored(_) => Failure::Io(Cause::FolderReplaced.into()),
     }
 }
 
 /// La source en quarantaine doit être un fichier ordinaire.
 fn source_failure(error: io::Error) -> Failure {
     match error.kind() {
-        io::ErrorKind::InvalidInput => {
-            Failure::Io("pas un fichier ordinaire en quarantaine".into())
-        }
-        io::ErrorKind::NotFound => Failure::Io("absent de la quarantaine".into()),
+        io::ErrorKind::InvalidInput => Failure::Io(Cause::NotAFileInQuarantine.into()),
+        io::ErrorKind::NotFound => Failure::Io(Cause::AbsentFromQuarantine.into()),
         _ => restore_failure(error),
     }
 }
@@ -388,7 +383,7 @@ impl QuarantineStore for FsQuarantineStore {
             {
                 let real = sys::fd_path(&parent).map_err(restore_failure)?.join(name);
                 allowed(&real, check)
-                    .map_err(|_| Failure::Io("chemin réel hors de la racine".into()))?;
+                    .map_err(|_| Failure::Io(Cause::RealPathOutsideRoot.into()))?;
             }
             Ok(Destination {
                 parent,
@@ -421,7 +416,7 @@ impl QuarantineStore for FsQuarantineStore {
                 path.push(directory);
                 match fs::symlink_metadata(&path) {
                     Ok(metadata) if metadata.is_dir() && !is_link(&metadata) => {}
-                    Ok(_) => return Err(Failure::Io(NOT_A_DIRECTORY.into())),
+                    Ok(_) => return Err(Failure::Io(Cause::FolderReplaced.into())),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         create_private_dir(&path).map_err(restore_failure)?;
                         created.push(path.clone());
@@ -434,7 +429,7 @@ impl QuarantineStore for FsQuarantineStore {
             // Sans la casse, comme pour la racine : tout autre écart est un lien.
             let real = sys::final_path(&parent).map_err(restore_failure)?;
             if is_within(&real, &path) != Some(true) || is_within(&path, &real) != Some(true) {
-                return Err(Failure::Io("le chemin réel du dossier a changé".into()));
+                return Err(Failure::Io(Cause::RealPathChanged.into()));
             }
             Ok(Destination {
                 parent,
@@ -520,9 +515,7 @@ impl QuarantineStore for FsQuarantineStore {
                 });
             }
         };
-        let links = candidate
-            .link_count
-            .ok_or_else(|| io::Error::other("nombre de liens physiques inconnu"))?;
+        let links = candidate.link_count.ok_or(Cause::LinksUnknown)?;
         Ok(Inspected::File {
             identity: candidate.identity,
             links,
@@ -543,9 +536,9 @@ impl QuarantineStore for FsQuarantineStore {
     fn purge_element(&self, element: ElementToDestroy) -> Result<(), Failure> {
         destroy(element).map_err(|error| match error.kind() {
             // Windows, hors NTFS : pas de suppression immédiate, et aucun repli.
-            io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => Failure::Io(
-                "suppression immédiate non prise en charge par ce système de fichiers".into(),
-            ),
+            io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported => {
+                Failure::Io(Cause::NoImmediateDeletion.into())
+            }
             _ => restore_failure(error),
         })
     }
@@ -578,7 +571,7 @@ fn allowed(path: &Path, check: &RootCheck) -> Result<(), Outcome> {
 fn explicit(outcome: Outcome) -> Outcome {
     match outcome {
         Outcome::Ignored(reason) => {
-            Outcome::Failed(Failure::Io(format!("renommage impossible ({reason:?})")))
+            Outcome::Failed(Failure::Io(Cause::RenameRefused(reason).into()))
         }
         failed => failed,
     }
@@ -630,7 +623,7 @@ pub(crate) fn outcome(error: io::Error) -> Outcome {
         io::ErrorKind::CrossesDevices => Outcome::Failed(Failure::OtherVolume),
         io::ErrorKind::AlreadyExists => Outcome::Failed(Failure::Occupied),
         io::ErrorKind::Unsupported => Outcome::Failed(Failure::Unsupported),
-        _ => Outcome::Failed(Failure::Io(error.to_string())),
+        _ => Outcome::Failed(Failure::Io(error.into())),
     }
 }
 

@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use zaki_domain::{
-    ElementState, ElementStatus, Finding, Record, RootVar, Rule, RuleId, Seen, TargetIdentity,
-    element_states, is_cache_index, is_within,
+    Cause, ElementState, ElementStatus, Finding, Record, RootVar, Rule, RuleId, Seen,
+    TargetIdentity, element_states, is_cache_index, is_within,
 };
 
 use crate::command::ListedElement;
@@ -122,7 +122,7 @@ impl Browsers {
             // Sans son dossier, rien ne dit quels fichiers noter avec lui. Ce navigateur s'arrête là :
             // les suivants partiraient sans leur index.
             self.current = None;
-            let lost = || SkipReason::Unreadable("introuvable".into());
+            let lost = || SkipReason::Unreadable(Cause::NotFound.into());
             return Some(CacheLeft::Skipped(
                 watch.open.get_or_insert_with(lost).clone(),
             ));
@@ -432,11 +432,8 @@ impl Cache<'_> {
         env: &impl Environment,
         store: &impl QuarantineStore,
     ) -> Option<CacheLeft> {
-        let unreadable = |error: std::io::Error| {
-            Some(CacheLeft::Skipped(SkipReason::Unreadable(
-                error.to_string(),
-            )))
-        };
+        let unreadable =
+            |error: std::io::Error| Some(CacheLeft::Skipped(SkipReason::Unreadable(error.into())));
         if self.partly_purged() {
             return Some(CacheLeft::PartlyPurged);
         }

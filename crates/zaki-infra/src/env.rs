@@ -12,7 +12,7 @@ use std::time::SystemTime;
 use zaki_application::{
     CacheFolder, Environment, IssueKind, Processes, QuarantineRefused, ScanIssue,
 };
-use zaki_domain::{InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
+use zaki_domain::{Cause, InvalidProtectedPath, Platform, ProtectedPaths, RootVar};
 
 use crate::cache_roots::CacheRoots;
 
@@ -100,12 +100,12 @@ impl Environment for SystemEnvironment {
 
     fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
         let path = quarantine_location().ok_or(QuarantineRefused::Unresolved)?;
-        canonical_ancestor(&path).map_err(|error| QuarantineRefused::Io(path, error.to_string()))
+        canonical_ancestor(&path).map_err(|error| QuarantineRefused::Io(path, error.into()))
     }
 
     fn home_dir(&self) -> Result<PathBuf, QuarantineRefused> {
         let home = dirs::home_dir().ok_or(QuarantineRefused::Unresolved)?;
-        fs::canonicalize(&home).map_err(|error| QuarantineRefused::Io(home, error.to_string()))
+        fs::canonicalize(&home).map_err(|error| QuarantineRefused::Io(home, error.into()))
     }
 }
 
@@ -129,7 +129,7 @@ pub(crate) fn canonical_ancestor(path: &Path) -> io::Result<PathBuf> {
             if fs::symlink_metadata(path).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("lien pendant : {}", path.display()),
+                    Cause::DanglingLink(path.into()),
                 ));
             }
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {

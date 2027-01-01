@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use zaki_domain::{RootVar, is_within};
+use zaki_domain::{Detail, RootVar, is_within};
 
 use crate::ports::Environment;
 use crate::scan::IssueKind;
@@ -26,7 +26,7 @@ pub enum QuarantineRefused {
     OwnedByOther(PathBuf),
     /// Unix : ouvre des droits au groupe ou aux autres.
     OpenToOthers(PathBuf),
-    Io(PathBuf, String),
+    Io(PathBuf, Detail),
 }
 
 /// Chemin de la quarantaine s'il est sûr : sous le dossier personnel (sans

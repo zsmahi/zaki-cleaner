@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::{RuleId, TargetIdentity};
+use crate::{Detail, RuleId, TargetIdentity};
 
 /// Version du schéma du journal, écrite dans l'en-tête.
 pub const JOURNAL_SCHEMA: u32 = 1;
@@ -49,7 +49,7 @@ pub struct Planned {
 }
 
 /// Pourquoi une action a été ignorée : la cible a changé, ce n'est pas un échec.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum IgnoreReason {
     /// Identité différente, ou plus un fichier ordinaire.
     Changed,
@@ -70,7 +70,7 @@ pub enum Failure {
     Occupied,
     /// Le système de fichiers ne sait pas renommer sans écraser.
     Unsupported,
-    Io(String),
+    Io(Detail),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

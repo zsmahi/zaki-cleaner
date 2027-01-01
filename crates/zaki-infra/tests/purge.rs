@@ -330,7 +330,7 @@ fn purge_one(bench: &Bench, shown: &Shown) -> Result<(), Outcome> {
     let before = untouched();
     let files = bench.locked.verified_files("1").unwrap();
     let result = ElementToDestroy::open(&files, shown).and_then(|element| {
-        destroy(element).map_err(|error| Outcome::Failed(Failure::Io(error.to_string())))
+        destroy(element).map_err(|error| Outcome::Failed(Failure::Io(error.into())))
     });
     assert_eq!(untouched(), before);
     result
@@ -461,7 +461,9 @@ fn files_on_other_volume_is_refused() {
     bench.locked = bench.locked.with_volume(volume ^ 1);
     let result = purge(&bench.locked, std::slice::from_ref(&shown));
     assert!(
-        result.as_ref().is_err_and(|e| e.contains("autre volume")),
+        result
+            .as_ref()
+            .is_err_and(|e| e.contains("FolderOnOtherVolume")),
         "{result:?}"
     );
     assert_eq!(snapshot(&bench.quarantine().join("1")), before);

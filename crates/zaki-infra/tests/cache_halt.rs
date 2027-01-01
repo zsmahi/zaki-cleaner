@@ -136,7 +136,10 @@ impl LockedQuarantine for CutLocked {
     fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
         self.0.contents(name)
     }
-    fn open(&self, name: &str) -> Result<Execution<CutJournal, FsQuarantineStore>, String> {
+    fn open(
+        &self,
+        name: &str,
+    ) -> Result<Execution<CutJournal, FsQuarantineStore>, zaki_domain::Detail> {
         self.0.open(name).map(|execution| self.wrap(execution))
     }
     fn create(&self) -> io::Result<Execution<CutJournal, FsQuarantineStore>> {

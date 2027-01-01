@@ -9,15 +9,15 @@ use serde::Serialize;
 
 use crate::summary::{LISTED, LOST, files};
 pub use zaki_application::text::{
-    browser_reason, cache_left, disk_space, display_path, failure, format_size, hidden,
-    ignore_reason, issue_label, plain_path, unavailable, visible,
+    browser_reason, cache_left, detail, disk_space, display_path, failure, format_size, hidden,
+    ignore_reason, issue_label, plain_path, profile_list, unavailable, visible,
 };
 use zaki_application::{
     BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Lang, Quarantine, ReconcileError,
-    Reconciled, RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
+    Reconciled, RuleError, RuleProblem, ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
 use zaki_domain::{
-    EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
+    Detail, EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
 };
 
 /// Exemples affichés au plus par type de problème.
@@ -73,6 +73,7 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
 pub fn rule_error(error: &RuleError) -> String {
     let reason = match error {
         RuleError::Syntax(detail) => format!("fichier TOML illisible. Détail : {detail}"),
+        RuleError::Refused(problem) => rule_problem(*problem).into(),
         RuleError::UnsupportedSchema(version) => {
             format!("version de schéma {version} non prise en charge (attendues : 1, 2 et 3).")
         }
@@ -83,6 +84,22 @@ pub fn rule_error(error: &RuleError) -> String {
         RuleError::MissingUsedBy => "« used_by » manque.".into(),
     };
     format!("Règle invalide : {reason}")
+}
+
+fn rule_problem(problem: RuleProblem) -> &'static str {
+    match problem {
+        RuleProblem::BrowserSchema => {
+            "le schéma 3 et une racine de navigateur vont toujours ensemble"
+        }
+        RuleProblem::AgeInSchema3 => "« min_age_days » et « used_by » n'existent pas au schéma 3",
+        RuleProblem::WholeCacheNotTrue => "le schéma 3 demande « whole_cache = true »",
+        RuleProblem::SkipIfOpenMissing => "« skip_if_open » manque",
+        RuleProblem::BrowserFields => {
+            "« whole_cache » et « skip_if_open » demandent « schema_version = 3 »"
+        }
+        RuleProblem::MinAgeMissing => "« min_age_days » manque",
+        RuleProblem::UsedByInSchema1 => "« used_by » demande « schema_version = 2 »",
+    }
 }
 
 /// 1 si une racine a été écartée avant tout parcours, sinon 0 (même avec des problèmes).
@@ -112,7 +129,7 @@ struct JsonSkipped<'a> {
     reason: &'static str,
     path: Option<String>,
     variable: Option<&'static str>,
-    detail: Option<&'a str>,
+    detail: Option<String>,
     /// Profils laissés.
     count: Option<usize>,
 }
@@ -176,13 +193,13 @@ pub fn json(report: &ScanReport, rules: &[Rule]) -> serde_json::Result<String> {
                     SkipReason::Absent => ("absent", None, None),
                     SkipReason::Moved { variable } => ("moved", Some(*variable), None),
                     SkipReason::NotAFolder => ("not_a_folder", None, None),
-                    SkipReason::Unreadable(error) => ("unreadable", None, Some(error.as_str())),
+                    SkipReason::Unreadable(error) => ("unreadable", None, Some(raw_detail(error))),
                     SkipReason::Browser(BrowserSkip::BrowserOpen) => ("browser_open", None, None),
                     SkipReason::Browser(BrowserSkip::ProcessesUnreadable) => {
                         ("processes_unreadable", None, None)
                     }
                     SkipReason::Browser(BrowserSkip::ProfileList(why)) => {
-                        ("profile_list", None, Some(why.as_str()))
+                        ("profile_list", None, Some(profile_list(Lang::Fr, why)))
                     }
                     SkipReason::Browser(BrowserSkip::ProfilesElsewhere(n)) => {
                         count = Some(*n);
@@ -253,6 +270,15 @@ fn unix_seconds(time: SystemTime) -> i64 {
     }
 }
 
+/// Pour le JSON, qui échappe à sa façon : un message du système y reste à l'identique.
+fn raw_detail(problem: &Detail) -> String {
+    match problem {
+        Detail::Zaki(_) => detail(Lang::Fr, problem),
+        Detail::System { message, code } => Detail::joined(message, *code),
+        Detail::Noted(text) => text.clone(),
+    }
+}
+
 fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
     match kind {
         IssueKind::PermissionDenied => ("permission_denied", None),
@@ -266,7 +292,7 @@ fn issue_id(kind: &IssueKind) -> (&'static str, Option<String>) {
         IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => ("future_timestamp", None),
         IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => ("protected_target", None),
         IssueKind::Skipped(_) => ("rule_skipped", None),
-        IssueKind::Other(message) => ("other", Some(message.clone())),
+        IssueKind::Other(message) => ("other", Some(raw_detail(message))),
     }
 }
 
@@ -330,7 +356,7 @@ pub fn skipped_lines<'a>(
                 format!("lien, jonction ou fichier à la place d'un dossier : {path}")
             }
             SkipReason::Unreadable(error) => {
-                format!("dossier illisible ({}) : {path}", visible(error))
+                format!("dossier illisible ({}) : {path}", detail(Lang::Fr, error))
             }
             SkipReason::Browser(reason) if path.is_empty() => browser_reason(Lang::Fr, reason),
             SkipReason::Browser(reason) => format!("{} : {path}", browser_reason(Lang::Fr, reason)),
@@ -474,8 +500,8 @@ pub fn still_there(reason: &Failure, in_quarantine: &Path, quarantine: &impl Qua
     format!("ÉCHEC, {} {place}", failure(Lang::Fr, reason))
 }
 
-pub fn stopped_line(stopped: &str) -> String {
-    let stopped = visible(stopped);
+pub fn stopped_line(stopped: &Detail) -> String {
+    let stopped = detail(Lang::Fr, stopped);
     format!("ARRÊT : {stopped}. La suite n'a pas été traitée.\n")
 }
 
@@ -494,7 +520,7 @@ pub fn refusal(refused: &ExecutionRefused) -> String {
         ExecutionRefused::Unavailable(error) => unavailable(Lang::Fr, error),
         ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
         ExecutionRefused::Unreadable(reason) => {
-            let reason = visible(reason);
+            let reason = detail(Lang::Fr, reason);
             format!(
                 "Exécution illisible, rien n'est fait : {reason}. Son dossier : zaki quarantine"
             )
@@ -628,12 +654,14 @@ fn reconcile_error(error: &ReconcileError) -> String {
             inconsistent.record + 1
         ),
         ReconcileError::Journal(error) => {
-            format!("journal non écrit : {}", visible(&error.to_string()))
+            format!("journal non écrit : {}", detail(Lang::Fr, &error.into()))
         }
         ReconcileError::Read(error) => {
-            format!("disque illisible : {}", visible(&error.to_string()))
+            format!("disque illisible : {}", detail(Lang::Fr, &error.into()))
         }
-        ReconcileError::Unreadable(reason) => format!("journal illisible : {}", visible(reason)),
+        ReconcileError::Unreadable(reason) => {
+            format!("journal illisible : {}", detail(Lang::Fr, reason))
+        }
     }
 }
 

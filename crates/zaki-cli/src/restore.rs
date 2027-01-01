@@ -12,8 +12,8 @@ use zaki_application::{
 use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
-    browser_reason, cache_left, disk_space, display_path, duration, format_size, reconciled,
-    refusal, say, still_there, stopped_line, substitute, unavailable, visible,
+    browser_reason, cache_left, detail, disk_space, display_path, duration, format_size,
+    reconciled, refusal, say, still_there, stopped_line, substitute, unavailable,
 };
 use crate::summary::{LOST, Line, PROGRESS_EVERY, files, many_lost, progress, report};
 
@@ -93,7 +93,7 @@ fn execution_text(
     let mut text = format!("Exécution {} : {since}, {space}\n", execution.name);
     match &execution.elements {
         Err(reason) => {
-            let (reason, folder) = (visible(reason), display_path(&execution.folder));
+            let (reason, folder) = (detail(Lang::Fr, reason), display_path(&execution.folder));
             let _ = writeln!(text, "  ILLISIBLE, {reason}. Son dossier : {folder}");
         }
         Ok(elements) => {
@@ -258,7 +258,7 @@ fn cause(reason: &SkipReason) -> (String, &'static str) {
             "Rien n'est restauré à travers : remettez un vrai dossier, puis relancez la commande.",
         ),
         SkipReason::Unreadable(error) => (
-            format!("illisible, {}", visible(error)),
+            format!("illisible, {}", detail(Lang::Fr, error)),
             "Quand il sera lisible, relancez la commande.",
         ),
         SkipReason::Browser(reason) => (
@@ -385,8 +385,10 @@ mod tests {
         assert!(moved.contains("retirez cette variable"));
         let link = said(SkipReason::NotAFolder);
         assert!(link.starts_with("un lien, une jonction ou un fichier a pris sa place | "));
-        let unreadable = said(SkipReason::Unreadable("refusé\n".into()));
-        assert!(unreadable.starts_with("illisible, refusé\\u{a} | "));
+        let unreadable = said(SkipReason::Unreadable(zaki_domain::Detail::Noted(
+            "refusé\n".into(),
+        )));
+        assert!(unreadable.starts_with("illisible, noté au journal : refusé\\u{a} | "));
     }
 
     /// Dit toujours la même chose de ce qui est en quarantaine.

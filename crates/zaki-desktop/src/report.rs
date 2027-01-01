@@ -3,12 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zaki_application::text::{browser_reason, cache_left, display_path, visible};
+use zaki_application::text::{self, browser_reason, cache_left, detail, display_path};
 use zaki_application::{
     BrowserSkip, CacheLeft, EntryKind, ItemResult, Lang, NotPurgeable, PurgeResult, RestoreResult,
     SkipReason,
 };
-use zaki_domain::{ElementStatus, Failure, IgnoreReason, RuleId};
+use zaki_domain::{Detail, ElementStatus, Failure, IgnoreReason, RuleId};
 
 use crate::files::{DETAILS, Shown, screen_files};
 use crate::words::words;
@@ -89,7 +89,7 @@ impl Report {
         done: usize,
         size: Option<String>,
         mut others: Vec<Noted>,
-        stopped: Option<&str>,
+        stopped: Option<&Detail>,
         alerts: Vec<String>,
     ) -> Self {
         others.sort_by_key(|other| !other.problem);
@@ -108,7 +108,7 @@ impl Report {
             "problem": problem,
             "stopped": stopped.map(|reason| {
                 // Les fichiers pas traités, s'il y en a, sont dits dans les raisons.
-                format!("Tout s'est arrêté : {}.", visible(reason))
+                format!("Tout s'est arrêté : {}.", detail(Lang::Fr, reason))
             }),
             "reasons": reasons(&others),
             "others": others.len(),
@@ -246,7 +246,9 @@ pub fn put_back(
                 SkipReason::Absent => "n'existe plus".to_owned(),
                 SkipReason::Moved { variable } => format!("a été changé par {variable}"),
                 SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
-                SkipReason::Unreadable(error) => format!("est illisible ({})", visible(error)),
+                SkipReason::Unreadable(error) => {
+                    format!("est illisible ({})", detail(Lang::Fr, error))
+                }
                 SkipReason::Browser(reason) => {
                     format!("est laissé tel quel ({})", browser_reason(Lang::Fr, reason))
                 }
@@ -339,9 +341,10 @@ pub fn not_deletable(reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note
             "Ce n'est pas le fichier mis de côté : laissé tel quel ({place})."
         )),
         NotPurgeable::Substitute => Note::same(substitute(in_quarantine)),
-        NotPurgeable::Unreadable(error) => {
-            Note::same(format!("Illisible ({}) : laissé tel quel.", visible(error)))
-        }
+        NotPurgeable::Unreadable(error) => Note::same(format!(
+            "Illisible ({}) : laissé tel quel.",
+            detail(Lang::Fr, error)
+        )),
         NotPurgeable::Missing | NotPurgeable::NotInQuarantine(ElementStatus::Missing) => missing(),
         NotPurgeable::SubstituteRemoved
         | NotPurgeable::AlreadyPurged
@@ -384,7 +387,10 @@ fn cause(failure: &Failure) -> Note {
             "Ce disque ne permet pas de le déplacer sans risque.",
             "Ce disque ne permet pas de les déplacer sans risque.",
         ),
-        Failure::Io(detail) => Note::same(format!("Erreur du disque ({}).", visible(detail))),
+        Failure::Io(detail) => Note::same(format!(
+            "Erreur du disque ({}).",
+            text::detail(Lang::Fr, detail)
+        )),
     }
 }
 
@@ -401,11 +407,15 @@ mod tests {
             many: "mis de côté",
             incomplete: "Mise de côté incomplète",
         };
-        let report = Report::new(&verb, 3, None, Vec::new(), Some("disque plein"), Vec::new());
+        let stopped = Detail::Zaki(zaki_domain::Cause::JournalBroken);
+        let report = Report::new(&verb, 3, None, Vec::new(), Some(&stopped), Vec::new());
         assert_eq!(report.view["title"], "Mise de côté incomplète");
         assert_eq!(report.view["problem"], true);
         assert_eq!(report.view["done"], "3\u{a0}fichiers mis de côté");
-        assert_eq!(report.view["stopped"], "Tout s'est arrêté : disque plein.");
+        assert_eq!(
+            report.view["stopped"],
+            "Tout s'est arrêté : journal en échec : plus aucun ajout."
+        );
     }
 
     /// Introuvable au journal ou sur le disque : la boîte de suppression le dit.

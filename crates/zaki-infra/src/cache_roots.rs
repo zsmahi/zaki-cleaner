@@ -14,7 +14,9 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use zaki_application::{BrowserSkip, CacheFolder, IssueKind, ScanIssue, SkipReason};
+use zaki_application::{
+    BrowserSkip, CacheFolder, IssueKind, ProfileListProblem, ScanIssue, SkipReason,
+};
 use zaki_domain::{ProfileName, RootVar, is_within};
 
 use crate::env::canonical_ancestor;
@@ -170,7 +172,7 @@ impl CacheRoots {
                 None => alone(absent, SkipReason::Absent),
                 Some(_) => alone(
                     absent,
-                    SkipReason::Browser(BrowserSkip::ProfileList("absente".into())),
+                    SkipReason::Browser(BrowserSkip::ProfileList(ProfileListProblem::Absent)),
                 ),
             };
         };
@@ -193,7 +195,7 @@ impl CacheRoots {
             match profiles::unlisted(location, place.caches, &listed.names) {
                 Ok(found) => unlisted.extend(found),
                 Err(error) => {
-                    let reason = SkipReason::Unreadable(error.to_string());
+                    let reason = SkipReason::Unreadable(error.into());
                     roots.push(Err(skipped(Some(location.clone()), reason)));
                 }
             }
@@ -422,7 +424,7 @@ fn expected(base: &Path, folders: &[&str]) -> io::Result<PathBuf> {
 /// Forme réelle de `base` suivi de `folders`, si chacun est un vrai dossier.
 fn fixed_folder(base: &Path, folders: &[&str]) -> Result<PathBuf, (PathBuf, SkipReason)> {
     let unreadable =
-        |path: &Path, error: io::Error| (path.into(), SkipReason::Unreadable(error.to_string()));
+        |path: &Path, error: io::Error| (path.into(), SkipReason::Unreadable(error.into()));
     let expected = expected(base, folders).map_err(|error| unreadable(base, error))?;
     let mut path = canonical_ancestor(base).map_err(|error| unreadable(base, error))?;
     for folder in folders {
@@ -445,7 +447,7 @@ fn real_folder(path: PathBuf, expected: &Path) -> Result<PathBuf, (PathBuf, Skip
     match fs::canonicalize(&path) {
         Ok(real) if same_path(&real, expected) => Ok(real),
         Ok(_) => Err((path, SkipReason::NotAFolder)),
-        Err(error) => Err((path, SkipReason::Unreadable(error.to_string()))),
+        Err(error) => Err((path, SkipReason::Unreadable(error.into()))),
     }
 }
 

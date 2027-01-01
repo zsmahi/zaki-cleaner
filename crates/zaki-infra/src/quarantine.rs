@@ -9,6 +9,8 @@ use zaki_application::{
     EntryKind, Execution, FoundEntry, LockedQuarantine, Quarantine, QuarantineUnavailable,
 };
 
+use zaki_domain::{Cause, Detail};
+
 use crate::destroy::VerifiedFiles;
 use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
 use crate::store::{DirId, FsQuarantineStore, dir_id, prepare_store, volume_at};
@@ -33,7 +35,7 @@ impl Quarantine for FsQuarantine {
         let existing = dir
             .ancestors()
             .find(|ancestor| fs::symlink_metadata(ancestor).is_ok())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "aucun ancêtre existant"))?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, Cause::NoAncestor))?;
         volume_at(existing)
     }
 
@@ -41,11 +43,11 @@ impl Quarantine for FsQuarantine {
         prepare_store(dir).map_err(QuarantineUnavailable::Refused)?;
         let lock = QuarantineLock::acquire(dir).map_err(|error| match error {
             LockError::Locked => QuarantineUnavailable::Locked,
-            LockError::Io(error) => QuarantineUnavailable::Io(error.to_string()),
+            LockError::Io(error) => QuarantineUnavailable::Io(error.into()),
         })?;
         let id = sys::open_directory(dir)
             .and_then(|dir| dir_id(&dir))
-            .map_err(|error| QuarantineUnavailable::Io(error.to_string()))?;
+            .map_err(|error| QuarantineUnavailable::Io(error.into()))?;
         Ok(LockedFsQuarantine {
             dir: dir.into(),
             id,
@@ -66,8 +68,7 @@ impl LockedFsQuarantine {
     /// Ouvre et vérifie les dossiers de l'exécution `name`, un niveau à la fois.
     #[doc(hidden)]
     pub fn verified_files(&self, name: &str) -> io::Result<VerifiedFiles> {
-        execution_number(name)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "exécution inconnue"))?;
+        execution_number(name).ok_or_else(|| Cause::UnknownExecution(name.into()))?;
         VerifiedFiles::open(&self.dir, name, self.id)
     }
 
@@ -129,9 +130,10 @@ impl LockedQuarantine for LockedFsQuarantine {
         Ok(found)
     }
 
-    fn open(&self, name: &str) -> Result<Execution<JournalFile, FsQuarantineStore>, String> {
-        execution_number(name).ok_or_else(|| format!("exécution inconnue : {name}"))?;
-        let refused = |error: io::Error| format!("dossier des fichiers illisible : {error}");
+    fn open(&self, name: &str) -> Result<Execution<JournalFile, FsQuarantineStore>, Detail> {
+        execution_number(name).ok_or_else(|| Cause::UnknownExecution(name.into()))?;
+        let refused =
+            |error: io::Error| Detail::from(Cause::FilesUnreadable(Box::new(error.into())));
         // Dossiers d'abord, vérifiés de nouveau une fois le journal ouvert par son
         // chemin : le journal est bien celui de ces fichiers.
         let files = self.verified_files(name).map_err(refused)?;
@@ -156,10 +158,7 @@ impl LockedQuarantine for LockedFsQuarantine {
                 last = last.max(number);
             }
         }
-        let name = last
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("plus aucun numéro d'exécution libre"))?
-            .to_string();
+        let name = last.checked_add(1).ok_or(Cause::NoFreeNumber)?.to_string();
         let journal = JournalFile::create(&self.dir.join(&name))?;
         let store = FsQuarantineStore::new(self.verified_files(&name)?)?;
         Ok(Execution {
@@ -230,14 +229,12 @@ fn execution_number(name: &str) -> Option<u64> {
     canonical.then(|| name.parse().ok()).flatten()
 }
 
-fn unreadable(error: &Unreadable) -> String {
+fn unreadable(error: &Unreadable) -> Cause {
     match error {
-        Unreadable::Io(error) => format!("journal illisible : {error}"),
-        Unreadable::Line(line) => format!("journal invalide à la ligne {line}"),
-        Unreadable::Unknown(line) => {
-            format!("journal d'une version plus récente (ligne {line} inconnue)")
-        }
-        Unreadable::NotRegular => "journal : pas un fichier ordinaire".into(),
+        Unreadable::Io(error) => Cause::JournalUnreadable(Box::new(error.into())),
+        Unreadable::Line(line) => Cause::JournalInvalid(*line),
+        Unreadable::Unknown(line) => Cause::JournalNewer(*line),
+        Unreadable::NotRegular => Cause::JournalNotAFile,
     }
 }
 

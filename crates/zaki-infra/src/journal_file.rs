@@ -15,8 +15,10 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use zaki_application::{Lang, text};
 use zaki_domain::{
-    Failure, Header, IgnoreReason, PURGE_SCHEMA, Planned, Record, RuleId, TargetIdentity,
+    Cause, Detail, Failure, Header, IgnoreReason, PURGE_SCHEMA, Planned, Record, RuleId,
+    TargetIdentity,
 };
 
 use crate::crc32::crc32;
@@ -122,7 +124,7 @@ impl JournalFile {
     /// Après un échec, tout ajout est refusé.
     pub fn append(&mut self, record: &Record) -> io::Result<()> {
         if self.broken {
-            return Err(io::Error::other("journal en échec : plus aucun ajout"));
+            return Err(Cause::JournalBroken.into());
         }
         let line = encode_line(record);
         let written = self.write_line(&line);
@@ -138,7 +140,7 @@ impl JournalFile {
 
     fn write_line(&mut self, line: &str) -> io::Result<()> {
         if self.file.metadata()?.len() != self.disk_len {
-            return Err(io::Error::other("journal modifié par un autre programme"));
+            return Err(Cause::JournalTouched.into());
         }
         if self.disk_len != self.valid_len {
             self.file.set_len(self.valid_len)?; // zaki: destruction autorisée (troncature du journal)
@@ -155,16 +157,15 @@ impl zaki_application::Journal for JournalFile {
     }
 
     fn still_on_disk(&self) -> io::Result<()> {
-        let lost = |reason: &str| io::Error::other(format!("journal {reason} pendant la purge"));
         let named = open_for_check(&self.path).map_err(|error| match error {
-            Unreadable::Io(error) => lost(&format!("devenu illisible ({error})")),
-            _ => lost("remplacé"),
+            Unreadable::Io(error) => Cause::JournalLost(Box::new(error.into())),
+            _ => Cause::JournalReplaced,
         })?;
         if dir_id(&named)? != dir_id(&self.file)? {
-            return Err(lost("remplacé"));
+            return Err(Cause::JournalReplaced.into());
         }
         if self.file.metadata()?.len() != self.disk_len {
-            return Err(lost("modifié"));
+            return Err(Cause::JournalModified.into());
         }
         Ok(())
     }
@@ -441,7 +442,7 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
     let item = || number(fields.get(1)?);
     let record = match (fields[0], fields.len()) {
         ("H", 5) => Record::Header(Header {
-            execution: text(fields[1])?,
+            execution: utf8(fields[1])?,
             scanned_at: parse_time(fields[2])?,
             approved_at: parse_time(fields[3])?,
             schema: u32::try_from(number(fields[4])?).ok()?,
@@ -450,7 +451,7 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
             item: item()?,
             origin: path(fields[2])?,
             identity: parse_identity(&fields[3..7])?,
-            rule_id: RuleId(text(fields[7])?),
+            rule_id: RuleId(utf8(fields[7])?),
             rule_version: u32::try_from(number(fields[8])?).ok()?,
         }),
         ("D", 2) => Record::Done { item: item()? },
@@ -575,18 +576,18 @@ fn parse_ignore(code: &str) -> Option<IgnoreReason> {
 
 fn failure(reason: &Failure) -> [String; 2] {
     let (code, message) = match reason {
-        Failure::Locked => ("locked", ""),
-        Failure::PermissionDenied => ("denied", ""),
-        Failure::OtherVolume => ("volume", ""),
-        Failure::Occupied => ("occupied", ""),
-        Failure::Unsupported => ("unsupported", ""),
-        Failure::Io(message) => ("io", message.as_str()),
+        Failure::Locked => ("locked", String::new()),
+        Failure::PermissionDenied => ("denied", String::new()),
+        Failure::OtherVolume => ("volume", String::new()),
+        Failure::Occupied => ("occupied", String::new()),
+        Failure::Unsupported => ("unsupported", String::new()),
+        Failure::Io(detail) => ("io", noted(detail)),
     };
-    [code.into(), hex_text(message)]
+    [code.into(), hex_text(&message)]
 }
 
 fn parse_failure(code: &str, message: &str) -> Option<Failure> {
-    let message = text(message)?;
+    let message = utf8(message)?;
     let simple = |failure| message.is_empty().then_some(failure);
     match code {
         "locked" => simple(Failure::Locked),
@@ -594,16 +595,76 @@ fn parse_failure(code: &str, message: &str) -> Option<Failure> {
         "volume" => simple(Failure::OtherVolume),
         "occupied" => simple(Failure::Occupied),
         "unsupported" => simple(Failure::Unsupported),
-        "io" => Some(Failure::Io(message)),
+        "io" => Some(Failure::Io(parse_noted(message))),
         _ => None,
     }
+}
+
+/// Le texte d'un problème au journal : toujours en français, comme depuis la v0.2. Le changer
+/// changerait le format.
+fn noted(detail: &Detail) -> String {
+    match detail {
+        // Sa raison y est en anglais depuis la v0.2.
+        Detail::Zaki(Cause::RenameRefused(reason)) => {
+            format!("renommage impossible ({reason:?})")
+        }
+        Detail::Zaki(cause) => text::cause(Lang::Fr, cause),
+        Detail::System { message, code } => Detail::joined(message, *code),
+        Detail::Noted(text) => text.clone(),
+    }
+}
+
+/// Reconnaît ce que `noted` écrit, et ce qu'écrivaient les versions d'avant : il peut alors être
+/// traduit. Tout autre texte est gardé.
+fn parse_noted(message: String) -> Detail {
+    let reasons = [
+        IgnoreReason::Changed,
+        IgnoreReason::Vanished,
+        IgnoreReason::Protected,
+        IgnoreReason::NoLongerSelected,
+    ];
+    let mut known = vec![
+        Cause::DateOutOfRange,
+        Cause::FutureDate,
+        Cause::NoImmediateDeletion,
+        Cause::OutsideRoot,
+        Cause::RealPathOutsideRoot,
+        Cause::RealPathChanged,
+        Cause::FolderReplaced,
+        Cause::NotFound,
+        Cause::NotAFileInQuarantine,
+        Cause::AbsentFromQuarantine,
+        Cause::MissingFromQuarantine,
+        Cause::ReplacedInQuarantine,
+    ];
+    known.extend(reasons.map(Cause::RenameRefused));
+    if let Some(cause) = known
+        .into_iter()
+        .find(|cause| noted(&cause.clone().into()) == message)
+    {
+        return cause.into();
+    }
+    for folder in [
+        Cause::FolderOnOtherVolume,
+        Cause::FolderMoved,
+        Cause::FolderNotLocked,
+        Cause::FolderOfOther,
+    ] {
+        // Le chemin est au début ou à la fin : ce qui l'entoure est lu sur un chemin vide.
+        let around = text::cause(Lang::Fr, &folder(PathBuf::new()));
+        let path = (message.strip_suffix(&around)).or_else(|| message.strip_prefix(&around));
+        if let Some(path) = path {
+            return folder(path.into()).into();
+        }
+    }
+    Detail::split(&message).unwrap_or(Detail::Noted(message))
 }
 
 fn hex_text(text: &str) -> String {
     hex_bytes(text.as_bytes())
 }
 
-fn text(field: &str) -> Option<String> {
+fn utf8(field: &str) -> Option<String> {
     String::from_utf8(unhex_bytes(field)?).ok()
 }
 
@@ -713,7 +774,7 @@ mod tests {
             },
             Record::Failed {
                 item: 5,
-                reason: Failure::Io("disque plein\tou presque\n".into()),
+                reason: Failure::Io(Detail::Noted("disque plein\tou presque\n".into())),
             },
             Record::NotExecuted { item: 6 },
             Record::Missing { item: 7 },
@@ -747,6 +808,73 @@ mod tests {
         ]
     }
 
+    /// Chaque problème qui peut entrer au journal, et le texte exact que la v0.4.2 y écrivait.
+    /// Ce texte fait partie du format : il ne change jamais, même si l'écran change.
+    fn noted_causes() -> Vec<(Cause, &'static str)> {
+        let folder = || PathBuf::from("/q/1");
+        vec![
+            (Cause::DateOutOfRange, "date hors limites"),
+            (Cause::FutureDate, "date de modification dans le futur"),
+            (
+                Cause::NoImmediateDeletion,
+                "suppression immédiate non prise en charge par ce système de fichiers",
+            ),
+            (Cause::OutsideRoot, "hors de la racine acceptée"),
+            (Cause::RealPathOutsideRoot, "chemin réel hors de la racine"),
+            (Cause::RealPathChanged, "le chemin réel du dossier a changé"),
+            (
+                Cause::FolderReplaced,
+                "un lien ou un fichier à la place d'un dossier",
+            ),
+            (Cause::NotFound, "introuvable"),
+            (
+                Cause::RenameRefused(IgnoreReason::Changed),
+                "renommage impossible (Changed)",
+            ),
+            (
+                Cause::NotAFileInQuarantine,
+                "pas un fichier ordinaire en quarantaine",
+            ),
+            (Cause::AbsentFromQuarantine, "absent de la quarantaine"),
+            (Cause::MissingFromQuarantine, "introuvable en quarantaine"),
+            (
+                Cause::ReplacedInQuarantine,
+                "un dossier ou un lien a pris sa place en quarantaine",
+            ),
+            (
+                Cause::FolderOnOtherVolume(folder()),
+                "/q/1 est sur un autre volume",
+            ),
+            (
+                Cause::FolderMoved(folder()),
+                "/q/1 a été déplacé ou remplacé",
+            ),
+            (
+                Cause::FolderNotLocked(folder()),
+                "/q/1 n'est plus le dossier verrouillé",
+            ),
+            (
+                Cause::FolderOfOther(folder()),
+                "dossier d'un autre utilisateur : /q/1",
+            ),
+        ]
+    }
+
+    #[test]
+    fn noted_texts_never_change() {
+        for (cause, text) in noted_causes() {
+            assert_eq!(noted(&cause.clone().into()), text);
+            assert_eq!(parse_noted(text.into()), cause.into());
+        }
+        // Une erreur du système : le message et le numéro, comme les écrit Rust.
+        let error = io::Error::from_raw_os_error(5);
+        assert_eq!(noted(&Detail::from(&error)), error.to_string());
+        assert_eq!(parse_noted(error.to_string()), Detail::from(&error));
+        // Un texte inconnu n'est ni perdu ni deviné.
+        let unknown = Detail::Noted("disque plein".into());
+        assert_eq!(parse_noted("disque plein".into()), unknown);
+    }
+
     #[test]
     fn every_reason_round_trips() {
         let reasons = [
@@ -761,7 +889,8 @@ mod tests {
             Failure::OtherVolume,
             Failure::Occupied,
             Failure::Unsupported,
-            Failure::Io(String::new()),
+            Failure::Io(Detail::Noted(String::new())),
+            Failure::Io(Cause::FolderMoved("/q".into()).into()),
         ];
         let records = reasons
             .into_iter()

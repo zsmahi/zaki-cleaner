@@ -2,13 +2,13 @@
 
 use std::path::Path;
 
-use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
+use zaki_domain::{Cause, Detail, EvaluationIssue, Failure, IgnoreReason};
 
 use crate::browser::CacheLeft;
 use crate::lang::Lang;
 use crate::ports::QuarantineUnavailable;
 use crate::quarantine::QuarantineRefused;
-use crate::scan::{BrowserSkip, IssueKind, SkipReason};
+use crate::scan::{BrowserSkip, IssueKind, ProfileListProblem, SkipReason};
 use crate::tr;
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
@@ -116,7 +116,7 @@ pub fn failure(lang: Lang, failure: &Failure) -> String {
             lang,
             "erreur d'entrée-sortie : {}",
             "input/output error: {}",
-            visible(detail)
+            self::detail(lang, detail)
         ),
     }
 }
@@ -134,6 +134,250 @@ pub fn ignore_reason(lang: Lang, reason: IgnoreReason) -> String {
             lang,
             "la règle ne le retient plus",
             "the rule no longer selects it"
+        ),
+    }
+}
+
+/// Ce qui ne va pas. Un message du système est annoncé comme tel, dans la langue du système.
+pub fn detail(lang: Lang, detail: &Detail) -> String {
+    match detail {
+        Detail::Zaki(cause) => self::cause(lang, cause),
+        Detail::System { message, code } => {
+            let message = visible(message.trim_end().trim_end_matches('.'));
+            let number = code.map(|code| format!(" {code}")).unwrap_or_default();
+            if cfg!(windows) {
+                tr!(
+                    lang,
+                    "message de Windows{number} : {message}",
+                    "Windows message{number}: {message}"
+                )
+            } else {
+                tr!(
+                    lang,
+                    "message du système{number} : {message}",
+                    "system message{number}: {message}"
+                )
+            }
+        }
+        Detail::Noted(text) => tr!(
+            lang,
+            "noté au journal : {}",
+            "as noted in the journal: {}",
+            visible(text)
+        ),
+    }
+}
+
+/// Le français de ce texte est aussi ce que le journal garde : le changer changerait son
+/// format (test `noted_texts_never_change`).
+pub fn cause(lang: Lang, cause: &Cause) -> String {
+    let path = |path: &Path| visible(&path.display().to_string());
+    match cause {
+        Cause::FolderOnOtherVolume(folder) => tr!(
+            lang,
+            "{} est sur un autre volume",
+            "{} is on another volume",
+            path(folder)
+        ),
+        Cause::FolderMoved(folder) => tr!(
+            lang,
+            "{} a été déplacé ou remplacé",
+            "{} has been moved or replaced",
+            path(folder)
+        ),
+        Cause::FolderNotLocked(folder) => tr!(
+            lang,
+            "{} n'est plus le dossier verrouillé",
+            "{} is no longer the locked folder",
+            path(folder)
+        ),
+        Cause::FolderOfOther(folder) => tr!(
+            lang,
+            "dossier d'un autre utilisateur : {}",
+            "folder of another user: {}",
+            path(folder)
+        ),
+        Cause::NotAFolder(folder) => tr!(
+            lang,
+            "pas un dossier ordinaire : {}",
+            "not an ordinary folder: {}",
+            path(folder)
+        ),
+        Cause::NotAFile(file) => tr!(
+            lang,
+            "pas un fichier ordinaire : {}",
+            "not an ordinary file: {}",
+            path(file)
+        ),
+        Cause::DanglingLink(link) => {
+            tr!(lang, "lien pendant : {}", "link to nothing: {}", path(link))
+        }
+        Cause::NoAncestor => tr!(lang, "aucun ancêtre existant", "no existing folder above"),
+        Cause::NoTempFolder => tr!(
+            lang,
+            "dossier temporaire inconnu du système",
+            "temporary folder unknown to the system"
+        ),
+        Cause::DateOutOfRange => tr!(lang, "date hors limites", "date out of range"),
+        Cause::FutureDate => tr!(
+            lang,
+            "date de modification dans le futur",
+            "modified date in the future"
+        ),
+        Cause::ChangedDuringScan => {
+            tr!(lang, "changé pendant l'analyse", "changed during the scan")
+        }
+        Cause::LinksUnknown => tr!(
+            lang,
+            "nombre de liens physiques inconnu",
+            "number of hard links unknown"
+        ),
+        Cause::InvalidName(name) => tr!(
+            lang,
+            "nom invalide pour un renommage : {}",
+            "invalid name for a rename: {}",
+            visible(name)
+        ),
+        Cause::NameTooLong => tr!(lang, "nom trop long", "name too long"),
+        Cause::NoSafeRename => self::failure(lang, &Failure::Unsupported),
+        Cause::RenameRefused(reason) => tr!(
+            lang,
+            "renommage impossible ({})",
+            "cannot rename ({})",
+            ignore_reason(lang, *reason)
+        ),
+        Cause::UnexpectedStatus(status) => tr!(
+            lang,
+            "NTSTATUS inattendu : {status:#x}",
+            "unexpected NTSTATUS: {status:#x}"
+        ),
+        Cause::NoImmediateDeletion => tr!(
+            lang,
+            "suppression immédiate non prise en charge par ce système de fichiers",
+            "immediate deletion is not supported by this file system"
+        ),
+        Cause::JournalBroken => tr!(
+            lang,
+            "journal en échec : plus aucun ajout",
+            "journal failed: nothing more is added"
+        ),
+        Cause::JournalTouched => tr!(
+            lang,
+            "journal modifié par un autre programme",
+            "journal changed by another program"
+        ),
+        Cause::JournalLost(error) => tr!(
+            lang,
+            "journal devenu illisible ({}) pendant la purge",
+            "journal became unreadable ({}) during the purge",
+            detail(lang, error)
+        ),
+        Cause::JournalReplaced => tr!(
+            lang,
+            "journal remplacé pendant la purge",
+            "journal replaced during the purge"
+        ),
+        Cause::JournalModified => tr!(
+            lang,
+            "journal modifié pendant la purge",
+            "journal changed during the purge"
+        ),
+        Cause::JournalUnreadable(error) => tr!(
+            lang,
+            "journal illisible : {}",
+            "journal unreadable: {}",
+            detail(lang, error)
+        ),
+        Cause::JournalInvalid(line) => tr!(
+            lang,
+            "journal invalide à la ligne {line}",
+            "journal invalid at line {line}"
+        ),
+        Cause::JournalNewer(line) => tr!(
+            lang,
+            "journal d'une version plus récente (ligne {line} inconnue)",
+            "journal from a newer version (line {line} unknown)"
+        ),
+        Cause::JournalNotAFile => tr!(
+            lang,
+            "journal : pas un fichier ordinaire",
+            "journal: not an ordinary file"
+        ),
+        Cause::JournalInconsistent(record) => tr!(
+            lang,
+            "journal incohérent (enregistrement {record})",
+            "journal inconsistent (record {record})"
+        ),
+        Cause::UnknownExecution(name) => tr!(
+            lang,
+            "exécution inconnue : {}",
+            "unknown run: {}",
+            visible(name)
+        ),
+        Cause::FilesUnreadable(error) => tr!(
+            lang,
+            "dossier des fichiers illisible : {}",
+            "files folder unreadable: {}",
+            detail(lang, error)
+        ),
+        Cause::NoFreeNumber => tr!(
+            lang,
+            "plus aucun numéro d'exécution libre",
+            "no run number left"
+        ),
+        Cause::OutsideRoot => tr!(
+            lang,
+            "hors de la racine acceptée",
+            "outside the accepted root"
+        ),
+        Cause::RealPathOutsideRoot => tr!(
+            lang,
+            "chemin réel hors de la racine",
+            "real path outside the root"
+        ),
+        Cause::RealPathChanged => tr!(
+            lang,
+            "le chemin réel du dossier a changé",
+            "the real path of the folder has changed"
+        ),
+        Cause::FolderReplaced => tr!(
+            lang,
+            "un lien ou un fichier à la place d'un dossier",
+            "a link or a file in place of a folder"
+        ),
+        Cause::NotFound => tr!(lang, "introuvable", "not found"),
+        Cause::NotAFileInQuarantine => tr!(
+            lang,
+            "pas un fichier ordinaire en quarantaine",
+            "not an ordinary file in quarantine"
+        ),
+        Cause::AbsentFromQuarantine => {
+            tr!(lang, "absent de la quarantaine", "missing from quarantine")
+        }
+        Cause::MissingFromQuarantine => tr!(
+            lang,
+            "introuvable en quarantaine",
+            "not found in quarantine"
+        ),
+        Cause::ReplacedInQuarantine => tr!(
+            lang,
+            "un dossier ou un lien a pris sa place en quarantaine",
+            "a folder or a link has taken its place in quarantine"
+        ),
+        Cause::OtherPurgePlan => tr!(
+            lang,
+            "approbation d'un autre plan de purge",
+            "approval of another purge plan"
+        ),
+        Cause::StillVisible => tr!(
+            lang,
+            "encore visible après sa destruction",
+            "still visible after its deletion"
+        ),
+        Cause::GoneAfterFailure => tr!(
+            lang,
+            "destruction en échec, mais plus rien en quarantaine",
+            "deletion failed, but nothing is left in quarantine"
         ),
     }
 }
@@ -255,7 +499,7 @@ pub fn issue_label(lang: Lang, kind: &IssueKind) -> String {
             lang,
             "problème inattendu : {}",
             "unexpected problem: {}",
-            visible(message)
+            detail(lang, message)
         ),
     }
 }
@@ -272,7 +516,7 @@ pub fn unavailable(lang: Lang, error: &QuarantineUnavailable) -> String {
             lang,
             "Quarantaine inaccessible : {}",
             "Quarantine not accessible: {}",
-            visible(detail)
+            self::detail(lang, detail)
         ),
         QuarantineUnavailable::Refused(refused) => quarantine_refused(lang, refused),
     }
@@ -345,7 +589,7 @@ fn quarantine_refused(lang: Lang, refused: &QuarantineRefused) -> String {
                 "Quarantaine refusée ({}) : {}",
                 "Quarantine refused ({}): {}",
                 display_path(path),
-                visible(detail)
+                self::detail(lang, detail)
             );
         }
     };
@@ -397,7 +641,7 @@ pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
             lang,
             "liste des profils {}",
             "profile list {}",
-            visible(why)
+            profile_list(lang, why)
         ),
         BrowserSkip::ProfilesElsewhere(1) => tr!(
             lang,
@@ -427,6 +671,30 @@ pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
     }
 }
 
+/// Ce qui ne va pas dans la liste des profils : la suite de « liste des profils ».
+pub fn profile_list(lang: Lang, problem: &ProfileListProblem) -> String {
+    match problem {
+        ProfileListProblem::Absent => tr!(lang, "absente", "missing"),
+        ProfileListProblem::Unreadable(error) => tr!(
+            lang,
+            "illisible ({})",
+            "unreadable ({})",
+            detail(lang, error)
+        ),
+        ProfileListProblem::Replaced => tr!(
+            lang,
+            "remplacée par un lien ou un dossier",
+            "replaced by a link or a folder"
+        ),
+        ProfileListProblem::TooBig => tr!(lang, "trop grande", "too big"),
+        ProfileListProblem::Empty => tr!(lang, "vide", "empty"),
+        ProfileListProblem::UnknownFormat => {
+            tr!(lang, "de format inconnu", "in an unknown format")
+        }
+        ProfileListProblem::TooLong => tr!(lang, "trop longue", "too long"),
+    }
+}
+
 /// Pourquoi un fichier d'un cache de navigateur est laissé où il est.
 pub fn cache_left(lang: Lang, left: &CacheLeft) -> String {
     match left {
@@ -442,7 +710,7 @@ pub fn cache_left(lang: Lang, left: &CacheLeft) -> String {
             lang,
             "dossier de cache illisible ({})",
             "cache folder unreadable ({})",
-            visible(error)
+            detail(lang, error)
         ),
         // Jamais rendu pour un navigateur : aucune variable ne le déplace.
         CacheLeft::Skipped(SkipReason::Moved { .. }) => {
@@ -562,9 +830,15 @@ mod tests {
     /// Une phrase avec le détail d'un problème, et un nom invisible qui reste échappé.
     #[test]
     fn reasons_keep_their_details_in_both_languages() {
-        let io = Failure::Io("x\n".into());
-        assert_eq!(failure(Fr, &io), "erreur d'entrée-sortie : x\\u{a}");
-        assert_eq!(failure(En, &io), "input/output error: x\\u{a}");
+        let io = Failure::Io(Detail::Noted("x\n".into()));
+        assert_eq!(
+            failure(Fr, &io),
+            "erreur d'entrée-sortie : noté au journal : x\\u{a}"
+        );
+        assert_eq!(
+            failure(En, &io),
+            "input/output error: as noted in the journal: x\\u{a}"
+        );
         let refused = QuarantineUnavailable::Refused(QuarantineRefused::OutsideHome("q".into()));
         assert_eq!(
             unavailable(Fr, &refused),

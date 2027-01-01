@@ -9,6 +9,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use serde_json::Value;
+use zaki_application::ProfileListProblem;
 use zaki_domain::ProfileName;
 
 use crate::cache_roots::is_plain_dir;
@@ -28,16 +29,16 @@ pub(crate) struct Listed {
     pub elsewhere: usize,
 }
 
-/// Les profils listés dans `location`, ou ce qui ne va pas : texte fixe, ou message du système.
-pub(crate) fn listed(location: &Path) -> Result<Listed, String> {
+/// Les profils listés dans `location`, ou ce qui ne va pas.
+pub(crate) fn listed(location: &Path) -> Result<Listed, ProfileListProblem> {
     let path = location.join("Local State");
     let failed = |error: io::Error| match error.kind() {
-        io::ErrorKind::NotFound => "absente".to_owned(),
-        _ => format!("illisible ({error})"),
+        io::ErrorKind::NotFound => ProfileListProblem::Absent,
+        _ => ProfileListProblem::Unreadable(error.into()),
     };
     let metadata = fs::symlink_metadata(&path).map_err(failed)?;
     if !metadata.is_file() || is_link(&metadata) {
-        return Err("remplacée par un lien ou un dossier".into());
+        return Err(ProfileListProblem::Replaced);
     }
     let mut content = Vec::new();
     // Bornée à la lecture : le fichier peut grandir après son contrôle.
@@ -45,18 +46,18 @@ pub(crate) fn listed(location: &Path) -> Result<Listed, String> {
         .and_then(|file| file.take(MAX_SIZE + 1).read_to_end(&mut content))
         .map_err(failed)?;
     if content.len() as u64 > MAX_SIZE {
-        return Err("trop grande".into());
+        return Err(ProfileListProblem::TooBig);
     }
     if content.is_empty() {
-        return Err("vide".into());
+        return Err(ProfileListProblem::Empty);
     }
     // Le message de `serde_json` n'est pas repris : il pourrait citer le contenu.
-    let unknown = || "de format inconnu".to_owned();
+    let unknown = || ProfileListProblem::UnknownFormat;
     let state: Value = serde_json::from_slice(&content).map_err(|_| unknown())?;
     let cache = state.pointer("/profile/info_cache");
     let cache = cache.and_then(Value::as_object).ok_or_else(unknown)?;
     if cache.len() > MAX_PROFILES {
-        return Err("trop longue".into());
+        return Err(ProfileListProblem::TooLong);
     }
     let mut listed = Listed::default();
     for name in cache.keys() {

@@ -509,7 +509,7 @@ fn unreadable_execution_is_listed_as_such() {
     assert_eq!(listing.executions.len(), 1);
     assert_eq!(
         listing.executions[0].elements,
-        Err("journal invalide à la ligne 1".into())
+        Err(zaki_domain::Cause::JournalInvalid(1).into())
     );
     assert!(matches!(
         &listing.reconciled[0].outcome,
@@ -591,7 +591,7 @@ impl zaki_application::LockedQuarantine for PausingLocked {
     fn executions(&self) -> std::io::Result<Vec<String>> {
         self.0.executions()
     }
-    fn open(&self, name: &str) -> Result<PausingExecution, String> {
+    fn open(&self, name: &str) -> Result<PausingExecution, zaki_domain::Detail> {
         self.0.open(name).map(pausing)
     }
     fn create(&self) -> std::io::Result<PausingExecution> {

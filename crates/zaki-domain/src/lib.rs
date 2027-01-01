@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod cache_index;
+mod detail;
 mod evaluate;
 mod finding;
 mod journal;
@@ -16,6 +17,7 @@ mod rule;
 mod test_support;
 
 pub use cache_index::{is_cache_index, lacks_cache_index};
+pub use detail::{Cause, Detail};
 pub use evaluate::{EvaluationIssue, evaluate};
 pub use finding::{Candidate, Finding, TargetIdentity};
 pub use journal::{Failure, Header, IgnoreReason, JOURNAL_SCHEMA, PURGE_SCHEMA, Planned, Record};

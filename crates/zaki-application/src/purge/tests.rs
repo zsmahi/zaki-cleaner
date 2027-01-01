@@ -408,7 +408,9 @@ fn unreadable_or_unreconciled_execution_is_refused() {
     quarantine.executions.borrow_mut().insert("1".into(), None);
     assert_eq!(
         prepare(&&quarantine, None).err(),
-        Some(ExecutionRefused::Unreadable("ligne 3 invalide".into()))
+        Some(ExecutionRefused::Unreadable(
+            Cause::JournalInvalid(3).into()
+        ))
     );
     let env = FakeEnv { now: now() };
     assert_eq!(

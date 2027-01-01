@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use zaki_application::{PurgeResult, RestoreResult, prepare_purge, purge, restore};
-use zaki_domain::{Candidate, ElementStatus, Record, TargetIdentity, element_states};
+use zaki_domain::{
+    Candidate, Detail, ElementStatus, Failure, Record, TargetIdentity, element_states,
+};
 use zaki_infra::{FsQuarantine, JournalFile, identity};
 
 mod support;
@@ -88,6 +90,39 @@ fn v0_2_0_journal_is_read() {
     };
     assert_eq!(identity.file, states[3].planned.identity.file);
     assert_eq!(identity.size, 23);
+}
+
+/// Journal écrit par la v0.4.2, avec chaque texte d'erreur qu'elle y mettait. Il se lit, chaque
+/// texte est reconnu, et la version actuelle écrit les mêmes octets : la v0.4.2 lit donc ce
+/// qu'elle écrit.
+#[test]
+fn v0_4_2_failures_are_read_and_written_alike() {
+    let frozen = include_bytes!("fixtures/v0.4.2/failures.journal");
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("journal"), frozen).unwrap();
+    let content = JournalFile::read(dir.path()).unwrap();
+    assert!(!content.dropped_tail);
+    assert!(content.records.len() > 20, "{}", content.records.len());
+    let mut texts = 0;
+    for record in &content.records {
+        if let Record::Failed {
+            reason: Failure::Io(detail),
+            ..
+        } = record
+        {
+            texts += 1;
+            let unknown = matches!(detail, Detail::Noted(text) if text != "disque plein");
+            assert!(!unknown, "{detail:?}");
+        }
+    }
+    assert!(texts > 15, "{texts}");
+
+    let again = dir.path().join("2");
+    let mut journal = JournalFile::create(&again).unwrap();
+    for record in &content.records {
+        journal.append(record).unwrap();
+    }
+    assert_eq!(fs::read(again.join("journal")).unwrap(), frozen);
 }
 
 /// Le journal figé et deux vrais fichiers en quarantaine, les éléments 0 et 3.

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use zaki_domain::{
-    Candidate, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths, Record,
-    RootVar, Seen, Shown, TargetIdentity,
+    Candidate, Detail, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths,
+    Record, RootVar, Seen, Shown, TargetIdentity,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -240,7 +240,7 @@ pub enum QuarantineUnavailable {
     Refused(QuarantineRefused),
     /// Une autre commande la tient.
     Locked,
-    Io(String),
+    Io(Detail),
 }
 
 /// La quarantaine sur disque. Le cas d'usage valide son dossier avant tout appel.
@@ -268,7 +268,7 @@ pub trait LockedQuarantine {
     /// Exécution existante : journal ouvert en ajout (sa queue invalide sera
     /// tronquée avant tout ajout), ses enregistrements, son dossier des fichiers.
     /// Erreur : l'exécution est illisible.
-    fn open(&self, name: &str) -> Result<Execution<Self::Journal, Self::Store>, String>;
+    fn open(&self, name: &str) -> Result<Execution<Self::Journal, Self::Store>, Detail>;
     /// Nouvelle exécution au nom inédit, journal vide et synchronisé.
     fn create(&self) -> io::Result<Execution<Self::Journal, Self::Store>>;
 }

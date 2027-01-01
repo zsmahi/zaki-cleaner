@@ -5,8 +5,8 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use zaki_domain::{
-    EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate, is_cache_index,
-    lacks_cache_index,
+    Cause, Detail, EvaluationIssue, Finding, InvalidProtectedPath, Rule, RuleId, evaluate,
+    is_cache_index, lacks_cache_index,
 };
 
 use crate::ports::{Environment, FileSystem, Visited};
@@ -23,7 +23,7 @@ pub enum IssueKind {
     Evaluation(EvaluationIssue),
     /// La règle est écartée, les autres continuent : pas une racine refusée.
     Skipped(SkipReason),
-    Other(String),
+    Other(Detail),
 }
 
 /// Pourquoi une règle de cache est écartée.
@@ -37,7 +37,7 @@ pub enum SkipReason {
     },
     /// Un lien, une jonction ou un fichier dans la partie fixe du chemin.
     NotAFolder,
-    Unreadable(String),
+    Unreadable(Detail),
     /// Propre à un navigateur.
     Browser(BrowserSkip),
 }
@@ -49,14 +49,28 @@ pub enum BrowserSkip {
     BrowserOpen,
     /// Liste des processus illisible : le navigateur est peut-être ouvert.
     ProcessesUnreadable,
-    /// Liste des profils d'un navigateur inutilisable : ce qui ne va pas, sans son contenu.
-    ProfileList(String),
+    /// Liste des profils d'un navigateur inutilisable.
+    ProfileList(ProfileListProblem),
     /// Profils que la liste range hors de l'emplacement fixe. Un nombre, jamais un nom.
     ProfilesElsewhere(usize),
     /// Dossiers qui ont un cache sans être dans la liste.
     ProfilesUnlisted(usize),
     /// Un dossier de cache a des fichiers sans index : format inconnu, ou déjà pris en partie.
     IndexMissing,
+}
+
+/// Ce qui ne va pas dans la liste des profils, sans rien citer de son contenu.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProfileListProblem {
+    Absent,
+    Unreadable(Detail),
+    /// Un lien ou un dossier à la place du fichier.
+    Replaced,
+    TooBig,
+    Empty,
+    UnknownFormat,
+    /// Trop de profils.
+    TooLong,
 }
 
 /// Règle écartée, en tout ou pour un seul de ses dossiers ; toujours signalée.
@@ -220,7 +234,7 @@ fn scan_into(
                 report.skipped.push(SkippedRule {
                     rule_id: rule.id.clone(),
                     path: Some(root),
-                    reason: SkipReason::Unreadable("changé pendant l'analyse".into()),
+                    reason: SkipReason::Unreadable(Cause::ChangedDuringScan.into()),
                 });
                 continue;
             }

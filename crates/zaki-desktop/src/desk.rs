@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use zaki_application::text::{
-    Tally, browser_reason, display_path, issue_label, screen_size, unavailable, visible,
+    Tally, browser_reason, detail, display_path, issue_label, screen_size, unavailable,
 };
 use zaki_application::{
     BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Lang, Progress,
@@ -176,7 +176,7 @@ where
             moved.count,
             Some(size_text(moved.space, moved.at_least)),
             others,
-            done.report.stopped.as_deref(),
+            done.report.stopped.as_ref(),
             self.alerts(&done.reconciled),
         ))
     }
@@ -214,7 +214,7 @@ where
             count,
             None,
             others,
-            done.stopped.as_deref(),
+            done.stopped.as_ref(),
             self.alerts(&done.reconciled),
         ))
     }
@@ -500,7 +500,7 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
             "Un de ses dossiers est un lien ou un fichier : laissé tel quel.".to_owned()
         }
         SkipReason::Unreadable(error) if rule.root.is_browser() => {
-            let error = visible(error);
+            let error = detail(Lang::Fr, error);
             format!("Un de ses dossiers est illisible, laissé tel quel : {error}.")
         }
         // Un seul de ses dossiers de cache, lui aussi.
@@ -511,7 +511,7 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
             "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()
         }
         SkipReason::Unreadable(error) => {
-            format!("Dossier illisible, laissé tel quel : {}", visible(error))
+            format!("Dossier illisible, laissé tel quel : {}", detail(Lang::Fr, error))
         }
         SkipReason::Browser(
             reason @ (BrowserSkip::ProfilesElsewhere(_) | BrowserSkip::ProfilesUnlisted(_)),

@@ -13,8 +13,8 @@ use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
 
 use crate::question::{Decision, List, Word, ask};
 use crate::render::{
-    disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
-    still_there, stopped_line, substitute, visible,
+    detail, disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
+    still_there, stopped_line, substitute,
 };
 use crate::summary::{
     LISTED, LOST, Line, PROGRESS_EVERY, Tally, files, many_lost, progress, report,
@@ -204,7 +204,9 @@ fn excluded(item: &ExcludedItem, many_lost: bool, quarantine: &impl Quarantine) 
         }
         NotPurgeable::NotInQuarantine(ElementStatus::Missing) => LOST.into(),
         NotPurgeable::NotInQuarantine(_) => "pas en quarantaine : resté à sa place".into(),
-        NotPurgeable::Unreadable(error) => format!("ÉCHEC, disque illisible : {}", visible(error)),
+        NotPurgeable::Unreadable(error) => {
+            format!("ÉCHEC, disque illisible : {}", detail(Lang::Fr, error))
+        }
     };
     let counts = matches!(
         item.reason,
@@ -278,7 +280,7 @@ mod tests {
             NotPurgeable::Missing,
             NotPurgeable::NotInQuarantine(ElementStatus::Missing),
             NotPurgeable::Substitute,
-            NotPurgeable::Unreadable("refusé".into()),
+            NotPurgeable::Unreadable(zaki_domain::Detail::Noted("refusé".into())),
         ] {
             assert_eq!(line(problem.clone()), None, "{problem:?}");
         }

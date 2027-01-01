@@ -117,10 +117,10 @@ impl LockedQuarantine for FakeLocked<'_> {
         };
         Ok(disk.quarantine.keys().map(one).collect())
     }
-    fn open(&self, name: &str) -> Result<Execution<FakeJournal, FakeStore>, String> {
+    fn open(&self, name: &str) -> Result<Execution<FakeJournal, FakeStore>, Detail> {
         self.0.note(format!("open {name}"));
         let executions = self.0.executions.borrow();
-        let stored = executions[name].as_ref().ok_or("ligne 3 invalide")?;
+        let stored = executions[name].as_ref().ok_or(Cause::JournalInvalid(3))?;
         let mut journal = FakeJournal::new(&self.0.log);
         journal.disk = stored.records.clone();
         journal.halt_after = self.0.journal_halt_after.get();
@@ -428,7 +428,7 @@ fn unreadable_execution_is_reported_and_others_go_on() {
     let report = run_clean(&quarantine).unwrap();
     assert!(matches!(
         &report.reconciled[0].outcome,
-        Err(ReconcileError::Unreadable(reason)) if reason == "ligne 3 invalide"
+        Err(ReconcileError::Unreadable(reason)) if *reason == Detail::Zaki(Cause::JournalInvalid(3))
     ));
     assert!(report.reconciled[1].outcome.is_ok());
     assert_eq!(results(&report.report), vec![ItemResult::Done; 3]);
@@ -475,7 +475,7 @@ fn list_locks_reconciles_then_reads() {
     assert_eq!(listing.executions.len(), 2);
     assert_eq!(
         listing.executions[0].elements,
-        Err("ligne 3 invalide".into())
+        Err(Cause::JournalInvalid(3).into())
     );
     assert!(listing.has_failure(), "exécution illisible : code 3");
     let elements = listing.executions[1].elements.as_ref().unwrap();

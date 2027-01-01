@@ -7,8 +7,8 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    ElementStatus, Failure, Planned, Platform, Record, RootVar, Rule, RuleId, Seen, TargetIdentity,
-    is_within,
+    Cause, Detail, ElementStatus, Failure, Planned, Platform, Record, RootVar, Rule, RuleId, Seen,
+    TargetIdentity, is_within,
 };
 
 use crate::browser::{CacheLeft, Caches};
@@ -68,7 +68,7 @@ pub struct RestoreReport {
     named: HashSet<u64>,
     /// Journal non écrit, dossiers non synchronisés ou quarantaine illisible :
     /// tout s'est arrêté là.
-    pub stopped: Option<String>,
+    pub stopped: Option<Detail>,
 }
 
 impl RestoreReport {
@@ -148,7 +148,7 @@ pub fn restore<Q: Quarantine>(
                             &opened.store,
                             &mut opened.journal,
                         );
-                        report.stopped = stop.map(|error| error.to_string());
+                        report.stopped = stop.map(Detail::from);
                         let back = matches!(result, RestoreResult::Restored { .. });
                         caches.after(planned.item, back);
                         result
@@ -197,7 +197,7 @@ fn restore_one<S: QuarantineStore>(
         Ok(Seen::Nothing) => return (RestoreResult::Missing, None),
         // Rien n'a bougé : rien à écrire au journal.
         Ok(Seen::NotAFile) => {
-            let reason = Failure::Io("pas un fichier ordinaire en quarantaine".into());
+            let reason = Failure::Io(Cause::NotAFileInQuarantine.into());
             return (RestoreResult::Failed(reason), None);
         }
         Ok(Seen::File(identity)) => identity,

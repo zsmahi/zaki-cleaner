@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use zaki_application::{
     BrowserSkip, CacheFolder, CacheLeft, CleanReport, Environment, ExecutionRefused, IssueKind,
-    ItemResult, QuarantineRefused, RestoreReport, RestoreResult, ScanIssue, Selector, SkipReason,
-    builtin_rules, clean, prepare, prepare_purge, purge, quarantine_volume, restore, scan,
-    validate_quarantine_dir,
+    ItemResult, ProfileListProblem, QuarantineRefused, RestoreReport, RestoreResult, ScanIssue,
+    Selector, SkipReason, builtin_rules, clean, prepare, prepare_purge, purge, quarantine_volume,
+    restore, scan, validate_quarantine_dir,
 };
 use zaki_domain::{CleaningPlan, Platform, ProfileName, RootVar, Rule, is_cache_index};
 use zaki_infra::{FsQuarantine, StdFileSystem};
@@ -433,51 +433,52 @@ fn unusable_list_leaves_the_browser() {
         r#"{"profile":{"info_cache":{"Default":{}}}}"#,
         " ".repeat(16 << 20)
     );
-    let cases: [(&[u8], &str); 10] = [
-        (b"", "vide"),
+    let cases: [(&[u8], ProfileListProblem); 10] = [
+        (b"", ProfileListProblem::Empty),
         (
             br#"{"profile":{"info_cache":{"Default":{"na"#,
-            "de format inconnu",
+            ProfileListProblem::UnknownFormat,
         ),
-        (big.as_bytes(), "trop grande"),
+        (big.as_bytes(), ProfileListProblem::TooBig),
         (
             b"{\"profile\":{\"info_cache\":{\"Default\xff\":{}}}}",
-            "de format inconnu",
+            ProfileListProblem::UnknownFormat,
         ),
-        (b"\xff\xfe{\0}\0", "de format inconnu"),
-        (b"[]", "de format inconnu"),
-        (b"{}", "de format inconnu"),
-        (br#"{"profile":{}}"#, "de format inconnu"),
+        (b"\xff\xfe{\0}\0", ProfileListProblem::UnknownFormat),
+        (b"[]", ProfileListProblem::UnknownFormat),
+        (b"{}", ProfileListProblem::UnknownFormat),
+        (br#"{"profile":{}}"#, ProfileListProblem::UnknownFormat),
         (
             br#"{"profile":{"info_cache":["Default"]}}"#,
-            "de format inconnu",
+            ProfileListProblem::UnknownFormat,
         ),
         (
             br#"{"profile":{"info_cache":null}} nom-secret"#,
-            "de format inconnu",
+            ProfileListProblem::UnknownFormat,
         ),
     ];
     for browser in BROWSERS {
         let bench = bench();
         bench.fill(browser, "Default");
         let folder = list_folder(&bench, browser);
-        let left = |why: &str| {
+        let left = |why: ProfileListProblem| {
             (
                 vec![],
-                vec![SkipReason::Browser(BrowserSkip::ProfileList(why.into()))],
+                vec![SkipReason::Browser(BrowserSkip::ProfileList(why))],
             )
         };
-        assert_eq!(found(&bench, browser), left("absente"), "{browser:?}");
-        for (content, why) in cases {
+        assert_eq!(
+            found(&bench, browser),
+            left(ProfileListProblem::Absent),
+            "{browser:?}"
+        );
+        for (content, why) in cases.clone() {
             fs::write(folder.join("Local State"), content).unwrap();
             assert_eq!(found(&bench, browser), left(why), "{browser:?}");
         }
         fs::remove_file(folder.join("Local State")).unwrap();
         fs::create_dir(folder.join("Local State")).unwrap();
-        assert_eq!(
-            found(&bench, browser),
-            left("remplacée par un lien ou un dossier")
-        );
+        assert_eq!(found(&bench, browser), left(ProfileListProblem::Replaced));
     }
 }
 
@@ -487,7 +488,7 @@ fn opera_without_its_list_folder_is_said() {
     let bench = bench();
     bench.fill(RootVar::Opera, "Default");
     fs::remove_dir_all(bench.base.join("Roaming").join("Opera Software")).unwrap();
-    let expected = SkipReason::Browser(BrowserSkip::ProfileList("absente".into()));
+    let expected = SkipReason::Browser(BrowserSkip::ProfileList(ProfileListProblem::Absent));
     assert_eq!(found(&bench, RootVar::Opera), (vec![], vec![expected]));
 }
 
@@ -568,7 +569,7 @@ fn endless_list_is_refused() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     write_list(&bench, RootVar::Chrome, &names);
     let left = vec![SkipReason::Browser(BrowserSkip::ProfileList(
-        "trop longue".into(),
+        ProfileListProblem::TooLong,
     ))];
     assert_eq!(found(&bench, RootVar::Chrome), (vec![], left));
 }

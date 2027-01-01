@@ -54,6 +54,13 @@ fn every_invisible_range_is_escaped() {
     assert_eq!(render::visible(ordinary), ordinary);
 }
 
+fn system(message: String) -> zaki_domain::Detail {
+    zaki_domain::Detail::System {
+        message,
+        code: None,
+    }
+}
+
 /// Les problèmes du scan, communs à `scan` et `clean` : chemin et message du système.
 #[test]
 fn hidden_characters_are_visible_in_scan_issues() {
@@ -65,7 +72,10 @@ fn hidden_characters_are_visible_in_scan_issues() {
         findings: vec![],
         issues: vec![
             issue(HIDDEN, IssueKind::PermissionDenied),
-            issue("b", IssueKind::Other(format!("{HIDDEN}\r\u{1b}[2K\n"))),
+            issue(
+                "b",
+                IssueKind::Other(system(format!("{HIDDEN}\r\u{1b}[2K\n"))),
+            ),
         ],
         skipped: Vec::new(),
     };
@@ -87,7 +97,7 @@ fn json_is_visible_and_faithful() {
     let message = format!("{HIDDEN}\u{7f}\u{9b}2K");
     report.issues.push(ScanIssue {
         path: None,
-        kind: IssueKind::Other(message.clone()),
+        kind: IssueKind::Other(system(message.clone())),
     });
     let output = render::json(&report, &rules).unwrap();
     assert!(!output.contains(invisible), "{output:?}");

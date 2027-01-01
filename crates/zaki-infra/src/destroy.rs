@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_application::Outcome;
-use zaki_domain::{Failure, IgnoreReason, Shown};
+use zaki_domain::{Cause, Failure, IgnoreReason, Shown};
 
 #[cfg(windows)]
 use crate::store::is_link;
@@ -58,16 +58,16 @@ impl OpenDir {
 
     fn verify(&self, volume: u64) -> io::Result<()> {
         if dir_id(&self.dir)?.volume != volume {
-            return Err(self.refused("est sur un autre volume"));
+            return Err(self.refused(Cause::FolderOnOtherVolume));
         }
         if !self.is_at_its_path()? {
-            return Err(self.refused("a été déplacé ou remplacé"));
+            return Err(self.refused(Cause::FolderMoved));
         }
         Ok(())
     }
 
-    fn refused(&self, reason: &str) -> io::Error {
-        io::Error::other(format!("{} {reason}", self.path.display()))
+    fn refused(&self, cause: fn(PathBuf) -> Cause) -> io::Error {
+        cause(self.path.clone()).into()
     }
 
     /// Le chemin, sans aucun lien, désigne le dossier ouvert.
@@ -100,7 +100,7 @@ impl VerifiedFiles {
         let volume = locked.volume;
         let quarantine = OpenDir::root(quarantine, volume)?;
         if dir_id(&quarantine.dir)? != locked {
-            return Err(quarantine.refused("n'est plus le dossier verrouillé"));
+            return Err(quarantine.refused(Cause::FolderNotLocked));
         }
         let execution = quarantine.child(execution, volume)?;
         let files = execution.child(crate::journal_file::FILES, volume)?;
@@ -132,7 +132,7 @@ impl VerifiedFiles {
         let path = self.element_path(item);
         let handle = sys::open_for_move(&path)?;
         if sys::final_path(handle.as_file())? != path {
-            return Err(self.files.refused("a été déplacé ou remplacé"));
+            return Err(self.files.refused(Cause::FolderMoved));
         }
         Ok(handle)
     }
@@ -160,7 +160,7 @@ pub struct ElementToDestroy<'a> {
 
 /// Un dossier qui n'est plus le bon : un échec, jamais « changé ».
 fn moved(error: io::Error) -> Outcome {
-    Outcome::Failed(Failure::Io(error.to_string()))
+    Outcome::Failed(Failure::Io(error.into()))
 }
 
 impl<'a> ElementToDestroy<'a> {

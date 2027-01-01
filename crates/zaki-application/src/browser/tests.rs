@@ -463,7 +463,7 @@ fn file_without_its_cache_folder_stays() {
     ];
     let mut bench = bench(&files, Browser::Closed);
     let report = bench.run(&files);
-    let lost = SkipReason::Unreadable("introuvable".into());
+    let lost = SkipReason::Unreadable(Cause::NotFound.into());
     let left = ItemResult::CacheLeft(CacheLeft::Skipped(lost));
     assert_eq!(results(&report), [left.clone(), left.clone(), left, DONE]);
     let planned = |r: &&Record| matches!(r, Record::Planned(_));

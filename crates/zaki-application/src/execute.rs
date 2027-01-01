@@ -8,9 +8,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zaki_domain::{
-    ApprovedPlan, ElementStatus, EvaluationIssue, Failure, Finding, Header, IgnoreReason,
-    Inconsistent, Observed, Planned, Record, Rule, Seen, element_states, evaluate, reconcile_purge,
-    reconcile_quarantine, reconcile_restore,
+    ApprovedPlan, Cause, Detail, ElementStatus, EvaluationIssue, Failure, Finding, Header,
+    IgnoreReason, Inconsistent, Observed, Planned, Record, Rule, Seen, element_states, evaluate,
+    reconcile_purge, reconcile_quarantine, reconcile_restore,
 };
 
 use crate::browser::{Browsers, CacheLeft};
@@ -52,7 +52,7 @@ pub struct ExecutionReport {
     pub freed_bytes: u64,
     /// Journal non écrit, dossiers non synchronisés ou quarantaine illisible :
     /// tout s'est arrêté là.
-    pub stopped: Option<String>,
+    pub stopped: Option<Detail>,
 }
 
 impl ExecutionReport {
@@ -66,7 +66,7 @@ impl ExecutionReport {
                 .collect(),
             quarantined_bytes: 0,
             freed_bytes: 0,
-            stopped: Some(error.to_string()),
+            stopped: Some(error.into()),
         }
     }
 
@@ -111,7 +111,7 @@ pub(crate) fn execute<S: QuarantineStore>(
     };
     let entries = plan.entries();
     let stop = |report: &mut ExecutionReport, from: usize, error: io::Error| {
-        report.stopped = Some(error.to_string());
+        report.stopped = Some(error.into());
         for finding in &entries[from..] {
             report
                 .items
@@ -175,7 +175,7 @@ pub(crate) fn execute<S: QuarantineStore>(
         }
     }
     if let Err(error) = journal.append(&Record::Finished) {
-        report.stopped = Some(error.to_string());
+        report.stopped = Some(error.into());
     }
     report
 }
@@ -304,9 +304,9 @@ fn verify<S: QuarantineStore>(
         Ok(None) => Err(ignored(IgnoreReason::NoLongerSelected)),
         Err(EvaluationIssue::ProtectedTarget) => Err(ignored(IgnoreReason::Protected)),
         // Un problème, pas un silence (conception, « Déterminisme ») : échec explicite.
-        Err(EvaluationIssue::FutureTimestamp) => Err(Outcome::Failed(Failure::Io(
-            "date de modification dans le futur".into(),
-        ))),
+        Err(EvaluationIssue::FutureTimestamp) => {
+            Err(Outcome::Failed(Failure::Io(Cause::FutureDate.into())))
+        }
     }
 }
 
@@ -331,7 +331,7 @@ pub enum ReconcileError {
     /// Disque illisible : rien n'est ajouté, l'exécution reste à réconcilier.
     Read(io::Error),
     /// Journal illisible : l'exécution n'est ni réconciliée ni restaurable.
-    Unreadable(String),
+    Unreadable(Detail),
 }
 
 /// Remet le journal d'une exécution en accord avec le disque : une issue pour

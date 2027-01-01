@@ -225,7 +225,7 @@ fn issue(path: &Path, error: &io::Error) -> ScanIssue {
         kind: match error.kind() {
             io::ErrorKind::PermissionDenied => IssueKind::PermissionDenied,
             io::ErrorKind::NotFound => IssueKind::Vanished,
-            _ => IssueKind::Other(error.to_string()),
+            _ => IssueKind::Other(error.into()),
         },
     }
 }

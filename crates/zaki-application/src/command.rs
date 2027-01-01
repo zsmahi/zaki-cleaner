@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_domain::{
-    ApprovedPlan, ElementState, ElementStatus, Header, JOURNAL_SCHEMA, Record, Rule, RuleId, Seen,
-    element_states,
+    ApprovedPlan, Cause, Detail, ElementState, ElementStatus, Header, JOURNAL_SCHEMA, Record, Rule,
+    RuleId, Seen, element_states,
 };
 
 use crate::execute::{ExecutionReport, ReconcileError, execute, reconcile_all};
@@ -60,7 +60,7 @@ impl Reconciled {
 }
 
 fn io_unavailable(error: std::io::Error) -> QuarantineUnavailable {
-    QuarantineUnavailable::Io(error.to_string())
+    QuarantineUnavailable::Io(error.into())
 }
 
 fn validated(env: &impl Environment) -> Result<PathBuf, QuarantineUnavailable> {
@@ -110,7 +110,7 @@ pub enum ExecutionRefused {
     Unavailable(QuarantineUnavailable),
     UnknownExecution(String),
     /// Journal ou dossiers illisibles, ou journal incohérent.
-    Unreadable(String),
+    Unreadable(Detail),
     /// Purge seulement : le journal n'est pas en accord avec le disque.
     NotReconciled,
     UnknownElements(Vec<u64>),
@@ -150,10 +150,7 @@ pub(crate) fn open_execution<Q: Quarantine>(
     }
     let execution = locked.open(name).map_err(ExecutionRefused::Unreadable)?;
     let states = element_states(&execution.records).map_err(|inconsistent| {
-        ExecutionRefused::Unreadable(format!(
-            "journal incohérent (enregistrement {})",
-            inconsistent.record + 1
-        ))
+        ExecutionRefused::Unreadable(Cause::JournalInconsistent(inconsistent.record + 1).into())
     })?;
     Ok(Opened {
         reconciled,
@@ -357,7 +354,7 @@ pub struct ExecutionSummary {
     /// Entrées de son dossier des fichiers que le journal n'attend pas : jamais purgées.
     pub unexpected: Vec<PathBuf>,
     /// Ses éléments, ou pourquoi elle est illisible.
-    pub elements: Result<Vec<ListedElement>, String>,
+    pub elements: Result<Vec<ListedElement>, Detail>,
 }
 
 /// Place sur le disque des fichiers ordinaires présents, à un seul lien physique.
@@ -451,7 +448,7 @@ pub fn list<Q: Quarantine>(
 
 fn unexpected(
     contents: Option<&[FoundEntry]>,
-    elements: &Result<Vec<ListedElement>, String>,
+    elements: &Result<Vec<ListedElement>, Detail>,
 ) -> Vec<PathBuf> {
     // Journal illisible : rien ne dit ce qui est attendu.
     let (Some(contents), Ok(elements)) = (contents, elements) else {
@@ -483,7 +480,7 @@ fn unexpected(
 fn described(
     records: &[Record],
     store: &impl QuarantineStore,
-) -> (Option<Header>, Result<Vec<ListedElement>, String>) {
+) -> (Option<Header>, Result<Vec<ListedElement>, Detail>) {
     let header = match records.first() {
         Some(Record::Header(header)) => Some(header.clone()),
         _ => None,
@@ -498,12 +495,7 @@ fn described(
                 })
                 .collect()
         })
-        .map_err(|inconsistent| {
-            format!(
-                "journal incohérent (enregistrement {})",
-                inconsistent.record + 1
-            )
-        });
+        .map_err(|inconsistent| Cause::JournalInconsistent(inconsistent.record + 1).into());
     (header, elements)
 }
 

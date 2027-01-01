@@ -9,6 +9,8 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
+use zaki_domain::Cause;
+
 /// Refuse un nom qui n'est pas un seul composant : vide, `.`, `..`, séparateur, NUL
 /// (et, sous Windows, `\` ou `:`, qui désignerait un flux de données).
 fn one_component(name: &OsStr) -> io::Result<()> {
@@ -18,7 +20,7 @@ fn one_component(name: &OsStr) -> io::Result<()> {
     if bytes.is_empty() || name == "." || name == ".." || bytes.iter().any(separator) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("nom invalide pour un renommage : {}", name.display()),
+            Cause::InvalidName(name.display().to_string()),
         ));
     }
     Ok(())
@@ -216,13 +218,11 @@ fn rename_result(rc: libc::c_int) -> io::Result<()> {
 /// `EINVAL` n'a donc pas d'autre cause attendue. Jamais un succès.
 #[cfg(unix)]
 pub fn rename_error(errno: i32) -> io::Error {
-    let error = io::Error::from_raw_os_error(errno);
     match errno {
-        libc::EINVAL | libc::ENOSYS | libc::ENOTSUP => io::Error::new(
-            io::ErrorKind::Unsupported,
-            format!("renommage sans écrasement non pris en charge : {error}"),
-        ),
-        _ => error,
+        libc::EINVAL | libc::ENOSYS | libc::ENOTSUP => {
+            io::Error::new(io::ErrorKind::Unsupported, Cause::NoSafeRename)
+        }
+        _ => io::Error::from_raw_os_error(errno),
     }
 }
 
@@ -318,7 +318,7 @@ pub fn darwin_user_temp_dir() -> std::io::Result<std::path::PathBuf> {
     let name = libc::_CS_DARWIN_USER_TEMP_DIR;
     // confstr renvoie 0 aussi quand la valeur n'existe pas, sans toucher
     // errno : `last_os_error` pourrait alors rapporter une erreur périmée.
-    let absent = || Error::new(ErrorKind::NotFound, "confstr : aucune valeur");
+    let absent = || Error::new(ErrorKind::NotFound, Cause::NoTempFolder);
     // SAFETY: tampon nul et longueur 0 : confstr n'écrit rien et renvoie
     // seulement la taille nécessaire, octet NUL compris (0 en cas d'erreur).
     let needed = unsafe { libc::confstr(name, std::ptr::null_mut(), 0) };
@@ -334,14 +334,12 @@ pub fn darwin_user_temp_dir() -> std::io::Result<std::path::PathBuf> {
     }
     // La valeur a grandi entre les deux appels : le tampon est tronqué, on refuse.
     if written > buffer.len() {
-        return Err(Error::other(
-            "confstr : la taille a changé entre les deux appels",
-        ));
+        return Err(Cause::NoTempFolder.into());
     }
     let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
     buffer.truncate(end);
     if buffer.is_empty() {
-        return Err(Error::new(ErrorKind::NotFound, "confstr : chemin vide"));
+        return Err(Error::new(ErrorKind::NotFound, Cause::NoTempFolder));
     }
     Ok(OsString::from_vec(buffer).into())
 }
@@ -403,7 +401,7 @@ pub fn open_directory(path: &Path) -> io::Result<File> {
     if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::new(
             io::ErrorKind::NotADirectory,
-            format!("pas un dossier ordinaire : {}", path.display()),
+            Cause::NotAFolder(path.into()),
         ));
     }
     Ok(dir)
@@ -428,7 +426,7 @@ pub fn rename_handle_noreplace(
     use windows_sys::Win32::System::IO::{IO_STATUS_BLOCK, IO_STATUS_BLOCK_0};
     one_component(to_name)?;
     let name: Vec<u16> = to_name.encode_wide().collect();
-    let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "nom trop long");
+    let too_long = || io::Error::new(io::ErrorKind::InvalidInput, Cause::NameTooLong);
     let name_bytes = u32::try_from(name.len() * 2).map_err(|_| too_long())?;
     let offset = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
     let size = (offset + (name.len() + 1) * 2).max(size_of::<FILE_RENAME_INFORMATION>());
@@ -481,9 +479,7 @@ pub fn ntstatus_result(status: i32) -> io::Result<()> {
     let code = unsafe { windows_sys::Wdk::Storage::FileSystem::RtlNtStatusToDosErrorNoTeb(status) };
     match i32::try_from(code) {
         Ok(code) if code != 0 => Err(io::Error::from_raw_os_error(code)),
-        _ => Err(io::Error::other(format!(
-            "NTSTATUS inattendu : {status:#x}"
-        ))),
+        _ => Err(Cause::UnexpectedStatus(status).into()),
     }
 }
 

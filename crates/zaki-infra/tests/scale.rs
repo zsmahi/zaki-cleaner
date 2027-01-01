@@ -191,7 +191,7 @@ impl LockedQuarantine for MeteredLocked {
     fn contents(&self, name: &str) -> io::Result<Vec<FoundEntry>> {
         self.0.contents(name)
     }
-    fn open(&self, name: &str) -> Result<MeteredExecution, String> {
+    fn open(&self, name: &str) -> Result<MeteredExecution, zaki_domain::Detail> {
         self.0.open(name).map(|execution| self.wrap(execution))
     }
     fn create(&self) -> io::Result<MeteredExecution> {

@@ -332,10 +332,7 @@ impl QuarantineStore for FakeStore {
         let mut created = Vec::new();
         for dir in under_root {
             if disk.link_dirs.contains(dir) {
-                return (
-                    created,
-                    Err(Failure::Io("lien à la place d'un dossier".into())),
-                );
+                return (created, Err(Failure::Io(Cause::FolderReplaced.into())));
             }
             if disk.missing_dirs.remove(dir) {
                 created.push(dir.to_path_buf());
@@ -352,7 +349,7 @@ impl QuarantineStore for FakeStore {
     ) -> Result<(TargetIdentity, io::Result<()>), Failure> {
         let mut disk = self.disk.borrow_mut();
         if disk.substitutes.contains(&item) {
-            return Err(Failure::Io("pas un fichier ordinaire".into()));
+            return Err(Failure::Io(Cause::NotAFileInQuarantine.into()));
         }
         let identity = disk.quarantine[&item].clone();
         if disk.origin.contains_key(&destination) {
@@ -404,7 +401,7 @@ impl QuarantineStore for FakeStore {
             self.moved.set(true);
         }
         self.still_in_place()
-            .map_err(|error| Outcome::Failed(Failure::Io(error.to_string())))?;
+            .map_err(|error| Outcome::Failed(Failure::Io(error.into())))?;
         let disk = self.disk.borrow();
         let links = disk.links.get(&shown.item).copied().unwrap_or(1);
         let same = disk.quarantine.get(&shown.item) == Some(&shown.identity);
@@ -797,7 +794,7 @@ fn reevaluation_uses_current_time_and_rule() {
         (
             now() - 60 * DAY,
             rule(1, 7 * DAY),
-            ItemResult::Failed(Failure::Io("date de modification dans le futur".into())),
+            ItemResult::Failed(Failure::Io(Cause::FutureDate.into())),
         ),
         // Règle en version 2 : la version approuvée n'existe plus.
         (

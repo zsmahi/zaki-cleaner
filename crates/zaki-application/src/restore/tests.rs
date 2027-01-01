@@ -343,7 +343,7 @@ fn unknown_or_unreadable_execution_is_refused() {
     quarantine.executions.borrow_mut().insert("1".into(), None);
     assert_eq!(
         run(&quarantine, None).unwrap_err(),
-        ExecutionRefused::Unreadable("ligne 3 invalide".into())
+        ExecutionRefused::Unreadable(Cause::JournalInvalid(3).into())
     );
 }
 

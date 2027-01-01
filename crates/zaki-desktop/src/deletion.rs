@@ -152,7 +152,7 @@ fn reported(done: &PurgeReport, quarantine: &impl Quarantine) -> Report {
         count,
         Some(size_text(done.freed_bytes(), at_least)),
         others,
-        done.stopped.as_deref(),
+        done.stopped.as_ref(),
         Vec::new(), // déjà signalés à l'ouverture de la boîte
     )
 }

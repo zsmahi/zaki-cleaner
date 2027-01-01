@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use zaki_domain::{Candidate, TargetIdentity};
+use zaki_domain::{Candidate, Cause, TargetIdentity};
 
 /// Champs de `stat` utiles à l'identité, quelle que soit leur source.
 #[cfg(unix)]
@@ -104,7 +104,7 @@ fn timestamp((seconds, nanos): (i64, i64)) -> io::Result<std::time::SystemTime> 
     };
     let nanos = Duration::from_nanos(u64::try_from(nanos).unwrap_or(0));
     base.and_then(|t| t.checked_add(nanos))
-        .ok_or_else(|| io::Error::other("date hors limites"))
+        .ok_or_else(|| Cause::DateOutOfRange.into())
 }
 
 /// Seule lecture Windows de l'identité : un handle ouvert sur l'entrée elle-même
@@ -138,8 +138,5 @@ pub fn read_handle(file: &File, path: &Path) -> io::Result<Candidate> {
 }
 
 fn not_regular(path: &Path) -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!("pas un fichier ordinaire : {}", path.display()),
-    )
+    io::Error::new(io::ErrorKind::InvalidInput, Cause::NotAFile(path.into()))
 }

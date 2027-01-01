@@ -141,7 +141,10 @@ fn skipped_rules_in_scan_text_and_json() {
             },
         ),
         skip("vscode.vsix", SkipReason::NotAFolder),
-        skip("pip.http", SkipReason::Unreadable("refusé\n".into())),
+        skip(
+            "pip.http",
+            SkipReason::Unreadable(zaki_domain::Detail::Noted("refusé\n".into())),
+        ),
     ];
     let text = render::text(&report, &rules);
     for expected in [
@@ -149,7 +152,7 @@ fn skipped_rules_in_scan_text_and_json() {
         "  npm.cache : cache absent : ",
         "  nuget.http : déplacé par LOCALAPPDATA vers ",
         "  vscode.vsix : lien, jonction ou fichier à la place d'un dossier : ",
-        "  pip.http : dossier illisible (refusé\\u{a}) : ",
+        "  pip.http : dossier illisible (noté au journal : refusé\\u{a}) : ",
         "x\\u{202e}y",
     ] {
         assert!(text.contains(expected), "{expected} : {text}");
