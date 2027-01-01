@@ -524,3 +524,52 @@ fn occupied_counts_only_single_link_files() {
     let nothing = occupied(None);
     assert_eq!((nothing.bytes, nothing.at_least), (0, true));
 }
+
+/// Le rappel : 7 jours ou plus, à une date connue, et seulement s'il y a une place à dire.
+#[test]
+fn reminder_counts_what_has_been_aside_for_seven_days() {
+    let mut records = interrupted().records.take();
+    records.push(Record::Done { item: 0 });
+    let aside = |days: Option<u64>, bytes: u64, at_least: bool| ExecutionSummary {
+        name: "1".into(),
+        header: None,
+        folder: PathBuf::new(),
+        days,
+        occupied: Occupied {
+            bytes,
+            at_least,
+            linked: Vec::new(),
+        },
+        unexpected: Vec::new(),
+        elements: Ok(vec![ListedElement {
+            state: element_states(&records).unwrap()[0].clone(),
+            in_quarantine: PathBuf::new(),
+        }]),
+    };
+    let reminder = |executions: Vec<ExecutionSummary>| {
+        let reconciled = Vec::new();
+        Listing {
+            reconciled,
+            executions,
+        }
+        .old_occupied()
+    };
+    assert_eq!(reminder(vec![]), None, "quarantaine vide");
+    assert_eq!(reminder(vec![aside(Some(6), 10, false)]), None);
+    assert_eq!(reminder(vec![aside(Some(7), 10, false)]), Some((10, false)));
+    // Date future ou incohérente.
+    assert_eq!(reminder(vec![aside(None, 10, false)]), None);
+    assert_eq!(reminder(vec![aside(Some(400), 0, false)]), None, "vidée");
+    // Aucune place connue : rien à annoncer.
+    assert_eq!(reminder(vec![aside(Some(400), 0, true)]), None);
+    // Une place illisible ne compte que si sa mise de côté est assez vieille.
+    let mixed = vec![
+        aside(Some(8), 10, false),
+        aside(Some(2), 100, true),
+        aside(None, 1000, true),
+        aside(Some(365), 5, false),
+    ];
+    assert_eq!(reminder(mixed), Some((15, false)));
+    let partial = vec![aside(Some(8), 10, false), aside(Some(9), 0, true)];
+    assert_eq!(reminder(partial), Some((10, true)));
+}

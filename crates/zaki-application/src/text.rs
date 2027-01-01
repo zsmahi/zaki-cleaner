@@ -101,6 +101,23 @@ pub fn disk_space(lang: Lang, bytes: u64, at_least: bool) -> String {
     }
 }
 
+/// Le rappel de ce qui est de côté depuis longtemps. Un texte : Zaki ne supprime rien de lui-même.
+pub fn reminder(lang: Lang, size: &str, at_least: bool) -> String {
+    if at_least {
+        tr!(
+            lang,
+            "{size} au moins sont de côté depuis plus de 7 jours. Cette place ne sera libérée que si vous supprimez ces fichiers, dans « Mis de côté ».",
+            "At least {size} has been set aside for more than 7 days. This space will only be freed if you delete these files, in “Set aside”."
+        )
+    } else {
+        tr!(
+            lang,
+            "{size} sont de côté depuis plus de 7 jours. Cette place ne sera libérée que si vous supprimez ces fichiers, dans « Mis de côté ».",
+            "{size} has been set aside for more than 7 days. This space will only be freed if you delete these files, in “Set aside”."
+        )
+    }
+}
+
 pub fn failure(lang: Lang, failure: &Failure) -> String {
     match failure {
         Failure::Locked => tr!(lang, "fichier verrouillé", "file locked"),
@@ -846,6 +863,17 @@ mod tests {
             assert_eq!(format_size(Fr, bytes), fr);
             assert_eq!(format_size(En, bytes), en);
         }
+    }
+
+    #[test]
+    fn reminder_says_when_a_space_is_unknown() {
+        let said = reminder(Fr, "640 Mo", true);
+        assert!(said.starts_with("640 Mo au moins sont de côté"), "{said}");
+        let said = reminder(En, "640 MB", true);
+        assert!(
+            said.starts_with("At least 640 MB has been set aside"),
+            "{said}"
+        );
     }
 
     #[test]

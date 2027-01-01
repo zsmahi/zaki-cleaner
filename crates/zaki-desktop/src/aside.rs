@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use zaki_application::text::{detail, display_path};
+use zaki_application::text::{detail, display_path, reminder, screen_size};
 use zaki_application::{
     EntryKind, Environment, ExecutionSummary, Lang, ListedElement, Listing, Quarantine,
     ReconcileError, Reconciled, partly_purged, tr,
@@ -69,7 +69,12 @@ impl Aside {
         let view = if rows.is_empty() {
             Value::Null
         } else {
-            json!({ "size": size_text(lang, bytes, at_least), "rows": rows })
+            let old = listing.old_occupied();
+            json!({
+                "size": size_text(lang, bytes, at_least),
+                "reminder": old.map(|(bytes, least)| reminder(lang, &screen_size(lang, bytes), least)),
+                "rows": rows,
+            })
         };
         Self { view, kept, alerts }
     }

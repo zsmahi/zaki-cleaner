@@ -32,7 +32,7 @@ pub struct DemoEnvironment {
     /// Attente à chaque fichier déplacé, le temps de voir l'avancement.
     pub pause: Duration,
     /// Écart avec l'heure du système, en jours.
-    clock: i64,
+    pub clock: i64,
     /// Navigateurs qui s'ouvrent et se ferment tout seuls ; `None` : aucun.
     browsers: Option<Arc<Mutex<Browsers>>>,
 }

@@ -432,3 +432,44 @@ fn every_figure_is_labelled() {
 fn label_check_sees_a_bare_figure() {
     assert_labelled("taille 10 o, et 20 o\n");
 }
+
+/// La phrase du rappel termine la liste dès 7 jours. Après un an, rien n'est retiré pour autant.
+#[test]
+fn old_set_aside_is_recalled_and_never_removed() {
+    let mut bench = bench(&BIG);
+    assert_eq!(bench.answer("oui\n").0, 0);
+    bench.env.days += 6;
+    let (_, output) = listing(&bench);
+    assert!(!output.contains("plus de 7 jours"), "{output}");
+    bench.env.days += 1;
+    let (code, output) = listing(&bench);
+    let sentence = "200,0 Kio sont de côté depuis plus de 7 jours. Cette place ne sera libérée que si vous supprimez ces fichiers, dans « Mis de côté ».";
+    assert_eq!((code, output.lines().last()), (0, Some(sentence)));
+
+    bench.env.days += 365;
+    let (code, output) = listing(&bench);
+    assert_eq!((code, output.lines().last()), (0, Some(sentence)));
+    let mut output = Vec::new();
+    quarantine(
+        zaki_application::Lang::En,
+        &bench.env,
+        &FsQuarantine,
+        &mut output,
+    );
+    let output = String::from_utf8(output).unwrap();
+    let sentence = "200.0 KiB has been set aside for more than 7 days. This space will only be freed if you delete these files, in “Set aside”.";
+    assert_eq!(output.lines().last(), Some(sentence), "{output}");
+    for (item, (_, content)) in BIG.iter().enumerate() {
+        let kept = files(&bench, "1").join(item.to_string());
+        assert_eq!(fs::read(kept).unwrap(), *content);
+    }
+
+    // Tout est rendu ; il reste un fichier que Zaki ne supprime pas : rien à rappeler.
+    fs::write(files(&bench, "1").join("note.txt"), [7; 102_400]).unwrap();
+    let mut output = Vec::new();
+    let lang = zaki_application::Lang::Fr;
+    run(lang, "1", None, &bench.env, &FsQuarantine, &mut output);
+    let (_, output) = listing(&bench);
+    assert!(output.contains("INATTENDU"), "{output}");
+    assert!(!output.contains("plus de 7 jours"), "{output}");
+}

@@ -12,7 +12,7 @@ use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
     browser_reason, cache_left, detail, disk_space, display_path, duration, format_size,
-    reconciled, refusal, say, still_there, stopped_line, substitute, unavailable,
+    reconciled, refusal, reminder, say, still_there, stopped_line, substitute, unavailable,
 };
 use crate::summary::{Line, PROGRESS_EVERY, files, lost_label, many_lost, progress, report};
 
@@ -76,6 +76,10 @@ fn shown(
                 "Total: {}\nEach item and its number: zaki quarantine <run>\n",
                 disk_space(lang, bytes, at_least)
             ));
+            if let Some((bytes, at_least)) = listing.old_occupied() {
+                text.push_str(&reminder(lang, &format_size(lang, bytes), at_least));
+                text.push('\n');
+            }
         }
     }
     say(output, &text, if listing.has_failure() { 3 } else { 0 })

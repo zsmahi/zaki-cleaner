@@ -298,6 +298,10 @@ nav small {
   margin: 24px 0 16px;
 }
 
+#reminder {
+  margin-top: 12px;
+}
+
 #rule {
   min-height: 24px;
 }

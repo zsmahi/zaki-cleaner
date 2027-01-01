@@ -418,6 +418,7 @@ try {
     $drive = [System.IO.DriveInfo]::new([System.IO.Path]::GetTempPath())
     $used = 100 * (1 - $drive.AvailableFreeSpace / $drive.TotalSize)
     if ([Math]::Abs($ring.used - $used) -gt 5) { throw "L'anneau montre $($ring.used) % occupés, Windows $used %." }
+    if (-not (Read-Page "document.getElementById('reminder').checkVisibility() && !document.querySelector('#reminder *')")) { throw 'Le rappel n''est pas une simple phrase visible.' }
     Write-Host "Accueil : aucune analyse, « Analyser » sélectionné. $($ring.disk) $($ring.free) $($ring.capacity)."
     Send-Enter
     Wait-Page "/[1-9]/.test(document.getElementById('seen').textContent)" "l'avancement"

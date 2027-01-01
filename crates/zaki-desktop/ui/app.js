@@ -119,6 +119,7 @@ function held({ aside, attention, alerts, message }) {
   $("reload").hidden = !message;
   text($("held"), aside?.size);
   text($("kept-size"), aside?.size);
+  text($("reminder"), aside?.reminder);
   $("kept").hidden = !aside;
   $("empty").hidden = Boolean(aside || attention || message);
   // Les boutons sont redessinés : la sélection revient au même, sinon au titre.

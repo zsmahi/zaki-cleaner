@@ -432,3 +432,30 @@ fn open_browser_is_unavailable_and_left_profile_is_said() {
     assert_eq!(nothing["available"], false);
     assert_eq!(nothing["alert"], both);
 }
+
+/// Le rappel : une phrase sur l'accueil dès 7 jours, et rien de plus. Un an après, tout est là.
+#[test]
+fn old_set_aside_is_recalled_and_never_removed() {
+    // La mise de côté d'exemple date de 41 jours.
+    for (later, recalled) in [(-41 + 6, false), (-41 + 7, true), (365, true)] {
+        let data = tempfile::tempdir().unwrap();
+        let mut env = world::create(data.path(), 1024).unwrap();
+        env.clock += later;
+        let kept = env.home.join("ZakiCleaner/quarantine/1/files");
+        let count = || std::fs::read_dir(&kept).unwrap().count();
+        let before = count();
+        assert_eq!(before, 18);
+        let bench = support::open_with(data, Desk(env, Untouched), None);
+        let aside = bench.call("home", json!({})).unwrap()["aside"].take();
+        let said = aside["reminder"].as_str().unwrap_or_default();
+        assert_eq!(!said.is_empty(), recalled, "{later} : {aside}");
+        if recalled {
+            let size = aside["size"].as_str().unwrap();
+            let sentence = format!(
+                "{size} sont de côté depuis plus de 7 jours. Cette place ne sera libérée que si vous supprimez ces fichiers, dans « Mis de côté »."
+            );
+            assert_eq!(said, sentence);
+        }
+        assert_eq!(count(), before, "{later}");
+    }
+}

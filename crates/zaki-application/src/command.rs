@@ -404,10 +404,31 @@ impl Listing {
 
     /// Place occupée par toutes les exécutions, et si c'est un minimum.
     pub fn total_occupied(&self) -> (u64, bool) {
-        let all = || self.executions.iter().map(|e| &e.occupied);
-        let bytes = all().fold(0u64, |sum, occupied| sum.saturating_add(occupied.bytes));
-        (bytes, all().any(|occupied| occupied.at_least))
+        sum(self.executions.iter())
     }
+
+    /// De quoi rappeler : la place de ce qui est de côté depuis 7 jours ou plus, et si c'est un
+    /// minimum. Une durée inconnue ne compte pas, ni ce que Zaki ne saurait pas supprimer. Ne désigne rien à remettre ni à supprimer.
+    pub fn old_occupied(&self) -> Option<(u64, bool)> {
+        const DAYS: u64 = 7;
+        let old = |e: &&ExecutionSummary| e.days.is_some_and(|days| days >= DAYS);
+        let deletable = |e: &&ExecutionSummary| {
+            let mut elements = e.elements.iter().flatten();
+            elements.any(|e| matches!(e.state.status, ElementStatus::InQuarantine { .. }))
+        };
+        let old = self.executions.iter().filter(old).filter(deletable);
+        Some(sum(old)).filter(|(bytes, _)| *bytes > 0)
+    }
+}
+
+fn sum<'a>(executions: impl Iterator<Item = &'a ExecutionSummary>) -> (u64, bool) {
+    executions.fold((0, false), |(bytes, at_least), e| {
+        let occupied = &e.occupied;
+        (
+            bytes.saturating_add(occupied.bytes),
+            at_least || occupied.at_least,
+        )
+    })
 }
 
 /// Les exécutions de la quarantaine et l'état de leurs éléments, après le

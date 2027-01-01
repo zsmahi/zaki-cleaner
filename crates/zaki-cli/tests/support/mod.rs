@@ -19,6 +19,8 @@ pub struct TestEnvironment {
     pub processes: Option<Vec<String>>,
     /// Un programme de plus, ouvert dès que sa cellule est vraie.
     pub opened: Option<(String, std::rc::Rc<std::cell::Cell<bool>>)>,
+    /// Avance de l'heure, en jours.
+    pub days: u32,
     system: zaki_infra::SystemEnvironment,
 }
 
@@ -31,6 +33,7 @@ impl TestEnvironment {
             caches: zaki_infra::CacheRoots::default(),
             processes: Some(Vec::new()),
             opened: None,
+            days: 30,
             system: zaki_infra::SystemEnvironment::new(),
         }
     }
@@ -74,7 +77,7 @@ impl Environment for TestEnvironment {
         self.system.protected_paths()
     }
     fn now(&self) -> SystemTime {
-        self.system.now() + Duration::from_secs(30 * 24 * 60 * 60)
+        self.system.now() + Duration::from_secs(24 * 60 * 60) * self.days
     }
     fn quarantine_dir(&self) -> Result<PathBuf, QuarantineRefused> {
         Ok(self.quarantine())

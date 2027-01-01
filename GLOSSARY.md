@@ -200,8 +200,12 @@ Place sur le disque des fichiers qui se trouvent en quarantaine au moment où on
 _À éviter_ : taille mise en quarantaine (somme des tailles, figée au moment de l'exécution), espace libérable
 
 **Durée en quarantaine** :
-Temps écoulé depuis l'approbation d'une exécution, affiché à titre d'information ; inconnue si la date est future ou incohérente, et jamais un critère de sélection.
+Temps écoulé depuis l'approbation d'une exécution, affiché à titre d'information ; inconnue si la date est future ou incohérente, et jamais un critère de sélection. Elle décide seulement si le rappel s'affiche.
 _À éviter_ : âge (réservé aux candidats), ancienneté, expiration
+
+**Rappel** :
+Phrase qui dit la place occupée par ce qui est de côté depuis 7 jours ou plus. Elle ne désigne, ne coche et ne supprime rien.
+_À éviter_ : notification, alerte, expiration, nettoyage automatique
 
 **Rapport d'exécution** :
 Actions réussies, ignorées et échouées d'un plan approuvé ou d'un plan de purge approuvé, avec la taille mise en quarantaine ou l'espace libéré.
