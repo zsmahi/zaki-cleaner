@@ -1,6 +1,6 @@
 # Zaki Cleaner : plan de la préversion pour testeurs connus
 
-> **État : arrêt 0 passé le 27 décembre 2026.** Plan et cinq décisions acceptés ; `design.md` reçoit en plus la nouvelle feuille de route. Tâches 1 à 4 et 6 à 8 faites en local. **Arrêt 1 passé le 27 décembre 2026 :** accord pour envoyer `main`, puis, CI verte, lancer « Navigateurs » et « Préversion » une fois chacun. Les cases encore vides demandent la CI, l'écran ou l'utilisateur.
+> **État : arrêt 0 passé le 27 décembre 2026.** Plan et cinq décisions acceptés ; `design.md` reçoit en plus la nouvelle feuille de route. Tâches 1 à 4 et 6 à 8 faites en local. **Arrêt 1 passé le 27 décembre 2026 :** accord pour envoyer `main`, puis, CI verte, lancer « Navigateurs » et « Préversion » une fois chacun. CI de `3472af4` verte sur les trois OS (52134181734) ; « Navigateurs » n° 5 (52137304446) et « Préversion » n° 1 (52137306361) verts, un seul lancement chacun. Ce premier ZIP a expiré sans être téléchargé. « Préversion » n° 2 (53122240801), relancée avec accord le 1er janvier 2027 sur le même commit, verte. **ZIP à essayer puis à transmettre : SHA-256 `32DB65D88033AE29162A1310DCB86F38250CC75C6C854885A5195561A01C69BD`**, artefact supprimé de GitHub après téléchargement. **Arrêt 2 : essai dans Windows Sandbox réussi le 1er janvier 2027. En attente : arrêt 3**, l'accord avant le tag `v0.4.2` sur `3472af4`.
 >
 > **Pour Claude :** exécuter tâche par tâche avec les skills `tdd` puis `code-review` (mattpocock-skills). Ces cases sont le seul suivi du projet.
 >
@@ -87,11 +87,11 @@ LICENCES-RUST.html
 
 `LICENCES-RUST.html` : licences de la bibliothèque standard, telles que Rust les fournit.
 
-- [ ] Construction `--release --locked`, puis contrôles des tâches 1 à 3.
-- [ ] Le ZIP est extrait, et ce sont **ces programmes-là** qui passent `window-windows.ps1` et `e2e-windows.ps1`. La CI actuelle n'essaie que des versions `debug`.
-- [ ] SHA-256 du ZIP et numéro du commit affichés dans le résumé du travail.
-- [ ] Dépôt par `actions/upload-artifact`, version fixée, avec `archive: false` pour que le ZIP ne soit pas emballé une seconde fois, et `retention-days: 1`.
-- [ ] Construit par la CI et non sur la machine de l'utilisateur : les programmes contiennent des chemins de construction, qui seront ceux du runner.
+- [x] Construction `--release --locked`, puis contrôles des tâches 1 à 3.
+- [x] Le ZIP est extrait, et ce sont **ces programmes-là** qui passent `window-windows.ps1` et `e2e-windows.ps1`. La CI actuelle n'essaie que des versions `debug`.
+- [x] SHA-256 du ZIP et numéro du commit affichés dans le résumé du travail.
+- [x] Dépôt par `actions/upload-artifact`, version fixée, avec `archive: false` pour que le ZIP ne soit pas emballé une seconde fois, et `retention-days: 1`.
+- [x] Construit par la CI et non sur la machine de l'utilisateur : les programmes contiennent des chemins de construction, qui seront ceux du runner.
 
 **Transmission, par l'utilisateur :**
 
@@ -103,14 +103,14 @@ LICENCES-RUST.html
 
 La CI ne peut pas le prouver : le runner a déjà la DLL. Lire les imports (tâche 1) est un bon garde-fou, mais ne voit pas une DLL chargée en cours de route. La preuve se fait dans **Windows Sandbox**, sur le ZIP exact qui sera transmis.
 
-**Préparation, par l'utilisateur :** activer « Bac à sable Windows » dans les fonctionnalités de Windows (droits d'administrateur, redémarrage possible). Mettre dans `D:\zaki-essai` le ZIP et un `zaki.exe` construit avant la tâche 1, renommé `ancien-zaki.exe`. Ouvrir ce fichier `.wsb` :
+**Préparation, par l'utilisateur :** activer « Bac à sable Windows » dans les fonctionnalités de Windows (droits d'administrateur, redémarrage possible). Mettre dans `D:\git\Work\zaki-cleaner-kit\target\zaki-essai` le ZIP et un `zaki.exe` construit avant la tâche 1, renommé `ancien-zaki.exe`. Ouvrir ce fichier `.wsb` :
 
 ```xml
 <Configuration>
   <Networking>Disable</Networking>
   <MappedFolders>
     <MappedFolder>
-      <HostFolder>D:\zaki-essai</HostFolder>
+      <HostFolder>D:\git\Work\zaki-cleaner-kit\target\zaki-essai</HostFolder>
       <SandboxFolder>C:\essai</SandboxFolder>
       <ReadOnly>true</ReadOnly>
     </MappedFolder>
@@ -128,7 +128,14 @@ La CI ne peut pas le prouver : le runner a déjà la DLL. Lire les imports (tâc
 | 6 | Double-clic sur `zaki-desktop.exe` | L'accueil, avec le bouton « Analyser » |
 | 7 | Refaire la ligne 1 | Toujours `False` |
 
-- [ ] Les sept lignes sont vues par l'utilisateur, et le résultat est noté ici.
+- [x] Les sept lignes, et le résultat noté ici. Essai fait le 1er janvier 2027 par Claude, à la demande de l'utilisateur, avec un script qui refuse de tourner hors du bac à sable :
+  - Windows 11 24H2 (26100.10253), sans réseau ; WebView2 159.0.4402.78 déjà présent.
+  - Lignes 1 et 7 : `vcruntime140.dll` absente, avant et après.
+  - Ligne 2 : l'ancien `zaki.exe` échoue, code `0xC0000135` (DLL introuvable). Le témoin est valable.
+  - Ligne 3 : empreinte `32DB65D8…01C69BD`, celle du ZIP à transmettre.
+  - Lignes 4 et 5 : aide et code 2 ; « La quarantaine est vide. » et code 0.
+  - Ligne 6 : accueil affiché avec « Analyser », vu aussi sur une capture. Lancé par le script, pas par un double-clic.
+  - Pas prouvé : un Windows sans WebView2, et un compte sans droits d'administrateur.
 - [ ] Facultatif, puis fermer : suivre le guide avec l'Edge du bac à sable. Aucune donnée personnelle ne s'y trouve.
 
 **Si WebView2 manque :** la fenêtre doit afficher son message en français. Cela prouve que le programme démarre, pas que l'accueil s'affiche. Relancer alors le bac à sable avec le réseau, installer WebView2 depuis le site de Microsoft, puis refaire les lignes 1 et 6.
