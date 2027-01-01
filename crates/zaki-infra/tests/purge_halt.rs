@@ -592,31 +592,36 @@ fn purge_until_killed() {
     run(Path::new(&base), &Halting { step, halt });
 }
 
+/// Lance une sonde de ce fichier dans un autre processus, et la tue une fois bloquée.
+fn kill_once_reached(probe: &str, bench: &Bench, step: &str) {
+    let spawning = support::no_spawn();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([probe, "--exact", "--ignored", "--nocapture"])
+        .env("ZAKI_TEST_BENCH", &bench.base)
+        .env("ZAKI_TEST_STEP", step)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(spawning);
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("REACHED") {
+        line.clear();
+        let read = output.read_line(&mut line).unwrap();
+        assert_ne!(read, 0, "le fils s'est arrêté avant {step}");
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+}
+
 /// Le processus qui purge est tué juste avant, puis juste après la destruction : seul
 /// l'élément prévu peut manquer, les autres sont intacts.
 #[test]
 fn killed_process_during_purge_then_reconcile() {
     for step in ["opened", "destroyed"] {
         let bench = bench();
-        let spawning = support::no_spawn();
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["purge_until_killed", "--exact", "--ignored", "--nocapture"])
-            .env("ZAKI_TEST_BENCH", &bench.base)
-            .env("ZAKI_TEST_STEP", step)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        drop(spawning);
-        let mut output = BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        while !line.contains("REACHED") {
-            line.clear();
-            let read = output.read_line(&mut line).unwrap();
-            assert_ne!(read, 0, "le fils s'est arrêté avant {step}");
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
+        kill_once_reached("purge_until_killed", &bench, step);
         bench.assert_reconciled_after(step);
 
         // L'historique garde la date du début, et n'invente ni nombre ni place. La purge
@@ -637,4 +642,57 @@ fn killed_process_during_purge_then_reconcile() {
         assert_eq!((files, space.is_some()), (3 - gone, true), "{step}");
         assert_eq!(pasts[0].freed().unmeasured, gone, "{step}");
     }
+}
+
+/// Sonde : remet en place le premier puis le dernier fichier, et se bloque entre les deux.
+#[test]
+#[ignore = "sonde lancée par killed_process_during_restore_keeps_its_date"]
+fn restore_until_killed() {
+    let Some(base) = std::env::var_os("ZAKI_TEST_BENCH") else {
+        return;
+    };
+    let env = TestEnvironment::new(Path::new(&base));
+    let items = [Selector::Item(0), Selector::Item(2)];
+    let last = env.root.join(NAMES[2]);
+    let first = env.root.join(NAMES[0]);
+    let mut block = |_, _| {
+        if first.exists() && !last.exists() {
+            println!("REACHED");
+            loop {
+                std::thread::park();
+            }
+        }
+    };
+    zaki_application::restore("1", Some(&items), &env, &FsQuarantine, &mut block).unwrap();
+}
+
+/// Le processus qui remet en place est tué : la date du début reste, rien n'est inventé,
+/// et la remise suivante reprend et est notée en entier.
+#[test]
+fn killed_process_during_restore_keeps_its_date() {
+    let bench = bench();
+    kill_once_reached("restore_until_killed", &bench, "");
+    let env = TestEnvironment::new(&bench.base);
+    let last = [Selector::Item(2)];
+    let report =
+        zaki_application::restore("1", Some(&last), &env, &FsQuarantine, &mut |_, _| {}).unwrap();
+    assert!(!report.has_failure(), "{report:?}");
+    for name in [NAMES[0], NAMES[2]] {
+        assert_eq!(fs::read_to_string(env.root.join(name)).unwrap(), name);
+    }
+
+    let (_, pasts) = zaki_application::history(&env, &FsQuarantine).unwrap();
+    let [killed, next] = pasts[0].operations[..] else {
+        panic!("{pasts:?}");
+    };
+    let interrupted = zaki_domain::PastOutcome::Unfinished { interrupted: true };
+    assert_eq!(killed.operation, zaki_domain::Operation::Restoration);
+    assert_eq!(killed.outcome, interrupted);
+    assert!(killed.at.is_some() && next.at >= killed.at);
+    let done = zaki_domain::PastOutcome::Done {
+        files: 1,
+        space: None,
+    };
+    assert_eq!(next.outcome, done);
+    assert_eq!(pasts[0].undated_restored, 1);
 }
