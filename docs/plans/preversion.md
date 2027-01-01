@@ -164,7 +164,7 @@ Trois fuites hors de Zaki : l'invite `PS C:\Users\<nom>>` d'un terminal copié, 
 
 **Règle retenue : rien ne se copie ni ne se joint. Le testeur recopie à la main quelques réponses** (guide ci-dessous). Aucun code à écrire, et rien à masquer qui puisse être oublié. Une commande de diagnostic sans chemins ne se justifie que si ces réponses ne suffisent pas.
 
-- [ ] Relire ce tableau sur le code final, juste avant l'envoi du guide.
+- [x] Relire ce tableau sur le code final, juste avant l'envoi du guide. Fait le 1er janvier 2027 sur `3472af4` : code des cinq commandes relu, aucune ligne à changer. Dans la démonstration, accueil, résultats et confirmation n'ont montré aucun chemin.
 
 ### Tâche 7. Guide du testeur
 
@@ -172,8 +172,8 @@ Trois fuites hors de Zaki : l'invite `PS C:\Users\<nom>>` d'un terminal copié, 
 
 Le texte est dans [`docs/testeur.txt`](../testeur.txt).
 
-- [ ] Suivre le guide mot à mot dans la démonstration (fichiers d'exemple) : chaque bouton cité existe sous ce nom.
-- [ ] Imprimé, il tient sur une page.
+- [x] Suivre le guide dans la démonstration (fichiers d'exemple) : chaque bouton cité existe sous ce nom. Fait le 1er janvier 2027 avec Edge seul coché, étapes 2 à 4 : 50 fichiers mis de côté, puis 50 remis en place, et l'entrée quitte la page « Mis de côté ». « Supprimer définitivement… » vu, jamais pressé.
+- [x] Imprimé, il tient sur une page : 52 lignes une fois la plus longue coupée, pour 54 sur une page A4 du Bloc-notes (Consolas 11, marges de 20 et 25 mm). Calculé, pas imprimé.
 
 ### Tâche 8. README et documents
 
