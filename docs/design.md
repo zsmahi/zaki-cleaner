@@ -13,7 +13,7 @@ Il reprend l’idée du script de 2009, dépanner des amis dont le PC est lent, 
 - Diagnostiquer : espace disque, démarrage, processus gourmands.
 - Nettoyer : temporaires, caches, corbeille, avec taille, raison et risque affichés.
 - Explorer les gros fichiers, sans suppression automatique.
-- Fonctionner sur Windows, macOS et Linux, en français d’abord, puis en anglais.
+- Fonctionner sur Windows, macOS et Linux, en français et en anglais.
 
 **Non-objectifs** : nettoyage du registre, optimiseur de RAM, défragmentation, réparation de disque, redémarrage forcé, télémétrie.
 
@@ -75,7 +75,7 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 - Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire. `zaki clean <règle>…` (v0.2.2) n’applique que les règles nommées ; sans nom, toutes celles du système. Un seul nom inconnu refuse tout, avant le scan.
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
-- En ligne de commande, seule la réponse `oui` approuve, quelle que soit la casse (v0.4.1, ADR 0001), sans espace ni autre caractère ; dans l'interface, un bouton (voir Interface). `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; « oui » n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la confirmation.
+- En ligne de commande, seule la réponse `oui`, ou `yes` en anglais (v0.5), approuve, quelle que soit la casse (v0.4.1, ADR 0001), sans espace ni autre caractère ; dans l'interface, un bouton (voir Interface). `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; aucun mot n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la confirmation.
 - Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
 - Une règle peut nommer les programmes qui utilisent son cache (v0.2.2) : ceux qui tournent sont annoncés avant la question, avec leur nombre, sans refuser. Zaki lit le nom des processus, n'en ouvre et n'en arrête aucun ; une liste illisible est dite. Un navigateur ouvert (v0.4) est écarté, pas seulement annoncé (voir Navigateurs). S'il s'ouvre après l'analyse, la question dit que son cache sera laissé ; elle dit aussi, pour tout cache de navigateur, qu'il ne revient en général qu'avant de rouvrir le navigateur.
 - Compte rendu (v0.2.2) : au-delà de 50 éléments, réussites et ignorés sont comptés par règle ; chaque échec, introuvable ou substitut est listé en entier. Exception (v0.4) : les fichiers introuvables depuis un arrêt brutal sont comptés pour une règle qui en a plus de 50, car un cache de navigateur est noté d'avance (ADR 0010) ; `zaki quarantine <exécution>` les liste. L'interface en fait une seule alerte par mise de côté dès deux. Une ligne d'avancement toutes les 5 secondes, « Préparation… » tant que la liste d'un cache s'écrit au journal ; si elle ne peut pas être écrite, l'exécution continue.
@@ -131,15 +131,15 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 `zaki purge <exécution> [<élément>…]` détruit définitivement des fichiers en quarantaine, après affichage et confirmation. Sans liste, elle porte sur tous les éléments en quarantaine de l'exécution. La quarantaine entre volumes attend la v0.7 ; un plan de nettoyage qui contient une suppression reste refusé.
 
-**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger » en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface (ADR 0007), relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
+**Invariant** : rien n'est jamais détruit hors de la quarantaine. Dans la quarantaine, la seule destruction est celle d'un élément du plan montré à l'utilisateur, un par un ou en résumé avec sa liste complète à la demande, tout élément MODIFIÉ étant toujours nommé ; il est confirmé par « purger », ou `delete` en anglais, en ligne de commande, ou par le bouton « Supprimer définitivement » de la boîte de confirmation dans l'interface (ADR 0007), relu juste avant et inchangé. Elle porte sur un fichier à la fois, jamais sur un dossier, un lien ou une jonction.
 
 ### Sélection et confirmation
 
 - Une exécution, ou des éléments nommés de cette exécution ; à partir de la v0.2.2, nommés aussi par plage de numéros ou par règle, pour `restore` comme pour `purge`. Une plage est comparée aux éléments connus, jamais développée ; une borne ou une règle inconnue, ou une plage inversée, refuse tout. Un élément désigné par son numéro mais resté à sa place est un échec (code 3), comme, pour `purge`, un élément restauré ; restaurer un élément déjà restauré ou purger un élément déjà purgé n'en est pas un. Une plage ou une règle passe ces éléments. Ni sélection par durée, ni « tout ».
 - La quarantaine est validée, verrouillée et réconciliée avant l'affichage. Le verrou est tenu pendant la question : une autre commande est refusée (« La quarantaine est utilisée par une autre commande zaki. »).
 - Avant la question (résumé par règle au-delà de 50 éléments, voir Plan et approbation) : pour chaque élément, son numéro, son chemin d'origine, sa taille et sa place sur le disque ; les éléments « MODIFIÉ » marqués et comptés à part ; ceux qui ont un autre lien physique, qui ne libéreront rien ; ce qui ne sera pas purgé et pourquoi ; puis les totaux et « Suppression définitive : `zaki restore` ne pourra plus les rendre. »
-- En ligne de commande, seule la réponse exacte `purger` approuve ; dans l'interface, la boîte de l'ADR 0007. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
-- La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui`, 9 pour `purger`). Avec `liste <règle>` (v0.2.2), la borne suit la plus longue réponse possible ; une réponse trop longue abandonne, et son reste n'est jamais lu comme une réponse. `clean` et `purge` partagent cette fonction.
+- En ligne de commande, seule la réponse exacte `purger`, ou `delete` en anglais (v0.5), approuve ; dans l'interface, la boîte de l'ADR 0007. `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Toute autre réponse, dont `oui` et `yes`, une ligne vide ou la fin de l'entrée abandonne sans rien détruire (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la question. Un mot différent de `oui` évite que l'habitude d'une action réversible approuve une action définitive.
+- La lecture de la réponse est bornée d'après le mot attendu : sa longueur, plus 2 pour la fin de ligne, plus 1 pour voir un caractère de trop (6 octets pour `oui` et `yes`, 9 pour `purger` et `delete`). Avec `liste <règle>` (v0.2.2), la borne suit la plus longue réponse possible ; une réponse trop longue abandonne, et son reste n'est jamais lu comme une réponse. `clean` et `purge` partagent cette fonction.
 - Le plan de purge n'existe qu'en mémoire (même raison que l'ADR 0001). S'il est vide, aucune question n'est posée.
 
 ### Deux comparaisons d'identité
@@ -213,7 +213,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 ### `zaki quarantine`
 
 - Par exécution : durée en quarantaine, taille occupée, éléments avec leur état et leur taille. À partir de la v0.2.2, `zaki quarantine` résume les éléments par règle, et `zaki quarantine <exécution>` les donne tous. À la fin : le total de la taille occupée.
-- La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien.
+- La durée est donnée en jours entiers écoulés (« moins d'un jour » le premier jour). Date d'approbation future, antérieure au scan ou à 1970, ou en-tête absent : « durée inconnue ». Elle ne sélectionne jamais rien à remettre ni à supprimer ; elle décide seulement si le rappel s'affiche (v0.5).
 - Codes de sortie. 0 : la liste est donnée, même si elle montre un problème déjà noté au journal (introuvable, substitut conservé), ou un élément disparu, ou remplacé par autre chose qu'un fichier, depuis sa mise en quarantaine. 3 : la réconciliation faite par cette commande découvre un problème (un élément introuvable ou un substitut conservé ; une fois noté, il ne donne plus que 0) ou en rencontre un (exécution illisible ou non réconciliée ; code 3 tant que cela dure). 1 : quarantaine invalide ou verrouillée. 2 : usage.
 
 ### Codes de sortie de `zaki purge`
@@ -222,7 +222,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ## Navigateurs (v0.4)
 
-La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.4.3, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.5.1, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
 
 ### Ce qui est pris
 
@@ -286,7 +286,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 ### Hors périmètre
 
-- **Firefox** : v0.4.3, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
+- **Firefox** : v0.5.1, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
 - **Safari** : livré avec macOS, en v1.2. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
 - **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé, à son emplacement habituel seulement (`<Local>\Microsoft\Windows\INetCache`) : s'il a été déplacé, son nouvel emplacement n'est pas protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
@@ -311,7 +311,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
   Les flèches indiquent les dépendances de compilation.
 ```
 
-Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les ports déclarés par `application`. Les règles sont du code sensible : TOML à schéma strict et versionné (identifiant, OS, conditions, risque, explication, action autorisée). Les variables de chemins viennent d’une liste fermée résolue par les adaptateurs, et aucune commande arbitraire n’est possible.
+Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les ports déclarés par `application`. Les règles sont du code sensible : TOML à schéma strict et versionné (identifiant, OS, conditions, risque, explication en français et en anglais, action autorisée). Les variables de chemins viennent d’une liste fermée résolue par les adaptateurs, et aucune commande arbitraire n’est possible.
 
 ## Interface (v0.3)
 
@@ -331,7 +331,7 @@ Les dépendances pointent vers `domain` : les crates `infra-*` implémentent les
 +--------------+-------------------------------------------------+
 ```
 
-L'interface s'adresse d'abord à une personne non technicienne. La navigation, à gauche, n'a que deux entrées : « Nettoyage » et « Mis de côté », avec sa place occupée. Aucun score de santé, aucune alarme, aucun chiffre que le moteur ou le système n'a pas donné. Le style est fixé par `docs/design-system.md`.
+L'interface s'adresse d'abord à une personne non technicienne. La navigation, à gauche, n'a que deux entrées : « Nettoyage » et « Mis de côté », avec sa place occupée. Dessous, le choix de la langue (v0.5), qui n'est pas une entrée. Aucun score de santé, aucune alarme, aucun chiffre que le moteur ou le système n'a pas donné. Le style est fixé par `docs/design-system.md`.
 
 Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le rapport. Thèmes clair et sombre, tout au clavier. La liste complète des fichiers est à un clic, jamais imposée. L'interface couvre les règles existantes ; elle ne contient rien qui empêche macOS ou Linux.
 
@@ -339,7 +339,7 @@ Le parcours est toujours accueil, analyser, examiner, confirmer, puis lire le ra
 
 - L'application n'analyse jamais d'elle-même : elle s'ouvre sur l'accueil, et seul « Analyser » lance l'analyse.
 - Un anneau montre le disque du dossier personnel : la place libre et la taille, lues au système, et la part occupée en bleu. Illisible, l'anneau reste vide et l'écran dit « Espace libre inconnu ».
-- Une phrase dit que l'analyse ne déplace et ne supprime rien. « Analyser » est le seul bouton hors de la navigation, sélectionné à l'ouverture.
+- Une phrase dit que l'analyse ne déplace et ne supprime rien. « Analyser » est le seul bouton hors de la navigation, sélectionné à l'ouverture. Le rappel (v0.5) est une phrase, sans bouton ni lien.
 - « Arrêter » pendant l'analyse ramène à l'accueil. Aucun plan ne sort d'une analyse arrêtée.
 - S'il existe des fichiers mis de côté, la navigation dit leur place sur tous les écrans et mène à leur page, « Mis de côté ». Les lire réconcilie leur journal, comme `zaki quarantine`. S'il n'y en a jamais eu, rien n'est créé.
 
@@ -381,6 +381,7 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 - Une remise en place ne demande pas de confirmation : elle ne peut rien écraser. Un fichier dont la place est prise reste de côté, et le rapport le dit.
 - Un fichier modifié depuis sa mise de côté est remis en place tel quel, et signalé.
 - Un problème qui touche ces fichiers est annoncé sur l'accueil, les résultats et les rapports, et détaillé ici, jusqu'à la fermeture de la fenêtre.
+- En bas, deux liens (v0.5) : « Voir l'historique » et « Signaler un problème… ».
 
 ### Quand quelque chose manque
 
@@ -394,6 +395,36 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 - Un identifiant de plan inconnu, déjà utilisé ou abandonné est refusé.
 - Clavier de la boîte : les cas énumérés dans l'ADR 0007.
 - Mise de côté : une touche maintenue depuis « Continuer » n'approuve rien ; quitter l'écran ne touche à rien.
+
+## Langues, rappel, historique et rapport de problème (v0.5)
+
+### Français et anglais
+
+- Fenêtre : le choix de l'utilisateur, sinon la langue de Windows. Français si elle est française, anglais pour toutes les autres. Le choix est gardé par la page, dans les données de WebView2 ; en changer ramène à l'accueil et abandonne tout plan affiché.
+- Ligne de commande : `--lang fr` ou `--lang en`, sinon la langue du système. Rien n'est retenu.
+- La langue ne change que les textes : jamais les fichiers trouvés, le plan, les codes de sortie, le journal, ni les noms de commandes, de règles et de champs JSON.
+- Seul le mot de la langue affichée approuve. Celui de l'autre langue abandonne, avec la raison.
+- Chaque phrase est écrite une fois, avec ses deux versions : en oublier une ne compile pas. Un test refuse toute phrase écrite ailleurs, un autre compare les deux langues sur chaque issue et chaque écran.
+- Un message du système est montré tel quel, dans sa langue, et annoncé comme tel.
+
+### Rappel
+
+- Une phrase, sur l'accueil et à la fin de `zaki quarantine`, dit la place de ce qui est de côté depuis 7 jours ou plus. Une durée inconnue ne compte pas.
+- Zaki ne supprime rien de lui-même, quelle que soit la durée. Le rappel ne coche, n'ouvre et ne désigne rien. Ni notification, ni programme en tâche de fond.
+
+### Historique
+
+- Une vue en lecture des journaux, sans donnée de plus : par mise de côté, même vidée, sa date et ce que sont devenus ses fichiers. En ligne de commande, `zaki quarantine` le montre déjà.
+- Le journal ne note ni la date d'une remise en place ou d'une suppression, ni l'espace libéré : l'écran le dit et ne les invente pas.
+- Zaki n'efface pas l'historique.
+
+### Rapport de problème
+
+- Dans la fenêtre seulement : versions, règles, nombres, tailles, causes et numéros d'erreur, depuis l'ouverture de la fenêtre. Il ne lance aucune lecture.
+- Jamais de chemin, de nom, de date, de message du système ni de texte tapé. Rien n'est masqué : le type d'une ligne n'a pas de place pour un texte libre.
+- Montré en entier, puis copié sur un clic, à l'identique. Zaki ne l'envoie jamais.
+- Il montre quels programmes Zaki a trouvés, et l'écran le dit. Il est « sans nom ni chemin », pas « anonyme ».
+- Preuve : le même scénario, joué avec d'autres noms de compte, de profils et de fichiers, donne exactement le même rapport ; hors des mots prévus, il ne contient que des chiffres et de la ponctuation.
 
 ## Étapes, tests et open source
 
@@ -409,8 +440,9 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.4** | Cache de cinq navigateurs, sous Windows : Chrome, Edge, Brave, Opera, Vivaldi | Mots de passe, cookies, favoris, historique et sessions jamais touchés, prouvé avec chaque vrai navigateur livré |
 | **v0.4.1** | Corrections de la v0.4 : avertissement de la purge, réponses à la question | Les cinq navigateurs repassent leur essai |
 | **v0.4.2** | Préversion pour quelques testeurs connus, sous Windows 11 : ZIP non signé, transmis à la main | Les deux programmes démarrent sur un Windows neuf ; aucun retour demandé n'expose de chemin personnel |
-| **v0.4.3** | Cache de Firefox, sous Windows, s'il est prouvé | Même critère que la v0.4 ; redémarrage et profils prouvés d'abord |
-| **v0.5** | Anglais et français ; rappel de l'espace mis de côté ; historique ; rapport de problème anonymisé | Rien n'est supprimé automatiquement ; le rapport est montré en entier avant d'être copié, ne contient ni chemin ni nom de compte, et Zaki ne l'envoie pas |
+| **v0.4.3** | Seulement au besoin : corrections de la préversion, depuis le tag `v0.4.2` | Rien de la v0.5 ; mêmes essais que la v0.4.2 |
+| **v0.5** | Anglais et français ; rappel de l'espace mis de côté ; historique ; rapport de problème | Aucun texte non traduit ; rien n'est supprimé automatiquement ; le rapport est montré en entier avant d'être copié, ne contient ni chemin ni nom, et Zaki ne l'envoie pas |
+| **v0.5.1** | Cache de Firefox, sous Windows, s'il est prouvé | Même critère que la v0.4 ; redémarrage et profils prouvés d'abord |
 | **v0.6** | Corbeille ; exclusions choisies par l'utilisateur | Conception et ADR propres, acceptés avant le code ; une exclusion ne peut que retirer des fichiers, jamais en ajouter |
 | **v0.7** | Mise de côté entre volumes ; diagnostic en lecture seule des gros fichiers et des programmes au démarrage | Aucun original n’est retiré avant que sa copie soit vérifiée ; le diagnostic ne modifie rien |
 | **v0.8** | Caches d'applications et de développeur | Chaque dossier prouvé avec la vraie application ; aucun autre dossier touché |
@@ -419,9 +451,9 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v1.1** | Publication sous Linux | Mêmes garanties que sous Windows |
 | **v1.2** | Publication sous macOS, cache de Safari | Mêmes garanties que sous Windows |
 
-Feuille de route revue le 27 décembre 2026. Après la v1.0, sans numéro : analyse planifiée, qui n'approuve ni ne nettoie rien (ADR 0001), et recherche de doublons. Seule la désactivation réversible des programmes au démarrage, prévue avant en v1.4, n'a pas encore de place.
+Feuille de route revue le 27 décembre 2026 et le 1er janvier 2027. Après la v1.0, sans numéro : analyse planifiée, qui n'approuve ni ne nettoie rien (ADR 0001), et recherche de doublons. Seule la désactivation réversible des programmes au démarrage, prévue avant en v1.4, n'a pas encore de place.
 
-**Préversion (v0.4.2)** : ce n'est pas une publication. Le ZIP est construit par la CI et transmis par l'auteur à des personnes qu'il connaît, avec son empreinte par un autre moyen. Ni page Release, ni annonce, ni signature. Les programmes ne dépendent d'aucune bibliothèque Visual C++ à installer. Un testeur recopie ses constats à la main : les sorties, les écrans de détail et le journal contiennent des chemins personnels.
+**Préversion (v0.4.2)** : ce n'est pas une publication. Le ZIP est construit par la CI et transmis par l'auteur à des personnes qu'il connaît, avec son empreinte par un autre moyen. Ni page Release, ni annonce, ni signature. Les programmes ne dépendent d'aucune bibliothèque Visual C++ à installer. Un testeur recopie ses constats à la main : les sorties, les écrans de détail et le journal contiennent des chemins personnels. Les retours ne bloquent pas la v0.5 ; une correction part du tag `v0.4.2`, puis est reportée sur `main`.
 
 La CI reste obligatoire sur les trois OS dans toutes les versions.
 
@@ -429,7 +461,7 @@ La CI reste obligatoire sur les trois OS dans toutes les versions.
 
 **Open source (proposition)** : licence Apache-2.0 et règles rédigées indépendamment, avec leur source notée, sans copier le code ni les définitions de BleachBit, sous GPL. Chaque nouvelle règle passe par une revue et un test.
 
-**Laissé à l’implémentation** : format exact du journal (ses exigences sont fixées plus haut), durée de quarantaine.
+**Laissé à l’implémentation** : format exact du journal (ses exigences sont fixées plus haut).
 
 ## Annexe : dépendances de compilation
 

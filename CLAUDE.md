@@ -5,7 +5,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
 - `docs/design-system.md` : couleurs, typographie, espacements et composants de l'interface.
-- Plan en cours : `docs/plans/preversion.md` (v0.4.2, ZIP pour testeurs connus). En attente : Firefox, en v0.4.3, étape B de `docs/plans/v0.4.1.md`, sans preuve ni code avant un nouvel accord. Clos : étape A de `docs/plans/v0.4.1.md` (tag `v0.4.1`), `docs/plans/v0.4.md` (cache des navigateurs, tag `v0.4.0` ; Edge seul essayé sur une vraie machine), `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
+- Plan en cours : `docs/plans/v0.5.md` (anglais et français, rappel, historique, rapport de problème). Préversion (v0.4.2, ZIP pour testeurs connus) : `docs/plans/preversion.md` ; une correction part du tag `v0.4.2`, sans rien de la v0.5, et prend le numéro v0.4.3. En attente : Firefox, en v0.5.1, étape B de `docs/plans/v0.4.1.md`, sans preuve ni code avant un nouvel accord. Clos : étape A de `docs/plans/v0.4.1.md` (tag `v0.4.1`), `docs/plans/v0.4.md` (cache des navigateurs, tag `v0.4.0` ; Edge seul essayé sur une vraie machine), `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables

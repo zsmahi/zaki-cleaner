@@ -8,6 +8,8 @@
 >
 > **Envois :** aucun sans accord, demandé à chaque fois.
 
+> **Depuis le 1er janvier 2027 :** Firefox passe en **v0.5.1**, après la v0.5 (`v0.5.md`). La v0.5 n'attend pas les retours. Une correction de la préversion part du tag `v0.4.2` et prend le numéro v0.4.3.
+
 **But :** remettre à quelques personnes connues un ZIP qui démarre sur leur Windows, avec un guide d'une page, et recevoir leurs retours sans leurs données personnelles.
 
 **Hors périmètre :** signature (SignPath, Certum), installeur, page Release, annonce publique, Firefox, Windows 10, nouvelles règles, mise à jour automatique.
