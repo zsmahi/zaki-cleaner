@@ -136,6 +136,10 @@ Le même squelette que les résultats : titre et taille en haut, détail qui dé
 
 Une carte sans case ni couleur de catégorie : date en gras, taille à droite, nombre de fichiers, puis « Remettre en place », « Supprimer définitivement… » et le lien « Voir les fichiers ».
 
+### Historique
+
+Un écran à part, avec « Retour », ouvert par un lien en bas de « Mis de côté ». En haut, l'espace libéré noté en tout, en gras, et ce que ce chiffre mesure en texte secondaire ; rien si rien n'a été supprimé. Une mise de côté illisible y est dite « pas comptée ». Puis une carte par mise de côté, sans bouton : date et nombre de fichiers en gras, et une ligne par opération.
+
 ### Boîte de confirmation
 
 Réservée à la suppression définitive. 540 px de large.

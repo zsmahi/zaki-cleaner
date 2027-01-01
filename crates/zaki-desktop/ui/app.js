@@ -25,7 +25,7 @@ let frozen = null;
 let deleting = null;
 
 const SCREENS = [
-  "home", "working", "refused", "exam", "confirm", "moving", "report", "aside", "files",
+  "home", "working", "refused", "exam", "confirm", "moving", "report", "aside", "history", "files",
 ];
 
 /** Icônes de Windows (Segoe Fluent Icons), par catégorie. */
@@ -63,6 +63,7 @@ function show(screen) {
 /** L'utilisateur change d'entrée. */
 function go(track) {
   abandon();
+  if (place.aside === "history") place.aside = "aside";
   here = track;
   show(place[track]);
   // Rien d'affiché : peut-être une lecture refusée, que l'on retente.
@@ -177,6 +178,40 @@ async function putBack({ id, browser }) {
   const report = await operate(t("moving.back"), "restore", { id }, browser);
   if (report.state === "refused") refuseAside(report);
   else tell(report, "aside");
+}
+
+/** L'historique : relu à chaque ouverture, rien ne s'y fait. */
+async function openHistory() {
+  const state = $("past-state");
+  state.classList.remove("unseen");
+  text(state, place.cleaning === "working" ? t("history.waiting") : t("history.reading"));
+  past({ runs: [] });
+  reach("history", "aside");
+  const found = await invoke("history").catch(() => ({ message: t("history.unread"), runs: [] }));
+  warn(found);
+  // Affiché, il suffit ; le lecteur d'écran, lui, doit l'apprendre.
+  const shown = !found.message && found.runs.length > 0;
+  state.classList.toggle("unseen", shown);
+  text(state, shown ? t("history.ready") : found.message ?? t("history.empty"));
+  past(found);
+}
+
+function past({ freed, runs }) {
+  text($("past-freed"), freed);
+  $("past-measure").hidden = !freed;
+  const when = (date) => (date ? day(date) : t("held.unknown"));
+  $("past-runs").replaceChildren(
+    ...runs.map(({ date, files, dated, now }) => {
+      const section = document.createElement("section");
+      const title = document.createElement("h2");
+      const lines = document.createElement("ul");
+      section.className = "past";
+      title.textContent = files ? t("history.run", { when: when(date), files }) : when(date);
+      list(lines, [...dated.map((line) => t("history.line", { when: when(line.date), what: line.text })), ...now]);
+      section.append(title, lines);
+      return section;
+    }),
+  );
 }
 
 function refuseAside({ message, details }) {
@@ -614,6 +649,12 @@ $("back").addEventListener("click", () => {
   show(place[here]);
   // La ligne a pu être redessinée entre-temps.
   if (listed.opener.isConnected) listed.opener.focus();
+});
+
+$("to-history").addEventListener("click", openHistory);
+$("leave-history").addEventListener("click", () => {
+  reach("aside", "aside");
+  $("to-history").focus();
 });
 
 $("analyse").addEventListener("click", analyse);

@@ -461,7 +461,7 @@ pub fn files(lang: Lang, count: usize) -> String {
 }
 
 /// Chiffres groupés par trois : « 9 012 », « 9,012 ».
-fn grouped(lang: Lang, count: usize) -> String {
+pub fn grouped(lang: Lang, count: usize) -> String {
     let separator = match lang {
         Lang::Fr => ' ',
         Lang::En => ',',

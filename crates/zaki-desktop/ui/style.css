@@ -668,7 +668,8 @@ footer p {
   margin-top: 16px;
 }
 
-.held {
+.held,
+.past {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0 16px;
@@ -678,7 +679,8 @@ footer p {
   background: var(--color-card);
 }
 
-.held + .held {
+.held + .held,
+.past + .past {
   margin-top: 4px;
 }
 
@@ -686,7 +688,8 @@ footer p {
   grid-column: 1 / -1;
 }
 
-.held h2 {
+.held h2,
+.past h2 {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
@@ -699,6 +702,25 @@ footer p {
 
 .held .link {
   margin-top: 12px;
+}
+
+/* Historique */
+
+.past {
+  display: block;
+}
+
+.past ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+
+#past-freed {
+  font-weight: 600;
+}
+
+#past-runs {
+  margin-top: 16px;
 }
 
 /* Suppression définitive : le rouge, pour cela seulement */

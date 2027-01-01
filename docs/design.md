@@ -98,7 +98,7 @@ Un substitut conservé (dossier, lien ou jonction qui a pris la place de la cibl
 
 ### Journal et réconciliation
 
-- Un dossier par exécution dans la quarantaine : un journal et les fichiers numérotés. Le journal est en ajout seul, une ligne par enregistrement avec sa somme de contrôle, chemins encodés sans perte. Il sert d’historique.
+- Un dossier par exécution dans la quarantaine : un journal et les fichiers numérotés. Le journal est en ajout seul, une ligne par enregistrement avec sa somme de contrôle, chemins encodés sans perte. Il dit seul où est chaque fichier. Les dates des suppressions et des remises en place sont notées à part (v0.5, ADR 0011).
 - Une seule commande à la fois touche la quarantaine (verrou exclusif du système, libéré si le processus meurt).
 - Pour chaque élément : `prévu` et synchronisation du journal, vérification et déplacement, synchronisation des dossiers (Unix), seconde vérification, puis l’issue et synchronisation. Sous Unix, les dossiers sont aussi synchronisés à la création de l’exécution et du journal. Pour un cache de navigateur, tous les `prévu` d’un dossier sont écrits et synchronisés avant son premier déplacement, et ceux qui sont laissés reçoivent « non exécuté » (ADR 0010).
 - Si l’écriture ou la synchronisation du journal échoue, plus rien n’est déplacé.
@@ -414,8 +414,10 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 
 ### Historique
 
-- Une vue en lecture des journaux, sans donnée de plus : par mise de côté, même vidée, sa date et ce que sont devenus ses fichiers. En ligne de commande, `zaki quarantine` le montre déjà.
-- Le journal ne note ni la date d'une remise en place ou d'une suppression, ni l'espace libéré : l'écran le dit et ne les invente pas.
+- Un écran en lecture, ouvert depuis « Mis de côté » : par mise de côté, même vidée, sa date, puis chaque suppression et chaque remise en place avec sa date, son nombre de fichiers et, pour une suppression, l'espace libéré ; enfin ce qui est encore de côté, à vérifier, resté à sa place ou introuvable. Aucune action n'y est possible. En ligne de commande, `zaki quarantine` donne déjà l'état de chaque fichier, sans ces dates.
+- Dates et espace libéré sont notés dans `history`, à côté du journal, qui ne change pas (ADR 0011). Deux lignes par opération, en ajout seul. Rien de ce qui remet, supprime ou réconcilie ne lit ce fichier ; s'il ne s'écrit pas, le rapport le dit, avec le même résultat et le même code de sortie.
+- Ce que `history` ne dit pas, ou que le journal ne confirme pas, est « inconnu », jamais estimé : opération d'une version plus ancienne, ligne abîmée, suppression interrompue.
+- L'espace est celui de « Taille et place sur le disque ». Il s'écrit « Espace libéré noté : environ X », puis le nombre de fichiers non mesurés ; si rien n'est connu, « inconnu ». Jamais « au moins » : la place gagnée peut être moindre.
 - Zaki n'efface pas l'historique.
 
 ### Rapport de problème

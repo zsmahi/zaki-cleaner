@@ -50,6 +50,7 @@ fn a_whole_visit_is_in_english() {
     let report = call("restore", json!({ "id": id }));
     let title = report["title"].as_str().unwrap();
     assert!(title.ends_with("files put back"), "{title}");
+    call("history", json!({}));
     // Un refus : cette liste n'est plus celle montrée.
     let late = call("set_aside", json!({ "id": plan["id"] }));
     let message = "This list is no longer the one you were shown. No file was touched.";

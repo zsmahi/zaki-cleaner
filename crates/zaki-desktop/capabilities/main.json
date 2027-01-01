@@ -5,6 +5,7 @@
   "permissions": [
     "allow-texts",
     "allow-home",
+    "allow-history",
     "allow-analyse",
     "allow-progress",
     "allow-stop",

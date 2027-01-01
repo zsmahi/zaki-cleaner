@@ -296,6 +296,18 @@ fn an_unusable_history_changes_no_decision() {
     assert_eq!(said, expected);
     assert_eq!(fs::read_dir(bench.history()).unwrap().count(), 0);
 
+    // Un lien vers un dossier du dehors : ni suivi, ni rempli.
+    let link = |bench: &Bench| {
+        let outside = bench.base.join("vers");
+        if !outside.exists() {
+            fs::create_dir(&outside).unwrap();
+            support::link_dir(&outside, &bench.history());
+        }
+    };
+    let (bench, said) = played(&link);
+    assert_eq!(said, expected);
+    assert_eq!(fs::read_dir(bench.base.join("vers")).unwrap().count(), 0);
+
     let read_only = |bench: &Bench| {
         if !bench.history().exists() {
             fs::write(bench.history(), "").unwrap();

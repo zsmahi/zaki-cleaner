@@ -388,7 +388,7 @@ fn occupied(contents: Option<&[FoundEntry]>) -> Occupied {
     occupied
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Listing {
     pub reconciled: Vec<Reconciled>,
     pub executions: Vec<ExecutionSummary>,
@@ -441,7 +441,7 @@ pub fn list<Q: Quarantine>(
     survey(env, quarantine, |_, _, _| {})
 }
 
-/// `each` voit aussi le journal de chaque exécution, vide s'il est illisible.
+/// `each` voit aussi le journal de chaque exécution, vide s'il est illisible ou incohérent.
 pub(crate) fn survey<Q: Quarantine>(
     env: &impl Environment,
     quarantine: &Q,
@@ -461,8 +461,11 @@ pub(crate) fn survey<Q: Quarantine>(
                     (None, Err(reason))
                 }
                 Ok(execution) => {
-                    each(&locked, &name, &execution.records);
-                    described(&execution.records, &execution.store)
+                    let described = described(&execution.records, &execution.store);
+                    let believed = described.1.is_ok();
+                    let records = if believed { &*execution.records } else { &[] };
+                    each(&locked, &name, records);
+                    described
                 }
             };
             ExecutionSummary {

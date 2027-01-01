@@ -12,8 +12,9 @@ use zaki_application::text::{
 };
 use zaki_application::{
     BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Lang, Progress,
-    QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
-    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use, tr,
+    QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean,
+    history, list, prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while,
+    tools_in_use, tr,
 };
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
@@ -21,6 +22,7 @@ use zaki_infra::{FsQuarantine, disk_space};
 use crate::aside::{Alert, Aside, alerts};
 use crate::deletion::Deletion;
 use crate::files::{DETAILS, screen_files, size_text};
+use crate::past;
 use crate::report::{self, Noted, Report, Verb};
 use crate::words::{Words, words};
 
@@ -33,6 +35,8 @@ pub trait Engine: Send + Sync {
     fn analyse(&self, lang: Lang, watch: Watch) -> Option<Result<Exam, Refusal>>;
     /// Ce qui est déjà de côté, sans rien analyser.
     fn aside(&self, lang: Lang) -> Result<Aside, Refusal>;
+    /// Ce que sont devenus les fichiers de chaque mise de côté, et les problèmes vus.
+    fn history(&self, lang: Lang) -> Result<(Value, Vec<Alert>), Refusal>;
     /// Les lignes d'un plan figé, programmes ouverts relus à l'instant.
     fn rows(&self, lang: Lang, plan: &CleaningPlan) -> Vec<Value>;
     /// Met de côté un plan que l'utilisateur vient d'approuver.
@@ -123,18 +127,23 @@ where
 
     fn aside(&self, lang: Lang) -> Result<Aside, Refusal> {
         let env = &self.0;
-        let dir = env.quarantine_dir().map_err(|refused| {
-            Refusal::unavailable(lang, &QuarantineUnavailable::Refused(refused))
-        })?;
-        // Absente, la lire la créerait : rien n'est créé à la première ouverture.
-        let absent = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
-        if dir.symlink_metadata().is_err_and(absent) {
+        let Some(dir) = self.existing_quarantine(lang)? else {
             return Ok(Aside::default());
-        }
+        };
         let listing =
             list(env, &FsQuarantine).map_err(|error| Refusal::unavailable(lang, &error))?;
         let rules = rules_for(env.platform()).unwrap_or_default();
         Ok(Aside::new(lang, &listing, &dir, &FsQuarantine, &rules, env))
+    }
+
+    fn history(&self, lang: Lang) -> Result<(Value, Vec<Alert>), Refusal> {
+        let (listing, pasts) = match self.existing_quarantine(lang)? {
+            None => Default::default(),
+            Some(_) => history(&self.0, &FsQuarantine)
+                .map_err(|error| Refusal::unavailable(lang, &error))?,
+        };
+        let view = past::view(lang, &listing, &pasts, &FsQuarantine);
+        Ok((view, self.alerts(&listing.reconciled)))
     }
 
     fn rows(&self, lang: Lang, plan: &CleaningPlan) -> Vec<Value> {
@@ -297,6 +306,15 @@ fn disk_name(lang: Lang, path: &Path) -> String {
 }
 
 impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
+    /// `None` : absente. La lire la créerait : rien n'est créé à la première ouverture.
+    fn existing_quarantine(&self, lang: Lang) -> Result<Option<PathBuf>, Refusal> {
+        let dir = self.0.quarantine_dir().map_err(|refused| {
+            Refusal::unavailable(lang, &QuarantineUnavailable::Refused(refused))
+        })?;
+        let absent = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
+        Ok((!dir.symlink_metadata().is_err_and(absent)).then_some(dir))
+    }
+
     fn alerts(&self, reconciled: &[Reconciled]) -> Vec<Alert> {
         let dir = self.0.quarantine_dir().unwrap_or_default();
         alerts(reconciled, &dir)

@@ -666,3 +666,21 @@ fn a_refused_plan_is_not_recorded() {
         (None, vec![])
     );
 }
+
+/// Un journal incohérent n'est pas cru : aucun nombre n'en sort.
+#[test]
+fn an_inconsistent_journal_has_no_past() {
+    let log = Log::default();
+    let (quarantine, _) = three(&log);
+    run(&quarantine);
+    let env = FakeEnv { now: now() };
+    let (_, pasts) = crate::history(&env, &&quarantine).unwrap();
+    assert_eq!(pasts[0].operations.len(), 1);
+    let executions = quarantine.executions.borrow();
+    let stored = executions["1"].as_ref().unwrap();
+    stored.records.borrow_mut().push(Record::Purged { item: 0 });
+    drop(executions);
+    let (listing, pasts) = crate::history(&env, &&quarantine).unwrap();
+    assert!(listing.executions[0].elements.is_err());
+    assert_eq!(pasts, [zaki_domain::Past::default()]);
+}

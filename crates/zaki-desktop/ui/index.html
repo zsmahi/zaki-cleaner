@@ -196,6 +196,22 @@
         <button type="button" id="reload" class="second" hidden data-text="held.reload"></button>
         <div id="held-rows"></div>
       </div>
+      <footer class="zone">
+        <button type="button" id="to-history" class="link" data-text="history.open"></button>
+      </footer>
+    </main>
+
+    <main id="history" class="screen" hidden>
+      <header class="zone">
+        <h1 tabindex="-1" data-text="history.title"></h1>
+        <button type="button" id="leave-history" class="second" data-text="back"></button>
+      </header>
+      <div class="zone">
+        <p id="past-state" role="status"></p>
+        <p id="past-freed" hidden></p>
+        <p id="past-measure" class="muted" hidden data-text="history.measure"></p>
+        <div id="past-runs"></div>
+      </div>
     </main>
 
     <main id="files" class="screen" hidden>

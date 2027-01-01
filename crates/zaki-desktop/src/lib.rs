@@ -7,6 +7,7 @@ mod deletion;
 mod desk;
 mod files;
 mod page;
+mod past;
 mod report;
 mod session;
 pub mod words;
@@ -76,6 +77,7 @@ pub fn build<R: Runtime>(
         .invoke_handler(tauri::generate_handler![
             page::texts,
             session::home,
+            session::history,
             session::analyse,
             session::progress,
             session::stop,

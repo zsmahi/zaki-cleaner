@@ -4,6 +4,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         "texts",
         "home",
+        "history",
         "analyse",
         "progress",
         "stop",

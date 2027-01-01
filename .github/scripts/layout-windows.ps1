@@ -220,6 +220,25 @@ held({
 })
 '@
 
+# L'historique, avec tout ce qu'une ligne peut dire.
+$longHistory = @'
+(() => {
+  go("aside");
+  reach("history", "aside");
+  text($("past-state"), "");
+  const space = L("Espace libéré noté : environ 1023\u00a0Mo. 11\u00a0394\u00a0fichiers non mesurés.", "Freed space recorded: about 1023\u00a0MB. 11,394\u00a0files not measured.");
+  past({ freed: space + L(" Une mise de côté illisible n'est pas comptée.", " One unreadable set-aside is not counted."), runs: [
+    { date: 1754000000000, files: L("1\u00a0234\u00a0567\u00a0fichiers mis de côté", "1,234,567\u00a0files set aside"), dated: [
+      { date: 1754100000000, text: L("11\u00a0394 supprimés. ", "11,394 deleted. ") + space },
+      { date: 1754200000000, text: L("151 remis en place.", "151 put back.") },
+      { date: 1754300000000, text: L("suppression commencée, puis interrompue. Nombre de fichiers et espace libéré : inconnus.", "deletion started, then interrupted. Number of files and freed space: unknown.") },
+      { date: null, text: L("39 supprimés. Espace libéré : inconnu.", "39 deleted. Freed space: unknown.") },
+    ], now: [L("4 encore de côté.", "4 still set aside."), L("3 à vérifier, dans « Mis de côté ».", "3 to check, in “Set aside”."), L("2 restés à leur place.", "2 left in place.")] },
+    { date: null, files: null, dated: [], now: [L("Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans C:\\", "List unreadable: these files are not touched. They are in C:\\") + "dossier-sans-espace".repeat(9)] },
+  ] });
+})()
+'@
+
 # La boîte de suppression la plus chargée, au-dessus de « Mis de côté ». Aucun plan derrière.
 $longBox = @'
 (() => {
@@ -510,6 +529,16 @@ try {
     if (-not (Read-Page "(async () => { go('aside'); document.querySelector('#held-rows .see').focus(); const old = document.activeElement; await refresh(); return !old.isConnected && document.activeElement.matches('#held-rows .see'); })()")) { throw 'La sélection se perd quand les lignes sont redessinées.' }
     if (-not (Read-Page "(async () => { document.getElementById('reload').click(); show('moving'); await refresh(); await new Promise((done) => setTimeout(done, 300)); const stays = document.getElementById('moving').checkVisibility(); show('aside'); return stays; })()")) { throw '« Actualiser » a caché une opération en cours.' }
 
+    # L'historique s'ouvre et se quitte au clavier ; la navigation ramène à la liste, jamais à lui.
+    [void] (Read-Page "document.getElementById('to-history').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('history').checkVisibility() && document.querySelectorAll('#past-runs li').length > 0" 'l''historique'
+    Write-Host "Historique : $(Read-Page "document.querySelector('#past-runs .past').innerText.replace(/\s+/g, ' ')")"
+    [void] (Read-Page "document.getElementById('leave-history').focus()")
+    Send-Enter
+    if (-not (Read-Page "document.getElementById('aside').checkVisibility() && document.activeElement.id === 'to-history'")) { throw '« Retour » ne ramène pas au lien de l''historique.' }
+    if (-not (Read-Page "(async () => { await openHistory(); go('cleaning'); go('aside'); return document.getElementById('aside').checkVisibility(); })()")) { throw 'La navigation ramène à l''historique.' }
+
     # `close` arrive parfois une demi-seconde après la fermeture. L'abandon ne l'attend pas, et
     # celui d'une boîte précédente n'abandonne pas la suivante.
     Open-Box
@@ -558,13 +587,14 @@ try {
             [void] (Read-Page "document.querySelector('#rows input').click()")
         }
         # Boutons par écran, avec les deux de la navigation et les deux langues.
-        foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
+        foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'history', 'box', 'working', 'refused') {
             if ($screen -eq 'worst') { [void] (Read-Page $worst) }
             elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
             elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
             elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = t('moving.aside'); document.getElementById('closing').textContent = t('moving.closing'); document.getElementById('moving-browsers').hidden = false; show('moving')") }
             elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
-            elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
+            elseif ($screen -eq 'history') { [void] (Read-Page $longHistory) }
+            elseif ($screen -eq 'box') { [void] (Read-Page "document.getElementById('leave-history').click()"); [void] (Read-Page $longBox) }
             elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse(t('refused.scan'), { message: L('Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', 'Another window or a zaki command is using the files set aside. No file was touched.'), details: [L('Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.', 'Close the other window or wait for the command to finish, then try again.')] })") }
             elseif ($screen -eq 'confirm') { [void] (Read-Page "document.getElementById('confirm-title').textContent = t('confirm.title', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-size').textContent = L('1023\u00a0Mo au moins', 'at least 1023\u00a0MB'); document.getElementById('confirm-see').textContent = t('see.many', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-moved').textContent = t('confirm.back'); document.getElementById('confirm-browsers').hidden = false; show('confirm')") }
             elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
@@ -589,7 +619,7 @@ try {
                     $where = "$language, $screen, $($size.name), $theme"
                     if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                     if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 6; home = 5; aside = 9; box = 12; working = 5; refused = 5 }[$screen]
+                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 6; home = 5; aside = 10; history = 5; box = 13; working = 5; refused = 5 }[$screen]
                     if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                     Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
                 }

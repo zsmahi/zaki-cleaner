@@ -179,13 +179,13 @@ fn row(
     })
 }
 
-fn milliseconds(date: SystemTime) -> Option<u64> {
+pub fn milliseconds(date: SystemTime) -> Option<u64> {
     let elapsed = date.duration_since(UNIX_EPOCH).ok()?;
     u64::try_from(elapsed.as_millis()).ok()
 }
 
 /// Les fichiers à montrer, et les numéros de ceux qui sont bien là.
-fn files_of(
+pub fn files_of(
     lang: Lang,
     execution: &ExecutionSummary,
     quarantine: &impl Quarantine,

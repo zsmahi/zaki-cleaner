@@ -134,6 +134,20 @@ impl Session {
         view
     }
 
+    /// L'historique. Attend la fin d'une analyse, qui tient peut-être la quarantaine.
+    fn history(&self) -> Value {
+        let _working = lock(&self.working);
+        let mut view = match self.engine.history(self.lang()) {
+            Ok((view, alerts)) => {
+                self.warn(alerts);
+                view
+            }
+            Err(refusal) => json!({ "message": refusal.text(), "runs": [] }),
+        };
+        self.show_alerts(&mut view);
+        view
+    }
+
     /// Ajoute à `view` ce qui est de côté, et le retient pour « Voir les fichiers ».
     fn show_aside(&self, aside: Aside, view: &mut Value) {
         self.warn(aside.alerts);
@@ -504,6 +518,12 @@ fn answered(work: impl FnOnce() -> Value) -> Result<Value, &'static str> {
 #[tauri::command(async)]
 pub fn home(session: State<'_, Session>) -> Result<Value, &'static str> {
     answered(|| session.home())
+}
+
+/// Hors du fil de la fenêtre.
+#[tauri::command(async)]
+pub fn history(session: State<'_, Session>) -> Result<Value, &'static str> {
+    answered(|| session.history())
 }
 
 /// Hors du fil de la fenêtre.

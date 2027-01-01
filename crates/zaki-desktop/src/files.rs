@@ -48,6 +48,11 @@ pub fn screen_files(lang: Lang, count: usize) -> String {
     text::files(lang, count).replace(' ', "\u{a0}")
 }
 
+/// « 1 394 », « 1,394 », sans coupure de ligne.
+pub fn screen_count(lang: Lang, count: usize) -> String {
+    text::grouped(lang, count).replace(' ', "\u{a0}")
+}
+
 /// « 12 Mo », ou « 12 Mo au moins » si une place n'a pas pu être lue.
 pub fn size_text(lang: Lang, bytes: u64, at_least: bool) -> String {
     let size = screen_size(lang, bytes);

@@ -79,6 +79,16 @@ texts! {
     "held.empty": "Aucun fichier n’est mis de côté.", "No file is set aside.";
     "held.space": "La place sera libérée à la suppression.", "The space will be freed when the files are deleted.";
     "held.reload": "Actualiser", "Refresh";
+    "history.open": "Voir l’historique", "See the history";
+    "history.title": "Historique", "History";
+    "history.measure": "C’est la place des fichiers supprimés, notée juste avant. La place gagnée sur le disque peut être différente.", "This is the space of the deleted files, recorded just before. The space gained on the disk may be different.";
+    "history.reading": "Lecture en cours…", "Reading…";
+    "history.waiting": "L’historique s’affichera à la fin de l’analyse en cours…", "The history will appear when the current scan is finished…";
+    "history.ready": "Historique affiché.", "History shown.";
+    "history.empty": "Aucun fichier n’a encore été mis de côté.", "No file has been set aside yet.";
+    "history.unread": "L’historique n’a pas pu être lu.", "The history could not be read.";
+    "history.run": "{when} · {files}", "{when} · {files}";
+    "history.line": "{when}\u{a0}: {what}", "{when}: {what}";
     "list.aside": "Fichiers à mettre de côté", "Files to set aside";
     "list.check": "À vérifier", "To check";
     "list.sizes": "Avec la taille de chaque fichier.", "With the size of each file.";

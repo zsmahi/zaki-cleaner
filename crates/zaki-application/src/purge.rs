@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use zaki_domain::{
     ApprovedPurge, Cause, Comparison, Detail, ElementState, ElementStatus, Failure, FreedSpace,
@@ -78,8 +78,8 @@ pub struct PreparedPurge<Q: Quarantine> {
     named: HashSet<u64>,
     /// Copie du plan montré : seule son approbation est acceptée.
     shown: Vec<PurgeEntry>,
-    /// L'heure, pour l'historique : avancée de ce que dure la question.
-    at: (SystemTime, Instant),
+    /// Pour dater la purge : l'heure de l'environnement et celle du système, au même instant.
+    clocks: (SystemTime, SystemTime),
     execution: OpenedExecution<Q>,
     // En dernier : le verrou est rendu après la fermeture de l'exécution.
     _locked: Q::Locked,
@@ -236,7 +236,7 @@ pub fn prepare_purge<Q: Quarantine>(
         partial_cache,
         named: selected.named,
         shown: entries.clone(),
-        at: (env.now(), Instant::now()),
+        clocks: (env.now(), SystemTime::now()),
         plan: PurgePlan::new(execution.name.clone(), entries),
         execution,
         _locked,
@@ -308,7 +308,7 @@ pub fn purge<Q: Quarantine>(
         excluded,
         named,
         shown,
-        at: (shown_at, clock),
+        clocks: (shown_at, clock),
         mut execution,
     } = prepared;
     let other = approved.execution() != execution.name || approved.entries() != shown;
@@ -316,7 +316,11 @@ pub fn purge<Q: Quarantine>(
     let mut stop = if other {
         Some(Cause::OtherPurgePlan.into())
     } else {
-        let at = shown_at + clock.elapsed();
+        // L'horloge du PC, qui avance aussi en veille et que l'on peut remettre à l'heure.
+        let at = match SystemTime::now().duration_since(clock) {
+            Ok(later) => shown_at + later,
+            Err(earlier) => shown_at - earlier.duration(),
+        };
         journal.start(Operation::Deletion, at, &locked, &execution.name);
         if execution.records.contains(&Record::SchemaRaised) {
             None

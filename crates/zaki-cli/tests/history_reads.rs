@@ -6,7 +6,7 @@ use std::fs;
 
 #[path = "support/source.rs"]
 mod source;
-use source::{code_only, production_code, sources, workspace};
+use source::{code_and_strings, production_code, sources, workspace};
 
 /// Où chaque nom peut apparaître, hors des tests.
 const ALLOWED: [(&str, &[&str]); 5] = [
@@ -27,29 +27,32 @@ const ALLOWED: [(&str, &[&str]); 5] = [
             "zaki-application/src/history.rs",
         ],
     ),
-    // Le cas d'usage : appelé par la fenêtre seulement.
+    // Le cas d'usage : appelé par la fenêtre seulement. Il est aussi générique, donc pas
+    // suivi d'une parenthèse là où il est écrit.
     (
         "history(",
-        &[
-            "zaki-application/src/history.rs",
-            "zaki-desktop/src/desk.rs",
-            "zaki-desktop/src/session.rs",
-        ],
+        &["zaki-desktop/src/desk.rs", "zaki-desktop/src/session.rs"],
     ),
 ];
 
 #[test]
 fn history_is_read_by_its_screen_only() {
     let crates = workspace().join("crates");
+    let mut named = Vec::new();
     let mut found: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for file in sources() {
         if file.ends_with("tests.rs") {
             continue;
         }
-        let code = code_only(&fs::read_to_string(&file).unwrap());
+        let source = fs::read_to_string(&file).unwrap();
+        let (code, strings) = code_and_strings(&source);
         let code = production_code(&code, &mut BTreeMap::new());
         let name = file.strip_prefix(&crates).unwrap();
         let name = name.to_str().unwrap().replace('\\', "/");
+        // Ouvrir le fichier par son nom serait une autre façon de le lire.
+        if strings.iter().any(|(_, text)| *text == "\"history\"") {
+            named.push(name.clone());
+        }
         for (word, _) in ALLOWED {
             // « history( » seul : ni « note_history( », ni « add_history( ».
             let whole = |(at, _): (usize, &str)| {
@@ -60,11 +63,10 @@ fn history_is_read_by_its_screen_only() {
             }
         }
     }
+    // `build.rs` : la commande de la page.
+    let expected = ["zaki-desktop/build.rs", "zaki-infra/src/history_file.rs"];
+    assert_eq!(named, expected);
     for (word, allowed) in ALLOWED {
-        let found = found.remove(word).unwrap_or_default();
-        assert!(
-            found.iter().all(|name| allowed.contains(&&**name)),
-            "{word} : {found:?}"
-        );
+        assert_eq!(found[word], allowed, "{word}");
     }
 }

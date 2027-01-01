@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use zaki_application::{
     CacheFolder, EntryKind, Environment, Execution, FoundEntry, ItemResult, Journal,
     LockedQuarantine, PurgeResult, Quarantine, QuarantineRefused, QuarantineUnavailable,
-    RestoreResult, ScanIssue, builtin_rules, clean, list, prepare, prepare_purge, purge,
+    RestoreResult, ScanIssue, builtin_rules, clean, history, list, prepare, prepare_purge, purge,
     quarantine_volume, restore, scan,
 };
 use zaki_domain::{
@@ -148,6 +148,8 @@ struct MeteredQuarantine {
     not_executed: Rc<Meter>,
     /// Contrôles du journal sur le disque, avant et après chaque destruction.
     on_disk: Rc<Meter>,
+    /// Lignes de l'historique.
+    history: Rc<Meter>,
     /// Les issues d'une mise en quarantaine ne sont pas écrites : tous les éléments
     /// restent « prévus », le pire cas d'une réconciliation.
     lose_outcomes: bool,
@@ -198,7 +200,8 @@ impl LockedQuarantine for MeteredLocked {
         self.0.create().map(|execution| self.wrap(execution))
     }
     fn note_history(&self, name: &str, note: &zaki_domain::HistoryNote) -> std::io::Result<()> {
-        self.0.note_history(name, note)
+        let noted = || self.0.note_history(name, note);
+        self.1.history.measure(noted)
     }
     fn past_notes(&self, name: &str) -> Vec<Option<zaki_domain::HistoryNote>> {
         self.0.past_notes(name)
@@ -230,6 +233,7 @@ struct Sample {
     planned: Reading,
     not_executed: Reading,
     on_disk: Reading,
+    history: Reading,
     protected: Reading,
     roots: Reading,
     processes: Reading,
@@ -311,6 +315,7 @@ impl Bench {
         self.quarantine.planned.take();
         self.quarantine.not_executed.take();
         self.quarantine.on_disk.take();
+        self.quarantine.history.take();
         self.env.protected.take();
         self.env.roots.take();
         self.env.processes.take();
@@ -323,6 +328,7 @@ impl Bench {
             planned: self.quarantine.planned.take(),
             not_executed: self.quarantine.not_executed.take(),
             on_disk: self.quarantine.on_disk.take(),
+            history: self.quarantine.history.take(),
             protected: self.env.protected.take(),
             roots: self.env.roots.take(),
             processes: self.env.processes.take(),
@@ -391,6 +397,7 @@ impl Bench {
         assert_eq!(restored.items.len(), files);
         assert!(restored.items.iter().all(|item| item.result == back));
         assert_eq!(self.appended(), 2 * files);
+        assert_eq!(self.samples.last().unwrap().history.calls, 2);
         journal_bytes
     }
 
@@ -464,6 +471,16 @@ impl Bench {
         assert!(report.items.iter().all(|item| purged(&item.result)));
         // Schéma 2, puis prévu et issue par fichier.
         assert_eq!(self.appended(), 2 * files + 1);
+        assert_eq!(self.samples.last().unwrap().history.calls, 2);
+
+        let (_, pasts) = self.record("historique", |bench| {
+            history(&bench.env, &bench.quarantine).unwrap()
+        });
+        assert_eq!(pasts[0].operations.len(), 1);
+        assert_eq!(
+            (pasts[0].undated_deleted, pasts[0].freed().unmeasured),
+            (0, 0)
+        );
     }
 }
 
@@ -495,7 +512,7 @@ fn median(mut values: Vec<f64>) -> f64 {
 #[test]
 fn every_command_handles_every_file() {
     let _guard = support::no_spawn();
-    for (layout, commands) in [(Layout::Tree, 6), (Layout::Flat, 8)] {
+    for (layout, commands) in [(Layout::Tree, 7), (Layout::Flat, 9)] {
         let (samples, journal_bytes) = pass(40, layout);
         assert_eq!(samples.len(), commands);
         assert!(journal_bytes > 0);
@@ -555,6 +572,13 @@ fn measure() {
                 median(column(|sample| sample.processes.time)),
                 sample.processes.calls,
             );
+            if sample.history.calls > 0 {
+                let time = median(column(|sample| sample.history.time));
+                println!(
+                    "{files:>8} |   dont historique {time:.4} ({})",
+                    sample.history.calls
+                );
+            }
             if sample.planned.calls > 0 {
                 println!(
                     "{files:>8} |   dont lignes « prévu » {:.2} ({}), « non exécuté » {:.2} ({})",

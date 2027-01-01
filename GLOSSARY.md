@@ -114,8 +114,12 @@ Mise à l'écart restaurable d'un fichier ; l'espace n'est libéré qu'à la pur
 _À éviter_ : corbeille, suppression douce
 
 **Journal** :
-Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui sert aussi d'historique ; tout un dossier de cache de navigateur y est noté avant que son premier fichier ne bouge ; lu depuis le disque, il n'est jamais cru sans revérification.
-_À éviter_ : log, rapport d'exécution, historique (comme objet distinct)
+Enregistrement durable d'une exécution, écrit avant et après chaque déplacement, qui dit seul où est chaque fichier ; tout un dossier de cache de navigateur y est noté avant que son premier fichier ne bouge ; lu depuis le disque, il n'est jamais cru sans revérification.
+_À éviter_ : log, rapport d'exécution, historique
+
+**Historique** :
+Ce que sont devenus les fichiers de chaque exécution, même vidée, avec la date et l'espace libéré de chaque suppression et remise en place quand ils ont été notés, sinon « inconnu ». Il se lit seulement : il ne décide jamais de ce qui peut être remis ou supprimé.
+_À éviter_ : journal, log, rapport d'exécution
 
 **Purge prévue** :
 Intention de détruire un élément, notée au journal avant sa destruction ; après un arrêt, la réconciliation note « constaté » si l'élément n'est plus là, sinon « non exécutée ».
