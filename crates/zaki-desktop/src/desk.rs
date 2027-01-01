@@ -13,12 +13,12 @@ use zaki_application::text::{
 use zaki_application::{
     BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Lang, Progress,
     QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
-    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
+    prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use, tr,
 };
 use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
 
-use crate::aside::{Aside, alerts};
+use crate::aside::{Alert, Aside, alerts};
 use crate::deletion::Deletion;
 use crate::files::{DETAILS, screen_files, size_text};
 use crate::report::{self, Noted, Report, Verb};
@@ -27,33 +27,35 @@ use crate::words::{Words, words};
 /// Appelé avec le nom de la règle et le nombre de fichiers vus ; `Break` arrête.
 pub type Watch<'a> = &'a mut dyn FnMut(&str, usize) -> ControlFlow<()>;
 
-/// Le moteur, vu de la fenêtre.
+/// Le moteur, vu de la fenêtre. Chaque texte rendu est dans la langue demandée.
 pub trait Engine: Send + Sync {
     /// `None` : arrêtée.
-    fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>>;
+    fn analyse(&self, lang: Lang, watch: Watch) -> Option<Result<Exam, Refusal>>;
     /// Ce qui est déjà de côté, sans rien analyser.
-    fn aside(&self) -> Result<Aside, Refusal>;
+    fn aside(&self, lang: Lang) -> Result<Aside, Refusal>;
     /// Les lignes d'un plan figé, programmes ouverts relus à l'instant.
-    fn rows(&self, plan: &CleaningPlan) -> Vec<Value>;
+    fn rows(&self, lang: Lang, plan: &CleaningPlan) -> Vec<Value>;
     /// Met de côté un plan que l'utilisateur vient d'approuver.
-    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
+    fn clean(&self, lang: Lang, frozen: Frozen, progress: Progress) -> Result<Report, Refusal>;
     /// Remet en place les fichiers d'une mise de côté. Ajoute à `found` les problèmes vus,
     /// même en cas de refus.
     fn restore(
         &self,
+        lang: Lang,
         execution: &str,
-        found: &mut Vec<String>,
+        found: &mut Vec<Alert>,
         progress: Progress,
     ) -> Result<Report, Refusal>;
     /// Fige ce qu'une mise de côté contient, sous le verrou. Rien n'est détruit. Ajoute à
     /// `found` les problèmes vus, même en cas de refus.
     fn prepare_deletion(
         &self,
+        lang: Lang,
         execution: &str,
-        found: &mut Vec<String>,
+        found: &mut Vec<Alert>,
     ) -> Result<Deletion, Refusal>;
     /// Le disque du dossier personnel. `null` : illisible, donc aucun chiffre.
-    fn disk(&self) -> Value;
+    fn disk(&self, lang: Lang) -> Value;
 }
 
 /// Ce que l'analyse a trouvé et que la fenêtre montre.
@@ -85,7 +87,7 @@ pub struct Refusal {
     pub details: Vec<String>,
 }
 
-/// Le vrai moteur , sur un environnement et un parcours donnés.
+/// Le vrai moteur, sur un environnement et un parcours donnés.
 pub struct Desk<E, F>(pub E, pub F);
 
 impl<E, F> Engine for Desk<E, F>
@@ -93,36 +95,49 @@ where
     E: Environment + Send + Sync,
     F: FileSystem + Send + Sync,
 {
-    fn analyse(&self, watch: Watch) -> Option<Result<Exam, Refusal>> {
+    fn analyse(&self, lang: Lang, watch: Watch) -> Option<Result<Exam, Refusal>> {
         let Self(env, fs) = self;
         let rules = match rules_for(env.platform()) {
             Ok(rules) => rules,
             // Un test interdit une règle intégrée invalide.
-            Err(_) => return Some(Err(Refusal::because("Une règle intégrée est invalide."))),
+            Err(_) => {
+                return Some(Err(Refusal::because(
+                    lang,
+                    tr!(
+                        lang,
+                        "Une règle intégrée est invalide.",
+                        "A built-in rule is invalid."
+                    ),
+                )));
+            }
         };
         let at = env.now();
         let report = scan_while(&rules, env, fs, &mut |rule, seen| {
-            watch(words(&rule.id).map_or(&rule.id.0, |words| words.name), seen)
+            watch(
+                words(lang, &rule.id).map_or(&rule.id.0, |words| words.name),
+                seen,
+            )
         })?;
-        Some(self.examine(&rules, &report, at))
+        Some(self.examine(lang, &rules, &report, at))
     }
 
-    fn aside(&self) -> Result<Aside, Refusal> {
+    fn aside(&self, lang: Lang) -> Result<Aside, Refusal> {
         let env = &self.0;
-        let dir = env
-            .quarantine_dir()
-            .map_err(|refused| Refusal::from(&QuarantineUnavailable::Refused(refused)))?;
+        let dir = env.quarantine_dir().map_err(|refused| {
+            Refusal::unavailable(lang, &QuarantineUnavailable::Refused(refused))
+        })?;
         // Absente, la lire la créerait : rien n'est créé à la première ouverture.
         let absent = |error: io::Error| error.kind() == io::ErrorKind::NotFound;
         if dir.symlink_metadata().is_err_and(absent) {
             return Ok(Aside::default());
         }
-        let listing = list(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
+        let listing =
+            list(env, &FsQuarantine).map_err(|error| Refusal::unavailable(lang, &error))?;
         let rules = rules_for(env.platform()).unwrap_or_default();
-        Ok(Aside::new(&listing, &dir, &FsQuarantine, &rules, env))
+        Ok(Aside::new(lang, &listing, &dir, &FsQuarantine, &rules, env))
     }
 
-    fn rows(&self, plan: &CleaningPlan) -> Vec<Value> {
+    fn rows(&self, lang: Lang, plan: &CleaningPlan) -> Vec<Value> {
         let env = &self.0;
         let tallies = tallied(plan.entries());
         let rules = rules_for(env.platform()).unwrap_or_default();
@@ -132,15 +147,29 @@ where
         );
         let row = |rule: &Rule| {
             let profiles = profiles(rule, plan.entries(), env);
-            Some(offered(rule, tallies.get(&rule.id.0)?, &running, profiles))
+            Some(offered(
+                lang,
+                rule,
+                tallies.get(&rule.id.0)?,
+                &running,
+                profiles,
+            ))
         };
         rules.iter().filter_map(row).collect()
     }
 
-    fn clean(&self, frozen: Frozen, progress: Progress) -> Result<Report, Refusal> {
+    fn clean(&self, lang: Lang, frozen: Frozen, progress: Progress) -> Result<Report, Refusal> {
         let env = &self.0;
-        let rules = rules_for(env.platform())
-            .map_err(|_| Refusal::because("Une règle intégrée est invalide."))?;
+        let rules = rules_for(env.platform()).map_err(|_| {
+            Refusal::because(
+                lang,
+                tr!(
+                    lang,
+                    "Une règle intégrée est invalide.",
+                    "A built-in rule is invalid."
+                ),
+            )
+        })?;
         let shown = frozen.plan.entries().to_vec();
         let done = clean(
             frozen.plan.approve(),
@@ -150,12 +179,12 @@ where
             frozen.scanned_at,
             progress,
         )
-        .map_err(|error| Refusal::from(&error))?;
+        .map_err(|error| Refusal::unavailable(lang, &error))?;
         let mut moved = Tally::default();
         let mut others = Vec::new();
         // Un résultat par fichier du plan, dans le même ordre.
         for (finding, (_, result)) in shown.iter().zip(&done.report.items) {
-            let (aside, note) = report::set_aside(result, &finding.rule_id);
+            let (aside, note) = report::set_aside(lang, result, &finding.rule_id);
             if aside {
                 add(&mut moved, finding);
             }
@@ -167,14 +196,15 @@ where
             }));
         }
         let verb = Verb {
-            one: "mis de côté",
-            many: "mis de côté",
-            incomplete: "Mise de côté incomplète",
+            one: lang.pick(["mis de côté", "set aside"]),
+            many: lang.pick(["mis de côté", "set aside"]),
+            incomplete: lang.pick(["Mise de côté incomplète", "Not everything was set aside"]),
         };
         Ok(Report::new(
+            lang,
             &verb,
             moved.count,
-            Some(size_text(moved.space, moved.at_least)),
+            Some(size_text(lang, moved.space, moved.at_least)),
             others,
             done.report.stopped.as_ref(),
             self.alerts(&done.reconciled),
@@ -183,19 +213,21 @@ where
 
     fn restore(
         &self,
+        lang: Lang,
         execution: &str,
-        found: &mut Vec<String>,
+        found: &mut Vec<Alert>,
         progress: Progress,
     ) -> Result<Report, Refusal> {
         // Lue d'abord : un refus ne dirait rien des problèmes que la réconciliation vient
         // de voir, et elle ne les signale qu'une fois.
-        found.extend(self.aside()?.alerts);
+        found.extend(self.aside(lang)?.alerts);
         let done = restore(execution, None, &self.0, &FsQuarantine, progress)
-            .map_err(|refused| Refusal::from(&refused))?;
+            .map_err(|refused| Refusal::refused(lang, &refused))?;
         let mut count = 0;
         let mut others = Vec::new();
         for item in &done.items {
-            let (back, note) = report::put_back(&item.result, &item.rule_id, &item.in_quarantine);
+            let (back, note) =
+                report::put_back(lang, &item.result, &item.rule_id, &item.in_quarantine);
             count += usize::from(back);
             others.extend(note.map(|note| Noted {
                 path: item.origin.clone(),
@@ -205,11 +237,12 @@ where
             }));
         }
         let verb = Verb {
-            one: "remis en place",
-            many: "remis en place",
-            incomplete: "Remise en place incomplète",
+            one: lang.pick(["remis en place", "put back"]),
+            many: lang.pick(["remis en place", "put back"]),
+            incomplete: lang.pick(["Remise en place incomplète", "Not everything was put back"]),
         };
         Ok(Report::new(
+            lang,
             &verb,
             count,
             None,
@@ -221,25 +254,26 @@ where
 
     fn prepare_deletion(
         &self,
+        lang: Lang,
         execution: &str,
-        found: &mut Vec<String>,
+        found: &mut Vec<Alert>,
     ) -> Result<Deletion, Refusal> {
-        found.extend(self.aside()?.alerts); // comme `restore`
+        found.extend(self.aside(lang)?.alerts); // comme `restore`
         let prepared = prepare_purge(execution, None, &self.0, &FsQuarantine)
-            .map_err(|refused| Refusal::from(&refused))?;
+            .map_err(|refused| Refusal::refused(lang, &refused))?;
         found.extend(self.alerts(&prepared.reconciled));
-        Deletion::new(prepared, FsQuarantine)
+        Deletion::new(lang, prepared, FsQuarantine)
     }
 
-    fn disk(&self) -> Value {
+    fn disk(&self, lang: Lang) -> Value {
         let Ok(home) = self.0.home_dir() else {
             return Value::Null;
         };
         match disk_space(&home) {
             Ok(space) if space.total > 0 => json!({
-                "name": disk_name(&home),
-                "free": screen_size(Lang::Fr, space.free),
-                "total": screen_size(Lang::Fr, space.total),
+                "name": disk_name(lang, &home),
+                "free": screen_size(lang, space.free),
+                "total": screen_size(lang, space.total),
                 "used": 1.0 - space.free as f64 / space.total as f64,
             }),
             _ => Value::Null,
@@ -248,46 +282,69 @@ where
 }
 
 /// « Disque C: », ou « Disque » là où il n'a pas de lettre.
-fn disk_name(path: &Path) -> String {
+fn disk_name(lang: Lang, path: &Path) -> String {
     use std::path::{Component, Prefix::*};
     match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Disk(letter) | VerbatimDisk(letter) => format!("Disque {}:", char::from(letter)),
-            _ => "Disque".to_owned(),
+            Disk(letter) | VerbatimDisk(letter) => {
+                tr!(lang, "Disque {}:", "Disk {}:", char::from(letter))
+            }
+            _ => tr!(lang, "Disque", "Disk"),
         },
-        _ => "Disque".to_owned(),
+        _ => tr!(lang, "Disque", "Disk"),
     }
 }
 
 impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
-    fn alerts(&self, reconciled: &[Reconciled]) -> Vec<String> {
+    fn alerts(&self, reconciled: &[Reconciled]) -> Vec<Alert> {
         let dir = self.0.quarantine_dir().unwrap_or_default();
         alerts(reconciled, &dir)
     }
 
     fn examine(
         &self,
+        lang: Lang,
         rules: &[Rule],
         report: &ScanReport,
         at: SystemTime,
     ) -> Result<Exam, Refusal> {
         let env = &self.0;
         if report.has_refused_root() {
-            let mut refusal = Refusal::because("Un dossier à analyser n'est pas celui attendu.");
-            refusal.details = details(&report.issues);
+            let mut refusal = Refusal::because(
+                lang,
+                tr!(
+                    lang,
+                    "Un dossier à analyser n'est pas celui attendu.",
+                    "A folder to scan is not the expected one."
+                ),
+            );
+            refusal.details = details(lang, &report.issues);
             return Err(refusal);
         }
-        let volume =
-            quarantine_volume(env, &FsQuarantine).map_err(|error| Refusal::from(&error))?;
-        let prepared = prepare(report, volume)
-            .map_err(|_| Refusal::because("Un dossier à analyser n'est pas celui attendu."))?;
+        let volume = quarantine_volume(env, &FsQuarantine)
+            .map_err(|error| Refusal::unavailable(lang, &error))?;
+        let prepared = prepare(report, volume).map_err(|_| {
+            Refusal::because(
+                lang,
+                tr!(
+                    lang,
+                    "Un dossier à analyser n'est pas celui attendu.",
+                    "A folder to scan is not the expected one."
+                ),
+            )
+        })?;
         // Les chiffres montrés sont ceux du plan, pas ceux de l'analyse.
         let planned = match &prepared.plan {
             Ok(plan) => plan.entries().to_vec(),
             Err(refused) if refused.reasons == [PlanRefusal::Empty] => Vec::new(),
             Err(_) => {
                 return Err(Refusal::because(
-                    "Un fichier trouvé ne peut pas être mis de côté sans risque.",
+                    lang,
+                    tr!(
+                        lang,
+                        "Un fichier trouvé ne peut pas être mis de côté sans risque.",
+                        "A file that was found cannot be set aside safely."
+                    ),
                 ));
             }
         };
@@ -300,12 +357,14 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
                 // Tout ce qui est laissé se dit, chaque phrase une fois.
                 let mut left: Vec<String> = Vec::new();
                 for skipped in report.skipped.iter().filter(|s| s.rule_id == rule.id) {
-                    left.extend(left_text(rule, &skipped.reason).filter(|t| !left.contains(t)));
+                    left.extend(
+                        left_text(lang, rule, &skipped.reason).filter(|t| !left.contains(t)),
+                    );
                 }
                 let Some(tally) = tallies.get(&rule.id.0) else {
-                    return left_alone(rule, &left);
+                    return left_alone(lang, rule, &left);
                 };
-                let mut row = offered(rule, tally, &running, profiles(rule, &planned, env));
+                let mut row = offered(lang, rule, tally, &running, profiles(rule, &planned, env));
                 // Un profil laissé ne cache pas les autres.
                 if !left.is_empty() {
                     left.splice(0..0, row["alert"].as_str().map(String::from));
@@ -319,9 +378,9 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
             "rows": rows,
             "otherDisk": match prepared.other_volume.len() {
                 0 => Value::Null,
-                n => format!("{} sur un autre disque : pas proposés.", screen_files(n)).into(),
+                n => tr!(lang, "{} sur un autre disque : pas proposés.", "{} on another disk: not proposed.", screen_files(lang, n)).into(),
             },
-            "issues": issues(&report.issues),
+            "issues": issues(lang, &report.issues),
         });
         Ok(Exam {
             at,
@@ -329,7 +388,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
             planned,
             tallies,
             // En dernier : un refus après elle perdrait les problèmes qu'elle a vus.
-            aside: self.aside()?,
+            aside: self.aside(lang)?,
             frozen: None,
         })
     }
@@ -362,51 +421,85 @@ impl Refusal {
         json!({ "state": "refused", "message": self.message, "details": self.details })
     }
 
-    pub fn because(message: &str) -> Self {
+    pub fn because(lang: Lang, message: String) -> Self {
         Self {
-            message: format!("{message} Aucun fichier n'a été touché."),
+            message: tr!(
+                lang,
+                "{message} Aucun fichier n'a été touché.",
+                "{message} No file was touched."
+            ),
             details: Vec::new(),
         }
     }
-}
 
-impl From<&QuarantineUnavailable> for Refusal {
-    fn from(error: &QuarantineUnavailable) -> Self {
+    pub fn unavailable(lang: Lang, error: &QuarantineUnavailable) -> Self {
         if *error == QuarantineUnavailable::Locked {
             let mut refusal = Self::because(
-                "Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté.",
+                lang,
+                tr!(
+                    lang,
+                    "Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté.",
+                    "Another window or a zaki command is using the files set aside."
+                ),
             );
-            let what = "Fermez l'autre fenêtre ou attendez la fin de la commande, puis réessayez.";
-            refusal.details.push(what.to_owned());
+            refusal.details.push(tr!(
+                lang,
+                "Fermez l'autre fenêtre ou attendez la fin de la commande, puis réessayez.",
+                "Close the other window or wait for the command to finish, then try again."
+            ));
             return refusal;
         }
-        let mut refusal =
-            Self::because("Le dossier des fichiers mis de côté ne peut pas être utilisé.");
-        refusal.details.push(unavailable(Lang::Fr, error));
+        let mut refusal = Self::because(
+            lang,
+            tr!(
+                lang,
+                "Le dossier des fichiers mis de côté ne peut pas être utilisé.",
+                "The folder of the files set aside cannot be used."
+            ),
+        );
+        refusal.details.push(unavailable(lang, error));
         refusal
     }
-}
 
-impl From<&ExecutionRefused> for Refusal {
-    fn from(refused: &ExecutionRefused) -> Self {
+    pub fn refused(lang: Lang, refused: &ExecutionRefused) -> Self {
         match refused {
-            ExecutionRefused::Unavailable(error) => Self::from(error),
-            ExecutionRefused::Unreadable(_) => {
-                Self::because("La liste de cette mise de côté est illisible.")
-            }
+            ExecutionRefused::Unavailable(error) => Self::unavailable(lang, error),
+            ExecutionRefused::Unreadable(_) => Self::because(
+                lang,
+                tr!(
+                    lang,
+                    "La liste de cette mise de côté est illisible.",
+                    "The list of this set-aside cannot be read."
+                ),
+            ),
             ExecutionRefused::NotReconciled => Self::because(
-                "Le journal de cette mise de côté n'a pas pu être remis en ordre : elle est laissée telle quelle.",
+                lang,
+                tr!(
+                    lang,
+                    "Le journal de cette mise de côté n'a pas pu être remis en ordre : elle est laissée telle quelle.",
+                    "The journal of this set-aside could not be put in order: it is left as it is."
+                ),
             ),
             // L'interface remet toujours une mise de côté entière.
-            ExecutionRefused::PartialCache(_) => {
-                Self::because("Un cache de navigateur ne peut être remis en place qu'en entier.")
-            }
+            ExecutionRefused::PartialCache(_) => Self::because(
+                lang,
+                tr!(
+                    lang,
+                    "Un cache de navigateur ne peut être remis en place qu'en entier.",
+                    "A browser cache can only be put back whole."
+                ),
+            ),
             ExecutionRefused::UnknownExecution(_)
             | ExecutionRefused::UnknownElements(_)
             | ExecutionRefused::UnknownRule(_)
-            | ExecutionRefused::ReversedRange(..) => {
-                Self::because("Ces fichiers ne sont plus parmi ceux mis de côté.")
-            }
+            | ExecutionRefused::ReversedRange(..) => Self::because(
+                lang,
+                tr!(
+                    lang,
+                    "Ces fichiers ne sont plus parmi ceux mis de côté.",
+                    "These files are no longer among those set aside."
+                ),
+            ),
         }
     }
 }
@@ -437,30 +530,32 @@ fn profiles(rule: &Rule, findings: &[Finding], env: &impl Environment) -> usize 
 }
 
 /// Une ligne à cocher. `profiles` : voir la fonction du même nom.
-fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse, profiles: usize) -> Value {
-    let words = words_of(rule);
+fn offered(lang: Lang, rule: &Rule, tally: &Tally, running: &ToolsInUse, profiles: usize) -> Value {
+    let words = words_of(lang, rule);
     let alert = running.get(&rule.id).map(|tools| {
         let tool = words.tool;
         if rule.root.is_browser() {
             return match tools {
-                Some(_) => format!(
-                    "{tool} est ouvert, peut-être sans fenêtre visible : son cache sera laissé. \
-                     Quittez-le avant de continuer."
-                ),
+                Some(_) => tr!(lang, "{tool} est ouvert, peut-être sans fenêtre visible : son cache sera laissé. Quittez-le avant de continuer.", "{tool} is open, perhaps with no visible window: its cache will be left. Close it completely before continuing."),
                 None => {
-                    format!("Impossible de savoir si {tool} est ouvert : son cache sera laissé.")
+                    tr!(lang, "Impossible de savoir si {tool} est ouvert : son cache sera laissé.", "Cannot tell whether {tool} is open: its cache will be left.")
                 }
             };
         }
         let open = match tools {
-            Some(_) => format!("{tool} est peut-être ouvert"),
-            None => format!("Impossible de savoir si {tool} est ouvert"),
+            Some(_) => tr!(lang, "{tool} est peut-être ouvert", "{tool} may be open"),
+            None => tr!(lang, "Impossible de savoir si {tool} est ouvert", "Cannot tell whether {tool} is open"),
         };
-        format!("{open} : mieux vaut le fermer avant de continuer.")
+        tr!(lang, "{open} : mieux vaut le fermer avant de continuer.", "{open}: it is better to close it before continuing.")
     });
     let phrase = match profiles {
         0 | 1 => words.phrase.to_owned(),
-        n => format!("{n}\u{a0}profils. {}", words.phrase),
+        n => tr!(
+            lang,
+            "{n}\u{a0}profils. {}",
+            "{n}\u{a0}profiles. {}",
+            words.phrase
+        ),
     };
     json!({
         "rule": rule.id.0,
@@ -468,91 +563,134 @@ fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse, profiles: usize) ->
         "phrase": phrase,
         "browser": rule.root.is_browser(),
         "alert": alert,
-        "size": screen_size(Lang::Fr, tally.space),
+        "size": screen_size(lang, tally.space),
         "atLeast": tally.at_least,
         "available": true,
     })
 }
 
 /// Une ligne qui ne se coche pas. Un outil absent n'en a pas.
-fn left_alone(rule: &Rule, left: &[String]) -> Option<Value> {
+fn left_alone(lang: Lang, rule: &Rule, left: &[String]) -> Option<Value> {
     if left.is_empty() {
         return None;
     }
-    let (name, alert) = (words_of(rule).name, left.join(" "));
+    let (name, alert) = (words_of(lang, rule).name, left.join(" "));
     Some(json!({ "rule": rule.id.0, "name": name, "alert": alert, "available": false }))
 }
 
 /// Ce qui est laissé, et quoi faire. `None` : un dossier absent ne se dit pas.
-fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
+fn left_text(lang: Lang, rule: &Rule, reason: &SkipReason) -> Option<String> {
     Some(match reason {
         SkipReason::Absent => return None,
-        SkipReason::Browser(BrowserSkip::BrowserOpen) => format!(
-            "{} est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous \
-             le demande, puis cliquez sur « Analyser à nouveau ».",
-            words_of(rule).tool
+        SkipReason::Browser(BrowserSkip::BrowserOpen) => tr!(
+            lang,
+            "{} est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau ».",
+            "{} is open, perhaps with no visible window. Close it completely, confirming if it asks you to, then click “Scan again”.",
+            words_of(lang, rule).tool
         ),
         SkipReason::Moved { variable } => {
-            format!("Rangé ailleurs par le réglage {variable} : laissé tel quel.")
+            tr!(
+                lang,
+                "Rangé ailleurs par le réglage {variable} : laissé tel quel.",
+                "Stored elsewhere by the {variable} setting: left as it is."
+            )
         }
         // Un navigateur a plusieurs dossiers : la phrase ne vaut que pour l'un d'eux.
         SkipReason::NotAFolder if rule.root.is_browser() => {
-            "Un de ses dossiers est un lien ou un fichier : laissé tel quel.".to_owned()
+            tr!(
+                lang,
+                "Un de ses dossiers est un lien ou un fichier : laissé tel quel.",
+                "One of its folders is a link or a file: left as it is."
+            )
         }
         SkipReason::Unreadable(error) if rule.root.is_browser() => {
-            let error = detail(Lang::Fr, error);
-            format!("Un de ses dossiers est illisible, laissé tel quel : {error}.")
+            let error = detail(lang, error);
+            tr!(
+                lang,
+                "Un de ses dossiers est illisible, laissé tel quel : {error}.",
+                "One of its folders cannot be read, left as it is: {error}."
+            )
         }
         // Un seul de ses dossiers de cache, lui aussi.
         SkipReason::Browser(BrowserSkip::IndexMissing) => {
-            "L'index d'un de ses dossiers de cache est absent ou illisible : dossier laissé tel quel.".to_owned()
+            tr!(
+                lang,
+                "L'index d'un de ses dossiers de cache est absent ou illisible : dossier laissé tel quel.",
+                "The index of one of its cache folders is missing or cannot be read: folder left as it is."
+            )
         }
         SkipReason::NotAFolder => {
-            "Son dossier est un lien ou un fichier : laissé tel quel.".to_owned()
+            tr!(
+                lang,
+                "Son dossier est un lien ou un fichier : laissé tel quel.",
+                "Its folder is a link or a file: left as it is."
+            )
         }
         SkipReason::Unreadable(error) => {
-            format!("Dossier illisible, laissé tel quel : {}", detail(Lang::Fr, error))
+            tr!(
+                lang,
+                "Dossier illisible, laissé tel quel : {}",
+                "Folder cannot be read, left as it is: {}",
+                detail(lang, error)
+            )
         }
         SkipReason::Browser(
             reason @ (BrowserSkip::ProfilesElsewhere(_) | BrowserSkip::ProfilesUnlisted(_)),
-        ) => format!("{}.", browser_reason(Lang::Fr, reason)),
-        SkipReason::Browser(reason) => format!("Laissé tel quel : {}.", browser_reason(Lang::Fr, reason)),
+        ) => format!("{}.", browser_reason(lang, reason)),
+        SkipReason::Browser(reason) => tr!(
+            lang,
+            "Laissé tel quel : {}.",
+            "Left as it is: {}.",
+            browser_reason(lang, reason)
+        ),
     })
 }
 
-fn words_of(rule: &Rule) -> Words {
+fn words_of(lang: Lang, rule: &Rule) -> Words {
     // Un test interdit une règle intégrée sans texte.
-    words(&rule.id).unwrap_or(Words {
-        name: "Autres fichiers",
-        tool: "un programme",
+    words(lang, &rule.id).unwrap_or(Words {
+        name: lang.pick(["Autres fichiers", "Other files"]),
+        tool: lang.pick(["un programme", "a program"]),
         phrase: "",
     })
 }
 
-fn issues(issues: &[ScanIssue]) -> Value {
+fn issues(lang: Lang, issues: &[ScanIssue]) -> Value {
     let summary = match issues.len() {
         0 => return Value::Null,
-        1 => "1 élément n'a pas pu être vérifié : il n'est pas proposé.".to_owned(),
-        n => format!("{n} éléments n'ont pas pu être vérifiés : ils ne sont pas proposés."),
+        1 => tr!(
+            lang,
+            "1 élément n'a pas pu être vérifié : il n'est pas proposé.",
+            "1 item could not be checked: it is not proposed."
+        ),
+        n => tr!(
+            lang,
+            "{n} éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.",
+            "{n} items could not be checked: they are not proposed."
+        ),
     };
     json!({
         "summary": summary,
-        "details": details(issues),
+        "details": details(lang, issues),
         "more": issues.len().saturating_sub(DETAILS),
     })
 }
 
-fn details(issues: &[ScanIssue]) -> Vec<String> {
-    issues.iter().take(DETAILS).map(issue_text).collect()
+fn details(lang: Lang, issues: &[ScanIssue]) -> Vec<String> {
+    issues
+        .iter()
+        .take(DETAILS)
+        .map(|issue| issue_text(lang, issue))
+        .collect()
 }
 
-fn issue_text(issue: &ScanIssue) -> String {
+fn issue_text(lang: Lang, issue: &ScanIssue) -> String {
     let label = match &issue.kind {
-        IssueKind::Vanished => "disparu pendant l'analyse".into(),
-        kind => issue_label(Lang::Fr, kind),
+        IssueKind::Vanished => tr!(lang, "disparu pendant l'analyse", "gone during the scan"),
+        kind => issue_label(lang, kind),
     };
     match issue.path.as_deref() {
-        Some(path) => format!("{} : {label}", display_path(path)),
+        Some(path) => tr!(lang, "{} : {label}", "{}: {label}", display_path(path)),
         None => label,
     }
 }

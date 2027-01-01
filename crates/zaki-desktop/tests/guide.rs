@@ -1,7 +1,7 @@
 //! Le guide des testeurs (`docs/testeur.txt`) : une page, et des boutons qui existent.
 
 const GUIDE: &str = include_str!("../../../docs/testeur.txt");
-const PAGE: &str = include_str!("../ui/index.html");
+const TEXTS: &str = include_str!("../src/page.rs");
 
 #[test]
 fn guide_names_real_buttons() {
@@ -15,8 +15,7 @@ fn guide_names_real_buttons() {
         .collect();
     assert!(named.len() >= 6, "{named:?}");
     for name in named {
-        let shown = [format!(">{name}</button>"), format!("<span>{name} <small")];
-        assert!(shown.iter().any(|tag| PAGE.contains(tag)), "{name}");
+        assert!(TEXTS.contains(&format!(": \"{name}\", \"")), "{name}");
     }
 }
 

@@ -4,6 +4,12 @@
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 
+/** Les textes, dans la langue choisie ou celle du système. */
+let texts = {};
+/** Le texte `key`, avec ses valeurs : `t("count", { done, total })`. */
+const t = (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
+const locale = () => (document.documentElement.lang === "fr" ? "fr-FR" : "en-GB");
+
 /** Les règles décochées le restent d'une analyse à l'autre. */
 const unchecked = new Set();
 /** Seule la dernière demande change l'écran ; « Arrêter » en est une. */
@@ -47,7 +53,7 @@ function text(element, value) {
 function show(screen) {
   for (const id of SCREENS) $(id).hidden = id !== screen;
   for (const [id, track] of [["to-cleaning", "cleaning"], ["to-aside", "aside"]]) {
-    $(id).disabled = screen === "moving";
+    $(id).disabled = $("language").disabled = screen === "moving";
     if (track === here) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
@@ -90,7 +96,7 @@ async function home() {
 async function refresh() {
   const before = exams;
   const found = await invoke("home").catch(() => ({
-    message: "Les fichiers déjà mis de côté n’ont pas pu être lus.",
+    message: t("home.unread"),
   }));
   ring(found.disk);
   // Même si une analyse a commencé entre-temps : sinon rien ne dirait ce qui est de côté.
@@ -102,7 +108,7 @@ function ring(disk) {
   $("used").toggleAttribute("hidden", !disk);
   if (disk) $("used").setAttribute("stroke-dasharray", `${disk.used * 100} 100`);
   text($("free"), disk?.free);
-  text($("capacity"), disk ? `libres sur ${disk.total}` : "Espace libre inconnu");
+  text($("capacity"), disk ? t("home.capacity", { total: disk.total }) : t("home.unknown"));
   text($("disk"), disk?.name);
 }
 
@@ -134,7 +140,7 @@ function warn({ attention, alerts }) {
 function heldRow(data) {
   const element = $("held-row").content.cloneNode(true);
   const find = (selector) => element.querySelector(selector);
-  const title = data.date ? `Mis de côté le ${day(data.date)}` : "Date inconnue";
+  const title = data.date ? t("held.date", { day: day(data.date) }) : t("held.unknown");
   find("h2").textContent = title;
   find("h2").id = `held-${data.id}`;
   find(".size").textContent = data.size;
@@ -158,14 +164,16 @@ function day(milliseconds) {
   const format = { day: "numeric", month: "long" };
   if (date.getFullYear() !== new Date().getFullYear()) format.year = "numeric";
   // Deux mises de côté du même jour se distinguent par l'heure.
-  const written = date.toLocaleDateString("fr-FR", format).replace(/^1 /, "1er ");
-  return `${written} à ${date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+  let written = date.toLocaleDateString(locale(), format);
+  if (locale() === "fr-FR") written = written.replace(/^1 /, "1er ");
+  const time = date.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  return t("held.day", { date: written, time });
 }
 
 /** Sans confirmation : rien ne peut être écrasé. L'examen, lui, ne vaut plus. */
 async function putBack({ id, browser }) {
   place.cleaning = "home";
-  const report = await operate("Remise en place en cours…", "restore", { id }, browser);
+  const report = await operate(t("moving.back"), "restore", { id }, browser);
   if (report.state === "refused") refuseAside(report);
   else tell(report, "aside");
 }
@@ -187,7 +195,7 @@ async function askDeletion(id, title) {
   }
   const plan = await invoke("prepare_deletion", { id }).catch(() => ({
     state: "refused",
-    message: "Ces fichiers n’ont pas pu être lus. Rien n’a été supprimé.",
+    message: t("box.unread"),
     details: [],
   }));
   document.body.inert = false;
@@ -198,20 +206,21 @@ async function askDeletion(id, title) {
   // La sélection y revient à la fermeture.
   $(`held-${id}`).parentElement.querySelector(".open-deletion").focus();
   deleting = plan.id;
-  $("deletion-title").textContent = `Supprimer définitivement ${plan.files} (${plan.size} sur le disque)\u{a0}?`;
-  $("deletion-from").textContent = `${title}\u{a0}: ${plan.from.join(", ")}.`;
+  $("deletion-title").textContent = t("box.title", { files: plan.files, size: plan.size });
+  $("deletion-from").textContent = t("box.from", { title, names: plan.from.join(", ") });
   text($("deletion-linked"), plan.linked);
   text($("deletion-excluded"), plan.excluded);
   text($("deletion-condemned"), plan.condemned);
   $("deletion-condemned").parentElement.hidden = !plan.condemned;
   const { length } = plan.modified;
-  const plural = length > 1 ? "s" : "";
-  text($("modified-title"), length && `${number(length)}\u{a0}fichier${plural} modifié${plural} depuis l’analyse\u{a0}:`);
+  const count = number(length);
+  const changed = length > 1 ? t("box.changed_many", { count }) : t("box.changed_one", { count });
+  text($("modified-title"), length && changed);
   $("modified").replaceChildren(...plan.modified.map(file));
   $("modified").hidden = !length;
   $("deletion-files").hidden = !(length || plan.linked || plan.excluded);
   $("deletion-all").hidden = $("deletion-list").hidden = $("deletion-more").hidden = true;
-  $("deletion-see").textContent = plan.count > 1 ? `Voir les ${plan.files}` : "Voir le fichier";
+  $("deletion-see").textContent = plan.count > 1 ? t("see.many", { files: plan.files }) : t("see.one");
   $("deletion-see").hidden = false;
   $("deletion").showModal();
   $("deletion-files").scrollTop = 0;
@@ -242,9 +251,9 @@ async function deleteForever() {
   deleting = null; // fermer la boîte n'abandonne plus
   $("deletion").close();
   place.cleaning = "home";
-  const report = await operate("Suppression en cours…", "delete", { id });
+  const report = await operate(t("moving.delete"), "delete", { id });
   if (report.state === "refused") refuseAside(report);
-  else tell(report, "aside", "C’est la place libérée, environ.");
+  else tell(report, "aside", t("report.freed"));
 }
 
 async function analyse() {
@@ -262,14 +271,14 @@ async function analyse() {
   try {
     result = await invoke("analyse");
   } catch {
-    result = { state: "refused", message: "L’analyse s’est interrompue.", details: [] };
+    result = { state: "refused", message: t("refused.cut"), details: [] };
   } finally {
     clearInterval(timer);
   }
   if (mine !== latest) return;
   if (result.state === "exam") await fill(result);
   if (mine !== latest) return;
-  if (result.state === "refused") refuse("L’analyse n’a pas abouti", result);
+  if (result.state === "refused") refuse(t("refused.scan"), result);
   else reach(result.state);
 }
 
@@ -285,7 +294,7 @@ async function confirm() {
   $("go").disabled = true;
   const plan = await invoke("freeze", { rules: checked() }).catch(() => ({
     state: "refused",
-    message: "La liste n’a pas pu être préparée. Aucun fichier n’a été touché.",
+    message: t("refused.list"),
     details: [],
   }));
   $("go").disabled = false;
@@ -294,10 +303,10 @@ async function confirm() {
     if (plan.id) invoke("abandon", { id: plan.id });
     return;
   }
-  if (plan.state === "refused") return refuse("Rien n’a été mis de côté", plan);
+  if (plan.state === "refused") return refuse(t("refused.aside"), plan);
   frozen = plan.id;
-  $("confirm-title").textContent = `Mettre de côté ${plan.files}\u{a0}?`;
-  $("confirm-size").textContent = plan.atLeast ? `${plan.size} au moins` : plan.size;
+  $("confirm-title").textContent = t("confirm.title", { files: plan.files });
+  $("confirm-size").textContent = plan.atLeast ? t("at_least", { size: plan.size }) : plan.size;
   $("confirm-rows").replaceChildren(
     ...plan.rows.map((data) => {
       const element = card(data);
@@ -310,9 +319,9 @@ async function confirm() {
   describe("move", "confirm-browsers", browsers);
   // Avec un navigateur, l'exception est écrite plus haut : rien ne dit ici que tout peut revenir.
   $("confirm-moved").textContent = browsers
-    ? "Ces fichiers seront déplacés, pas supprimés."
-    : "Ces fichiers seront déplacés, pas supprimés\u{a0}: vous pourrez les remettre en place.";
-  $("confirm-see").textContent = plan.count > 1 ? `Voir les ${plan.files}` : "Voir le fichier";
+    ? t("confirm.moved")
+    : t("confirm.back");
+  $("confirm-see").textContent = plan.count > 1 ? t("see.many", { files: plan.files }) : t("see.one");
   reach("confirm");
 }
 
@@ -323,16 +332,14 @@ function abandon() {
   place.cleaning = "exam";
 }
 
-const LEFT = "La place n’est pas encore libérée : elle le sera à la suppression.";
-
 async function setAside() {
   const id = frozen;
   if (id === null) return;
   frozen = null;
   place.aside = "aside"; // un ancien rapport y serait remplacé par celui-ci
-  const report = await operate("Mise de côté en cours…", "set_aside", { id }, !$("confirm-browsers").hidden);
-  if (report.state === "refused") refuse("Rien n’a été mis de côté", report);
-  else tell(report, "cleaning", LEFT);
+  const report = await operate(t("moving.aside"), "set_aside", { id }, !$("confirm-browsers").hidden);
+  if (report.state === "refused") refuse(t("refused.aside"), report);
+  else tell(report, "cleaning", t("report.later"));
 }
 
 /** Fait lire la note `by` avec l'élément `id`. Sans `on`, l'attribut part : une note cachée serait lue quand même. */
@@ -357,14 +364,14 @@ async function operate(title, command, args, browsers = false) {
       // Tant que la liste s'écrit, rien ne bouge : une barre à zéro semblerait bloquée.
       if (done || !preparing) $("moving-bar").value = done;
       const count = $("moving-count");
-      const text = preparing ? "Préparation…" : `${number(done)} sur ${number(total)}`;
+      const text = preparing ? t("moving.preparing") : t("count", { done: number(done), total: number(total) });
       if (count.textContent !== text) {
         // Lu à voix haute : l'attente, pas chaque nombre.
         count.ariaLive = preparing ? "polite" : "off";
         count.textContent = text;
       }
     }
-    const wait = "La fenêtre pourra être fermée à la fin.";
+    const wait = t("moving.closing");
     if (closing && !$("closing").textContent) $("closing").textContent = wait;
   }, 100);
   try {
@@ -373,8 +380,8 @@ async function operate(title, command, args, browsers = false) {
     // Jamais « rien n'a bougé » sans le savoir.
     return {
       state: "report",
-      title: "L’opération s’est interrompue",
-      stopped: "Regardez dans « Mis de côté » où en sont les fichiers.",
+      title: t("report.cut"),
+      stopped: t("report.look"),
       reasons: [],
     };
   } finally {
@@ -400,7 +407,7 @@ function tell(report, track, space) {
     }),
   );
   const { others } = report;
-  text($("report-see"), others && (others > 1 ? `Voir ces ${number(others)} fichiers` : "Voir ce fichier"));
+  text($("report-see"), others && (others > 1 ? t("report.many", { count: number(others) }) : t("report.one")));
   reach("report", track);
 }
 
@@ -414,7 +421,7 @@ function card(data) {
   text(find(".phrase"), data.phrase);
   find(".alert").hidden = !data.alert;
   find(".alert :last-child").textContent = data.alert ?? "";
-  find(".size").textContent = data.size ? (data.atLeast ? `${data.size} au moins` : data.size) : "";
+  find(".size").textContent = data.size ? (data.atLeast ? t("at_least", { size: data.size }) : data.size) : "";
   return element;
 }
 
@@ -441,7 +448,7 @@ function row(data) {
 async function fill(exam) {
   $("rows").replaceChildren(...exam.rows.map(row));
   const some = exam.rows.some((data) => data.available);
-  $("title").textContent = some ? "Vous pouvez mettre de côté" : "Rien à nettoyer pour l’instant.";
+  $("title").textContent = some ? t("exam.title") : t("exam.none");
   for (const id of ["sum", "go", "bar"]) $(id).hidden = !some;
   text($("other-disk"), exam.otherDisk);
 
@@ -451,7 +458,7 @@ async function fill(exam) {
   if (issues) {
     $("issues").querySelector("summary").textContent = issues.summary;
     list($("issues").querySelector("ul"), issues.details);
-    text($("issues").querySelector("p"), issues.more ? `Et ${issues.more} de plus.` : "");
+    text($("issues").querySelector("p"), issues.more ? t("exam.more", { count: issues.more }) : "");
   }
 
   exams++;
@@ -472,7 +479,7 @@ async function total() {
   $("total").textContent = sum.size;
   $("least").hidden = !sum.atLeast;
   bar(sum.parts);
-  $("see").textContent = sum.count > 1 ? `Voir les ${sum.files}` : `Voir le fichier`;
+  $("see").textContent = sum.count > 1 ? t("see.many", { files: sum.files }) : t("see.one");
   $("see").hidden = sum.count === 0;
   $("go").disabled = sum.count === 0;
 }
@@ -504,13 +511,13 @@ async function more() {
   list.append(...files.map(file));
   // Dans la boîte, le titre dit déjà ce que mesure le total.
   if (files.some(({ size }) => size)) $("list-sizes").hidden = false;
-  shown.textContent = left ? `${number(total - left)} sur ${number(total)}` : "";
+  shown.textContent = left ? t("count", { done: number(total - left), total: number(total) }) : "";
   next.hidden = !left;
   // Inactif ou caché, le bouton perd la sélection.
   if (selected) (left ? next : mine.rest).focus();
 }
 
-const number = (value) => value.toLocaleString("fr-FR");
+const number = (value) => value.toLocaleString(locale());
 
 function file(data) {
   const element = $("file").content.cloneNode(true);
@@ -583,9 +590,9 @@ $("stop").addEventListener("click", () => {
 });
 for (const button of document.querySelectorAll(".again")) button.addEventListener("click", analyse);
 
-$("see").addEventListener("click", () => openList("Fichiers à mettre de côté", { rules: checked() }));
-$("confirm-see").addEventListener("click", () => openList("Fichiers à mettre de côté", { plan: frozen }));
-$("report-see").addEventListener("click", () => openList("À vérifier", {}));
+$("see").addEventListener("click", () => openList(t("list.aside"), { rules: checked() }));
+$("confirm-see").addEventListener("click", () => openList(t("list.aside"), { plan: frozen }));
+$("report-see").addEventListener("click", () => openList(t("list.check"), {}));
 $("next").addEventListener("click", more);
 $("deletion-next").addEventListener("click", more);
 $("deletion-see").addEventListener("click", listDeletion);
@@ -627,6 +634,25 @@ $("finish").addEventListener("click", () => {
 $("to-cleaning").addEventListener("click", () => go("cleaning"));
 $("to-aside").addEventListener("click", () => go("aside"));
 
-invoke("notice").then((value) => text($("notice"), value));
-// Page rechargée pendant une analyse : elle s'arrête, au lieu de continuer sans être vue.
-invoke("stop").finally(home);
+// Tout repart de l'accueil : un plan figé, un examen ou un rapport reste dans l'ancienne langue.
+$("language").addEventListener("change", () => {
+  localStorage.setItem("language", $("language").value);
+  location.reload();
+});
+
+/** Pose les textes, puis répond aux clics : jamais avant que l'accueil soit en place. */
+async function start() {
+  const page = await invoke("texts", { choice: localStorage.getItem("language") });
+  texts = page.texts;
+  document.documentElement.lang = $("language").value = page.lang;
+  for (const part of [document, ...[...document.querySelectorAll("template")].map(({ content }) => content)]) {
+    for (const element of part.querySelectorAll("[data-text]")) element.textContent = texts[element.dataset.text];
+    for (const element of part.querySelectorAll("[data-label]")) element.ariaLabel = texts[element.dataset.label];
+  }
+  text($("notice"), page.notice);
+  // Page rechargée pendant une analyse : elle s'arrête, au lieu de continuer sans être vue.
+  await invoke("stop").catch(() => {});
+  document.body.inert = false;
+  await home();
+}
+start();

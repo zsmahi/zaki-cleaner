@@ -656,7 +656,7 @@ pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
         BrowserSkip::BrowserOpen => tr!(
             lang,
             "navigateur ouvert, peut-être sans fenêtre visible",
-            "browser open, maybe without a visible window"
+            "browser open, perhaps with no visible window"
         ),
         BrowserSkip::ProcessesUnreadable => tr!(
             lang,

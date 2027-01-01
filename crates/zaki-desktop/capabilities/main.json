@@ -3,7 +3,7 @@
   "description": "Ce que la page peut demander à Rust.",
   "windows": ["main"],
   "permissions": [
-    "allow-notice",
+    "allow-texts",
     "allow-home",
     "allow-analyse",
     "allow-progress",

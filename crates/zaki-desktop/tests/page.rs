@@ -38,10 +38,10 @@ fn page_cannot_call_tauri_commands() {
 #[test]
 fn our_commands_need_a_permission() {
     let bench = support::open(None);
-    assert_eq!(bench.call("notice", json!({})), Ok(json!(null)));
+    assert!(bench.call("texts", json!({})).is_ok());
     let other = bench.other_window();
     for cmd in [
-        "notice",
+        "texts",
         "home",
         "analyse",
         "progress",
@@ -66,8 +66,17 @@ fn our_commands_need_a_permission() {
 
 #[test]
 fn page_is_told_that_it_is_a_demonstration() {
-    let bench = support::open(Some("Démonstration"));
-    assert_eq!(bench.call("notice", json!({})), Ok(json!("Démonstration")));
+    let bench = support::open(Some(["Démonstration", "Demonstration"]));
+    for (choice, notice) in [("fr", "Démonstration"), ("en", "Demonstration")] {
+        let page = bench.call("texts", json!({ "choice": choice })).unwrap();
+        assert_eq!(
+            (&page["lang"], &page["notice"]),
+            (&json!(choice), &json!(notice))
+        );
+    }
+    // Une valeur inconnue ne change rien.
+    let page = bench.call("texts", json!({ "choice": "de" })).unwrap();
+    assert_eq!(page["lang"], "en");
 }
 
 /// Aucune permission de Tauri n'est accordée, même parmi celles que le test précédent n'essaie pas.

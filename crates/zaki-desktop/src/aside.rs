@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use zaki_application::text::{detail, display_path};
 use zaki_application::{
     EntryKind, Environment, ExecutionSummary, Lang, ListedElement, Listing, Quarantine,
-    ReconcileError, Reconciled, partly_purged,
+    ReconcileError, Reconciled, partly_purged, tr,
 };
-use zaki_domain::{ElementStatus, Record, Rule};
+use zaki_domain::{Detail, ElementStatus, Record, Rule};
 
 use crate::files::{Shown, screen_files, size_text};
 use crate::report::substitute;
@@ -39,13 +39,13 @@ pub struct Aside {
     pub view: Value,
     /// Par mise de côté montrée, ses fichiers.
     pub kept: BTreeMap<String, Vec<Kept>>,
-    /// Les problèmes, en toutes lettres.
-    pub alerts: Vec<String>,
+    pub alerts: Vec<Alert>,
 }
 
 impl Aside {
     /// `dir` : le dossier de la quarantaine.
     pub fn new(
+        lang: Lang,
         listing: &Listing,
         dir: &Path,
         quarantine: &impl Quarantine,
@@ -57,19 +57,19 @@ impl Aside {
         let mut kept = BTreeMap::new();
         // La plus récente d'abord.
         for execution in listing.executions.iter().rev() {
-            let (files, present) = files_of(execution, quarantine);
-            let stuck = Stuck::of(execution, rules, env);
+            let (files, present) = files_of(lang, execution, quarantine);
+            let stuck = Stuck::of(lang, execution, rules, env);
             if files.is_empty() && execution.occupied.bytes == 0 && execution.elements.is_ok() {
                 continue;
             }
-            rows.push(row(execution, &files, &present, &stuck, rules));
+            rows.push(row(lang, execution, &files, &present, &stuck, rules));
             kept.insert(execution.name.clone(), files);
         }
         let (bytes, at_least) = listing.total_occupied();
         let view = if rows.is_empty() {
             Value::Null
         } else {
-            json!({ "size": size_text(bytes, at_least), "rows": rows })
+            json!({ "size": size_text(lang, bytes, at_least), "rows": rows })
         };
         Self { view, kept, alerts }
     }
@@ -83,13 +83,18 @@ struct Stuck {
 }
 
 impl Stuck {
-    fn of(execution: &ExecutionSummary, rules: &[Rule], env: &impl Environment) -> Self {
+    fn of(
+        lang: Lang,
+        execution: &ExecutionSummary,
+        rules: &[Rule],
+        env: &impl Environment,
+    ) -> Self {
         let elements = execution.elements.as_deref().unwrap_or_default();
         let (mut items, mut why) = (BTreeSet::new(), BTreeSet::new());
         for (var, left) in partly_purged(elements, rules, env) {
             items.extend(left);
             let rule = rules.iter().find(|rule| rule.root == var);
-            why.extend(rule.and_then(|rule| Some(words(&rule.id)?.partly_deleted())));
+            why.extend(rule.and_then(|rule| Some(words(lang, &rule.id)?.partly_deleted(lang))));
         }
         Self { items, why }
     }
@@ -97,6 +102,7 @@ impl Stuck {
 
 /// `present` : les éléments bien là.
 fn row(
+    lang: Lang,
     execution: &ExecutionSummary,
     files: &[Kept],
     present: &BTreeSet<u64>,
@@ -113,22 +119,40 @@ fn row(
         problems.push(match (restorable, to_check, left) {
             // Seulement si toute la ligne est perdue : le bouton la supprime entière.
             (false, 0, _) => {
-                "Le reste ne peut plus être remis en place ; vous pouvez le supprimer.".to_owned()
+                tr!(
+                    lang,
+                    "Le reste ne peut plus être remis en place ; vous pouvez le supprimer.",
+                    "The rest can no longer be put back; you can delete it."
+                )
             }
-            (_, _, 1) => format!("{} ne peut plus être remis en place.", screen_files(left)),
-            _ => format!(
+            (_, _, 1) => tr!(
+                lang,
+                "{} ne peut plus être remis en place.",
+                "{} can no longer be put back.",
+                screen_files(lang, left)
+            ),
+            _ => tr!(
+                lang,
                 "{} ne peuvent plus être remis en place.",
-                screen_files(left)
+                "{} can no longer be put back.",
+                screen_files(lang, left)
             ),
         });
     }
     problems.extend(match (&execution.elements, to_check) {
-        (Err(_), _) => Some(format!(
+        (Err(_), _) => Some(tr!(
+            lang,
             "Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans {}",
+            "List unreadable: these files are not touched. They are in {}",
             display_path(&execution.folder)
         )),
         (_, 0) => None,
-        (_, n) => Some(format!("{} à vérifier : voir la liste.", screen_files(n))),
+        (_, n) => Some(tr!(
+            lang,
+            "{} à vérifier : voir la liste.",
+            "{} to check: see the list.",
+            screen_files(lang, n)
+        )),
     });
     let browsers = rules.iter().filter(|rule| rule.root.is_browser());
     let browsers: BTreeSet<_> = browsers.map(|rule| &rule.id).collect();
@@ -140,8 +164,8 @@ fn row(
     json!({
         "id": execution.name,
         "date": approved.and_then(milliseconds),
-        "files": screen_files(present.len()),
-        "size": size_text(occupied.bytes, occupied.at_least),
+        "files": screen_files(lang, present.len()),
+        "size": size_text(lang, occupied.bytes, occupied.at_least),
         "restorable": restorable,
         "deletable": !present.is_empty(),
         "browser": browser,
@@ -157,6 +181,7 @@ fn milliseconds(date: SystemTime) -> Option<u64> {
 
 /// Les fichiers à montrer, et les numéros de ceux qui sont bien là.
 fn files_of(
+    lang: Lang,
     execution: &ExecutionSummary,
     quarantine: &impl Quarantine,
 ) -> (Vec<Kept>, BTreeSet<u64>) {
@@ -166,14 +191,14 @@ fn files_of(
         let (size, note, here) = match &element.state.status {
             // Le disque tranche : le journal ne sait pas ce qui a changé depuis.
             ElementStatus::InQuarantine { identity } => {
-                let note = unusual(element, quarantine);
+                let note = unusual(lang, element, quarantine);
                 let here = note.is_none();
                 (identity.size, note, here)
             }
             ElementStatus::KeptSubstitute
                 if quarantine.kind_of(&element.in_quarantine) != EntryKind::Nothing =>
             {
-                let note = substitute(&element.in_quarantine);
+                let note = substitute(lang, &element.in_quarantine);
                 (element.state.planned.identity.size, Some(note), false)
             }
             _ => continue,
@@ -191,65 +216,132 @@ fn files_of(
 }
 
 /// Pourquoi un fichier de côté n'est pas là où il devrait être.
-fn unusual(element: &ListedElement, quarantine: &impl Quarantine) -> Option<String> {
+fn unusual(lang: Lang, element: &ListedElement, quarantine: &impl Quarantine) -> Option<String> {
     let place = display_path(&element.in_quarantine);
     match quarantine.kind_of(&element.in_quarantine) {
         EntryKind::File => None,
-        EntryKind::Nothing => Some(format!("Introuvable : {place}")),
-        EntryKind::Unreadable => Some(format!("Illisible : {place}")),
-        _ => Some(format!("Un dossier ou un lien a pris sa place : {place}")),
+        EntryKind::Nothing => Some(tr!(lang, "Introuvable : {place}", "Not found: {place}")),
+        EntryKind::Unreadable => Some(tr!(lang, "Illisible : {place}", "Cannot be read: {place}")),
+        _ => Some(tr!(
+            lang,
+            "Un dossier ou un lien a pris sa place : {place}",
+            "A folder or a link has taken its place: {place}"
+        )),
     }
 }
 
-/// Ce que la remise en ordre des journaux signale, une phrase par problème. Plusieurs introuvables
+/// Un problème vu en remettant les journaux en ordre. Gardé jusqu'à la fermeture, en données :
+/// la langue peut changer entre-temps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Alert {
+    /// Une mise de côté laissée telle quelle.
+    Left {
+        why: Broken,
+        folder: PathBuf,
+    },
+    /// Plusieurs introuvables d'un même arrêt.
+    ManyLost {
+        count: usize,
+        folder: PathBuf,
+    },
+    Lost(PathBuf),
+    /// Son chemin dans la quarantaine.
+    Substitute(PathBuf),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Broken {
+    Inconsistent,
+    Unreadable,
+    NotWritten(Detail),
+    DiskUnreadable(Detail),
+}
+
+impl Alert {
+    pub fn text(&self, lang: Lang) -> String {
+        match self {
+            Self::Left { why, folder } => {
+                let why = match why {
+                    Broken::Inconsistent => tr!(
+                        lang,
+                        "son journal est incohérent",
+                        "its journal is inconsistent"
+                    ),
+                    Broken::Unreadable => tr!(
+                        lang,
+                        "son journal est illisible",
+                        "its journal cannot be read"
+                    ),
+                    Broken::NotWritten(error) => tr!(
+                        lang,
+                        "son journal ne peut pas être écrit ({})",
+                        "its journal cannot be written ({})",
+                        detail(lang, error)
+                    ),
+                    Broken::DiskUnreadable(error) => tr!(
+                        lang,
+                        "le disque ne peut pas être lu ({})",
+                        "the disk cannot be read ({})",
+                        detail(lang, error)
+                    ),
+                };
+                tr!(
+                    lang,
+                    "Une mise de côté est laissée telle quelle, {why} : {}",
+                    "A set-aside is left as it is, {why}: {}",
+                    display_path(folder)
+                )
+            }
+            Self::ManyLost { count, folder } => tr!(
+                lang,
+                "{} introuvables après un arrêt, sans doute effacés ou changés depuis, par exemple par un navigateur. Mise de côté : {}",
+                "{} not found after a stop, probably deleted or changed since, for example by a browser. Set-aside: {}",
+                screen_files(lang, *count),
+                display_path(folder)
+            ),
+            Self::Lost(origin) => tr!(
+                lang,
+                "Fichier introuvable après un arrêt : {}",
+                "File not found after a stop: {}",
+                display_path(origin)
+            ),
+            Self::Substitute(in_quarantine) => substitute(lang, in_quarantine),
+        }
+    }
+}
+
+/// Ce que la remise en ordre des journaux signale, une alerte par problème. Plusieurs introuvables
 /// d'un même arrêt n'en font qu'une : un cache de navigateur peut en laisser des milliers.
-pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<String> {
+pub fn alerts(reconciled: &[Reconciled], dir: &Path) -> Vec<Alert> {
     let mut alerts = Vec::new();
     for execution in reconciled.iter().filter(|one| one.needs_attention()) {
-        let folder = display_path(&dir.join(&execution.execution));
+        let folder = dir.join(&execution.execution);
         match &execution.outcome {
             Err(error) => {
                 let why = match error {
-                    ReconcileError::Inconsistent(_) => "son journal est incohérent".to_owned(),
-                    ReconcileError::Unreadable(_) => "son journal est illisible".to_owned(),
-                    ReconcileError::Journal(error) => {
-                        format!(
-                            "son journal ne peut pas être écrit ({})",
-                            detail(Lang::Fr, &error.into())
-                        )
-                    }
-                    ReconcileError::Read(error) => {
-                        format!(
-                            "le disque ne peut pas être lu ({})",
-                            detail(Lang::Fr, &error.into())
-                        )
-                    }
+                    ReconcileError::Inconsistent(_) => Broken::Inconsistent,
+                    ReconcileError::Unreadable(_) => Broken::Unreadable,
+                    ReconcileError::Journal(error) => Broken::NotWritten(error.into()),
+                    ReconcileError::Read(error) => Broken::DiskUnreadable(error.into()),
                 };
-                alerts.push(format!(
-                    "Une mise de côté est laissée telle quelle, {why} : {folder}"
-                ));
+                alerts.push(Alert::Left { why, folder });
             }
             Ok(items) => {
                 let lost = |record: &Record| matches!(record, Record::Missing { .. });
                 let count = items.iter().filter(|item| lost(&item.record)).count();
                 if count > 1 {
-                    alerts.push(format!(
-                        "{} introuvables après un arrêt, sans doute effacés ou changés depuis, par \
-                         exemple par un navigateur. Mise de côté : {folder}",
-                        screen_files(count)
-                    ));
+                    alerts.push(Alert::ManyLost { count, folder });
                 }
-                alerts.extend(items.iter().filter_map(|item| {
-                    let origin = display_path(&item.origin);
-                    match item.record {
-                        Record::Missing { .. } if count > 1 => None,
-                        Record::Missing { .. } | Record::RestoreMissing { .. } => {
-                            Some(format!("Fichier introuvable après un arrêt : {origin}"))
-                        }
-                        Record::KeptSubstitute { .. } => Some(substitute(&item.in_quarantine)),
-                        _ if item.not_a_file => Some(substitute(&item.in_quarantine)),
-                        _ => None,
+                alerts.extend(items.iter().filter_map(|item| match item.record {
+                    Record::Missing { .. } if count > 1 => None,
+                    Record::Missing { .. } | Record::RestoreMissing { .. } => {
+                        Some(Alert::Lost(item.origin.clone()))
                     }
+                    Record::KeptSubstitute { .. } => {
+                        Some(Alert::Substitute(item.in_quarantine.clone()))
+                    }
+                    _ if item.not_a_file => Some(Alert::Substitute(item.in_quarantine.clone())),
+                    _ => None,
                 }))
             }
         }
@@ -271,7 +363,13 @@ mod tests {
                 zaki_domain::Cause::JournalTouched.into(),
             )),
         };
-        let said = alerts(&[one], Path::new("q")).concat();
+        let said = alerts(&[one], Path::new("q"))[0].clone();
+        let english = said.text(Lang::En);
+        assert!(
+            english.contains("(journal changed by another program)"),
+            "{english}"
+        );
+        let said = said.text(Lang::Fr);
         assert!(
             said.contains("(journal modifié par un autre programme)"),
             "{said}"
@@ -293,13 +391,18 @@ mod tests {
                 execution: "1".into(),
                 outcome: Ok(lost.chain(others.to_vec()).enumerate().map(item).collect()),
             };
-            alerts(&[one], Path::new("quarantaine"))
+            let found = alerts(&[one], Path::new("quarantaine"));
+            let texts = found.iter().map(|alert| alert.text(Lang::Fr));
+            texts.collect::<Vec<_>>()
         };
         let one = shown(1, &[]);
         assert!(one.len() == 1 && one[0].contains("f0"), "{one:?}");
         let many = shown(3000, &[]);
         assert_eq!(many.len(), 1);
-        assert!(many[0].starts_with(&screen_files(3000)), "{many:?}");
+        assert!(
+            many[0].starts_with(&screen_files(Lang::Fr, 3000)),
+            "{many:?}"
+        );
         // Un fichier qui a vraiment été de côté, ou un substitut, garde son alerte.
         let others = [
             Record::RestoreMissing { item: 3000 },

@@ -603,14 +603,14 @@ pub fn still_there(
     let kind = quarantine.kind_of(in_quarantine);
     let place = match kind {
         EntryKind::Nothing | EntryKind::File | EntryKind::Unreadable => {
-            format!("({})", display_path(in_quarantine))
+            format!(" ({})", display_path(in_quarantine))
         }
-        _ => format!(": {}", substitute(lang, in_quarantine, kind)),
+        _ => tr!(lang, " : {}", ": {}", substitute(lang, in_quarantine, kind)),
     };
     tr!(
         lang,
-        "ÉCHEC, {} {place}",
-        "FAILED, {} {place}",
+        "ÉCHEC, {}{place}",
+        "FAILED, {}{place}",
         failure(lang, reason)
     )
 }

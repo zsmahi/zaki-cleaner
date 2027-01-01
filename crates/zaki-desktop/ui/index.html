@@ -1,28 +1,32 @@
 <!doctype html>
-<html lang="fr">
+<html>
   <head>
     <meta charset="utf-8">
     <title>Zaki Cleaner</title>
     <link rel="stylesheet" href="style.css">
     <script src="app.js" defer></script>
   </head>
-  <body>
+  <body inert>
     <p id="notice" hidden></p>
 
-    <nav aria-label="Navigation">
+    <nav data-label="nav">
       <p class="brand">Zaki Cleaner</p>
       <button type="button" id="to-cleaning" aria-current="page">
         <span class="icon" aria-hidden="true">&#xea99;</span>
-        <span>Nettoyage</span>
+        <span data-text="cleaning"></span>
       </button>
       <button type="button" id="to-aside">
         <span class="icon" aria-hidden="true">&#xe8de;</span>
-        <span>Mis de côté <small id="held" hidden></small></span>
+        <span><span data-text="aside"></span> <small id="held" hidden></small></span>
       </button>
+      <select id="language" aria-label="Langue / Language">
+        <option value="fr" lang="fr">Français</option>
+        <option value="en" lang="en">English</option>
+      </select>
     </nav>
 
     <main id="home" class="zone center">
-      <h1 class="unseen">Nettoyage</h1>
+      <h1 class="unseen" data-text="cleaning"></h1>
       <div class="ring">
         <svg viewBox="0 0 100 100" aria-hidden="true">
           <circle cx="50" cy="50" r="46"/>
@@ -34,11 +38,11 @@
           <span id="disk" class="muted"></span>
         </p>
       </div>
-      <button type="button" id="analyse" class="main">Analyser</button>
-      <p class="muted">L’analyse ne déplace et ne supprime rien.</p>
+      <button type="button" id="analyse" class="main" data-text="analyse"></button>
+      <p class="muted" data-text="home.note"></p>
       <p class="alert attention" hidden>
         <span class="icon" aria-hidden="true">&#xe7ba;</span>
-        <span>Un problème touche des fichiers déjà mis de côté.</span>
+        <span data-text="attention"></span>
       </p>
       <p class="message" role="alert" hidden></p>
     </main>
@@ -49,19 +53,19 @@
           <circle cx="50" cy="50" r="46"/>
           <circle class="arc" cx="50" cy="50" r="46" pathLength="100" stroke-dasharray="20 100"/>
         </svg>
-        <h1 tabindex="-1">Analyse en cours…</h1>
+        <h1 tabindex="-1" data-text="working.title"></h1>
       </div>
-      <button type="button" id="stop" class="second">Arrêter</button>
+      <button type="button" id="stop" class="second" data-text="working.stop"></button>
       <p id="rule" class="item"></p>
       <p id="seen" class="muted"></p>
-      <p class="muted">Aucun fichier n’est déplacé pendant l’analyse.</p>
+      <p class="muted" data-text="working.note"></p>
     </main>
 
     <main id="refused" class="zone" hidden>
       <h1 id="refused-title" tabindex="-1"></h1>
       <p id="message"></p>
       <ul id="reasons" class="files"></ul>
-      <button type="button" class="second again">Recommencer</button>
+      <button type="button" class="second again" data-text="refused.retry"></button>
     </main>
 
     <main id="exam" class="screen" hidden>
@@ -69,18 +73,18 @@
         <h1 id="title" class="muted" tabindex="-1"></h1>
         <p id="sum" aria-live="polite" aria-atomic="true">
           <span id="total"></span>
-          <span class="unit">de place sur le disque</span>
-          <span class="unseen">&nbsp;à mettre de côté</span>
-          <span id="least" class="muted" hidden>au minimum</span>
+          <span class="unit" data-text="on_disk"></span>
+          <span class="unseen" data-text="exam.total"></span>
+          <span id="least" class="muted" hidden data-text="exam.least"></span>
         </p>
-        <button type="button" id="go" class="main">Continuer</button>
+        <button type="button" id="go" class="main" data-text="exam.go"></button>
         <div id="bar" aria-hidden="true"></div>
       </header>
       <div class="zone">
         <div id="rows"></div>
         <p class="alert attention" hidden>
           <span class="icon" aria-hidden="true">&#xe7ba;</span>
-          <span>Un problème touche des fichiers déjà mis de côté.</span>
+          <span data-text="attention"></span>
         </p>
         <p id="other-disk" class="note muted" hidden></p>
         <details id="issues" class="note" hidden>
@@ -90,29 +94,29 @@
         </details>
       </div>
       <footer class="zone">
-        <p class="muted">La place sera libérée à la suppression. Rien n’est supprimé à cette étape.</p>
+        <p class="muted" data-text="exam.note"></p>
         <button type="button" id="see" class="link"></button>
-        <button type="button" class="link again">Analyser à nouveau</button>
+        <button type="button" class="link again" data-text="exam.again"></button>
       </footer>
     </main>
 
     <main id="confirm" class="screen" hidden>
       <header class="zone">
         <h1 id="confirm-title" tabindex="-1"></h1>
-        <p class="big"><span id="confirm-size"></span> <span class="unit">de place sur le disque</span></p>
+        <p class="big"><span id="confirm-size"></span> <span class="unit" data-text="on_disk"></span></p>
       </header>
       <div class="zone">
         <p id="confirm-browsers" class="alert" hidden>
           <span class="icon" aria-hidden="true">&#xe7ba;</span>
-          <span>Une fois un navigateur rouvert, son cache ne peut généralement plus être remis en place. Des copies de pages visitées restent sur le disque jusqu’à la suppression définitive.</span>
+          <span data-text="confirm.browsers"></span>
         </p>
         <div id="confirm-rows"></div>
       </div>
       <footer class="zone">
         <p id="confirm-moved"></p>
-        <p class="muted">La place ne sera libérée qu’à la suppression.</p>
-        <button type="button" id="move" class="main">Mettre de côté</button>
-        <button type="button" id="cancel" class="second">Retour</button>
+        <p class="muted" data-text="confirm.space"></p>
+        <button type="button" id="move" class="main" data-text="confirm.go"></button>
+        <button type="button" id="cancel" class="second" data-text="back"></button>
         <button type="button" id="confirm-see" class="link"></button>
       </footer>
     </main>
@@ -121,14 +125,14 @@
       <h1 id="moving-title" tabindex="-1"></h1>
       <progress id="moving-bar" aria-labelledby="moving-title"></progress>
       <p id="moving-count" class="muted"></p>
-      <p id="moving-browsers" hidden>N’ouvrez pas vos navigateurs avant la fin.</p>
+      <p id="moving-browsers" hidden data-text="moving.browsers"></p>
       <p id="closing" role="status"></p>
     </main>
 
     <main id="report" class="screen" hidden>
       <header class="zone">
         <h1 id="report-title" tabindex="-1"></h1>
-        <p class="big"><span id="report-size"></span> <span class="unit">de place sur le disque</span></p>
+        <p class="big"><span id="report-size"></span> <span class="unit" data-text="on_disk"></span></p>
       </header>
       <div class="zone">
         <p id="report-done"></p>
@@ -140,11 +144,11 @@
         <ul id="report-reasons"></ul>
         <p class="alert attention" hidden>
           <span class="icon" aria-hidden="true">&#xe7ba;</span>
-          <span>Un problème touche des fichiers déjà mis de côté.</span>
+          <span data-text="attention"></span>
         </p>
       </div>
       <footer class="zone">
-        <button type="button" id="finish" class="main">Terminer</button>
+        <button type="button" id="finish" class="main" data-text="report.end"></button>
         <button type="button" id="report-see" class="link" hidden></button>
       </footer>
     </main>
@@ -159,9 +163,9 @@
           <span></span>
         </p>
         <div class="actions">
-          <button type="button" class="second back">Remettre en place</button>
-          <button type="button" class="open-deletion">Supprimer définitivement…</button>
-          <button type="button" class="link see">Voir les fichiers</button>
+          <button type="button" class="second back" data-text="held.back"></button>
+          <button type="button" class="open-deletion" data-text="held.delete"></button>
+          <button type="button" class="link see" data-text="see.files"></button>
         </div>
       </section>
     </template>
@@ -175,19 +179,19 @@
 
     <main id="aside" class="screen" hidden>
       <header class="zone">
-        <h1 tabindex="-1">Mis de côté</h1>
-        <p class="big"><span id="kept-size"></span> <span class="unit">de place sur le disque</span></p>
+        <h1 tabindex="-1" data-text="aside"></h1>
+        <p class="big"><span id="kept-size"></span> <span class="unit" data-text="on_disk"></span></p>
       </header>
       <div class="zone">
-        <p id="empty" class="muted" hidden>Aucun fichier n’est mis de côté.</p>
-        <p id="kept" class="muted" hidden>La place sera libérée à la suppression.</p>
+        <p id="empty" class="muted" hidden data-text="held.empty"></p>
+        <p id="kept" class="muted" hidden data-text="held.space"></p>
         <p class="alert attention" hidden>
           <span class="icon" aria-hidden="true">&#xe7ba;</span>
-          <span>Un problème touche des fichiers déjà mis de côté.</span>
+          <span data-text="attention"></span>
         </p>
         <ul id="alerts" class="files"></ul>
         <p class="message" role="alert" hidden></p>
-        <button type="button" id="reload" class="second" hidden>Actualiser</button>
+        <button type="button" id="reload" class="second" hidden data-text="held.reload"></button>
         <div id="held-rows"></div>
       </div>
     </main>
@@ -195,23 +199,23 @@
     <main id="files" class="screen" hidden>
       <header class="zone">
         <h1 id="list-title" tabindex="-1"></h1>
-        <p id="list-sizes" class="muted" hidden>Avec la taille de chaque fichier.</p>
-        <button type="button" id="back" class="second">Retour</button>
+        <p id="list-sizes" class="muted" hidden data-text="list.sizes"></p>
+        <button type="button" id="back" class="second" data-text="back"></button>
       </header>
       <div class="zone">
         <ul id="list" class="files listing"></ul>
       </div>
       <footer class="zone">
         <span id="shown" class="muted" role="status"></span>
-        <button type="button" id="next" class="link">Afficher la suite</button>
+        <button type="button" id="next" class="link" data-text="list.more"></button>
       </footer>
     </main>
 
     <dialog id="deletion" aria-labelledby="deletion-title" aria-describedby="deletion-from deletion-warning deletion-linked deletion-excluded deletion-condemned modified-title">
       <h2 id="deletion-title"></h2>
       <p id="deletion-from"></p>
-      <p id="deletion-warning">Impossible à récupérer ensuite.</p>
-      <div id="deletion-files" tabindex="0" role="group" aria-label="Fichiers">
+      <p id="deletion-warning" data-text="box.warning"></p>
+      <div id="deletion-files" tabindex="0" role="group" data-label="box.files">
         <p id="deletion-linked" class="muted"></p>
         <p id="deletion-excluded" class="muted"></p>
         <p class="alert" hidden>
@@ -220,17 +224,17 @@
         </p>
         <h3 id="modified-title"></h3>
         <ul id="modified" class="files listing"></ul>
-        <h3 id="deletion-all">Tous les fichiers</h3>
+        <h3 id="deletion-all" data-text="box.all"></h3>
         <ul id="deletion-list" class="files listing"></ul>
       </div>
       <button type="button" id="deletion-see" class="link"></button>
       <p id="deletion-more">
         <span id="deletion-shown" class="muted" role="status"></span>
-        <button type="button" id="deletion-next" class="link">Afficher la suite</button>
+        <button type="button" id="deletion-next" class="link" data-text="list.more"></button>
       </p>
       <div class="actions">
-        <button type="button" id="delete">Supprimer définitivement</button>
-        <button type="button" id="keep" class="second">Annuler</button>
+        <button type="button" id="delete" data-text="box.delete"></button>
+        <button type="button" id="keep" class="second" data-text="box.cancel"></button>
       </div>
     </dialog>
 

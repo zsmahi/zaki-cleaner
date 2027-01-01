@@ -6,6 +6,7 @@ mod aside;
 mod deletion;
 mod desk;
 mod files;
+mod page;
 mod report;
 mod session;
 pub mod words;
@@ -21,15 +22,12 @@ use tauri::{
     WindowEvent,
 };
 use zaki_application::text::visible;
-use zaki_infra::{StdFileSystem, SystemEnvironment, show_error};
+use zaki_application::{Lang, tr};
+use zaki_infra::{StdFileSystem, SystemEnvironment, show_error, system_language};
 
-/// Ce que la page affiche en permanence : « Démonstration : fichiers d'exemple ».
-struct Notice(Option<String>);
-
-#[tauri::command]
-fn notice(notice: tauri::State<'_, Notice>) -> Option<String> {
-    notice.0.clone()
-}
+/// Ce que la page affiche en permanence, en français puis en anglais : « Démonstration :
+/// fichiers d'exemple ».
+pub type Notice = Option<[&'static str; 2]>;
 
 /// Configuration, page et permissions, embarquées à la compilation.
 pub fn context<R: Runtime>() -> Context<R> {
@@ -56,7 +54,7 @@ pub fn may_close<R: Runtime>(app: &impl Manager<R>) -> bool {
 pub fn build<R: Runtime>(
     builder: Builder<R>,
     engine: impl Engine + 'static,
-    notice_text: Option<&str>,
+    notice: Notice,
 ) -> tauri::Result<App<R>> {
     let stay_on_page = tauri::plugin::Builder::<R>::new("stay-on-page")
         .on_navigation(|_, url| is_page(url))
@@ -66,8 +64,8 @@ pub fn build<R: Runtime>(
         // Celui du Dock reste à traiter avant la publication sur macOS (v1.2).
         .enable_macos_default_menu(false)
         .plugin(stay_on_page)
-        .manage(Notice(notice_text.map(str::to_owned)))
-        .manage(Session::new(engine))
+        .manage(notice)
+        .manage(Session::new(engine, system_language()))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
                 && !may_close(window)
@@ -76,7 +74,7 @@ pub fn build<R: Runtime>(
             }
         })
         .invoke_handler(tauri::generate_handler![
-            notice,
+            page::texts,
             session::home,
             session::analyse,
             session::progress,
@@ -114,32 +112,38 @@ pub fn run() -> tauri::Result<()> {
 
 /// Comme `run`, sur `engine`, avec les données de la fenêtre dans `data` et un bandeau
 /// permanent.
-pub fn run_in(engine: impl Engine + 'static, data: &Path, notice: &str) -> tauri::Result<()> {
+pub fn run_in(
+    engine: impl Engine + 'static,
+    data: &Path,
+    notice: [&'static str; 2],
+) -> tauri::Result<()> {
     show(engine, Some(data), Some(notice))
 }
 
 /// Pourquoi la fenêtre ne s'ouvre pas, et que faire. `None` : WebView2 est absent.
-pub fn cannot_open(reason: Option<&str>) -> String {
+pub fn cannot_open(lang: Lang, reason: Option<&str>) -> String {
     let why = match reason {
-        None => "Il manque WebView2, un composant de Windows dont Zaki Cleaner a besoin pour \
-                 s'afficher.\n\nSur le site de Microsoft, cherchez « WebView2 Runtime », \
-                 installez-le, puis rouvrez Zaki Cleaner."
-            .to_owned(),
-        Some(reason) => format!(
-            "La fenêtre n'a pas pu s'ouvrir.\n\nRedémarrez l'ordinateur, puis réessayez.\n\n\
-             Détail : {}",
+        None => tr!(
+            lang,
+            "Il manque WebView2, un composant de Windows dont Zaki Cleaner a besoin pour s'afficher.\n\nSur le site de Microsoft, cherchez « WebView2 Runtime », installez-le, puis rouvrez Zaki Cleaner.",
+            "WebView2 is missing. Zaki Cleaner needs this Windows component to show its window.\n\nOn the Microsoft website, search for “WebView2 Runtime”, install it, then open Zaki Cleaner again."
+        ),
+        Some(reason) => tr!(
+            lang,
+            "La fenêtre n'a pas pu s'ouvrir.\n\nRedémarrez l'ordinateur, puis réessayez.\n\nDétail : {}",
+            "The window could not be opened.\n\nRestart the computer, then try again.\n\nDetail: {}",
             visible(reason)
         ),
     };
-    format!("{why}\n\nAucun fichier n'a été touché.")
+    tr!(
+        lang,
+        "{why}\n\nAucun fichier n'a été touché.",
+        "{why}\n\nNo file was touched."
+    )
 }
 
 /// Sans fenêtre, un double-clic resterait sans effet : le système affiche pourquoi.
-fn show(
-    engine: impl Engine + 'static,
-    data: Option<&Path>,
-    notice: Option<&str>,
-) -> tauri::Result<()> {
+fn show(engine: impl Engine + 'static, data: Option<&Path>, notice: Notice) -> tauri::Result<()> {
     // Vérifié d'abord : Tauri afficherait son propre message, en anglais.
     let missing = cfg!(windows) && tauri::webview_version().is_err();
     let opened = if missing {
@@ -149,16 +153,14 @@ fn show(
     };
     if let Err(error) = &opened {
         let reason = error.to_string();
-        show_error("Zaki Cleaner", &cannot_open((!missing).then_some(&reason)));
+        // Le choix fait dans la page n'est pas encore lisible : la langue du système.
+        let text = cannot_open(system_language(), (!missing).then_some(&reason));
+        show_error("Zaki Cleaner", &text);
     }
     opened
 }
 
-fn open(
-    engine: impl Engine + 'static,
-    data: Option<&Path>,
-    notice: Option<&str>,
-) -> tauri::Result<()> {
+fn open(engine: impl Engine + 'static, data: Option<&Path>, notice: Notice) -> tauri::Result<()> {
     let app = build(Builder::default(), engine, notice)?;
     open_window(&app, data)?;
     // Une sortie demandée autrement que par la fenêtre.

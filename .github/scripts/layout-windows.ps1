@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 Essaie les écrans de la démonstration, qui n'utilise que ses propres fichiers :
-petite fenêtre, affichage à 150 %, texte à 200 %, clair, sombre et contrastes élevés, tout au clavier, « Analyser », « Arrêter », et la boîte de
+en français et en anglais, petite fenêtre, affichage à 150 %, texte à 200 %, clair, sombre et contrastes élevés, tout au clavier, « Analyser », « Arrêter », et la boîte de
 suppression, toujours abandonnée. « Supprimer définitivement » n'est activé que sur le
 runner GitHub, jamais sur un poste de travail.
 La page est pilotée par le port de débogage de WebView2, ouvert de l'extérieur pour cet
@@ -106,41 +106,92 @@ function Wait-Page([string] $Expression, [string] $What) {
     }
 }
 
+# Choisit la langue dans la liste, comme à la main : la page repart de l'accueil.
+function Set-Language([string] $Code) {
+    Restart-Page "document.getElementById('language').value = '$Code'; document.getElementById('language').dispatchEvent(new Event('change'))"
+    if ((Read-Page 'document.documentElement.lang') -ne $Code) { throw "La page n'est pas passée en « $Code »." }
+}
+
+function Restart-Page([string] $How) {
+    [void] (Read-Page "window.before = 1; $How; 0")
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        # Entre deux pages, une lecture peut échouer : elle est refaite.
+        try { if (Read-Page "!window.before && document.readyState === 'complete' && !document.body.inert && document.activeElement.id === 'analyse'") { break } } catch { }
+        if ((Get-Date) -gt $deadline) { throw 'La page ne revient pas à l''accueil.' }
+        Start-Sleep -Milliseconds 50
+    }
+    # Les textes que l'essai pose lui-même, dans la langue de la page.
+    [void] (Read-Page "window.L = (fr, en) => (document.documentElement.lang === 'fr' ? fr : en); 0")
+}
+
+# « Analyser » pressé avant que la page soit prête : rien ne part, et rien n'est perdu ensuite.
+# La réponse de Rust à « stop » est retenue pendant le clic.
+function Test-EarlyClick {
+    [void] (Invoke-Page 'Page.enable')
+    $hold = (Invoke-Page 'Page.addScriptToEvaluateOnNewDocument' @{ source = @'
+const real = window.fetch;
+window.fetch = async (url, ...rest) => {
+  if (String(url).endsWith("/stop") && !window.release) await new Promise((release) => (window.release = release));
+  return real(url, ...rest);
+};
+'@ }).identifier
+    [void] (Read-Page 'window.before = 1; setTimeout(() => location.reload()); 0')
+    $deadline = (Get-Date).AddSeconds(30)
+    while ($true) {
+        try { if (Read-Page '!window.before && !!window.release') { break } } catch { }
+        if ((Get-Date) -gt $deadline) { throw 'La page n''a pas demandé « stop ».' }
+        Start-Sleep -Milliseconds 50
+    }
+    $at = Read-Page "(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(document.getElementById('analyse').getBoundingClientRect())"
+    foreach ($type in 'mousePressed', 'mouseReleased') {
+        [void] (Invoke-Page 'Input.dispatchMouseEvent' @{ type = $type; x = $at.x; y = $at.y; button = 'left'; clickCount = 1 })
+    }
+    Start-Sleep -Milliseconds 300
+    $early = Read-Page "document.getElementById('working').checkVisibility()"
+    [void] (Invoke-Page 'Page.removeScriptToEvaluateOnNewDocument' @{ identifier = $hold })
+    [void] (Read-Page 'release(); 0')
+    if ($early) { throw '« Analyser » a répondu avant que la page soit prête.' }
+    Wait-Page "!document.body.inert && document.activeElement.id === 'analyse'" 'l''accueil, après un clic trop tôt'
+    [void] (Read-Page "window.L = (fr, en) => (document.documentElement.lang === 'fr' ? fr : en); 0")
+    Write-Host 'Clic avant la fin du chargement : sans effet.'
+}
+
 # Le pire cas : tailles minimales, réserves et problèmes affichés, autres écrans.
 $worst = @'
 (() => {
   // Les cartes de navigateur, que ce monde d'exemple n'a pas.
-  const phrase = "12\u00a0profils. Copies de pages et d'images gardées pour aller plus vite. Vos mots de passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus lents à la première visite.";
+  const phrase = L("12\u00a0profils. Copies de pages et d'images gardées pour aller plus vite. Vos mots de passe, favoris, historique et sites connectés ne changent pas. Les sites seront un peu plus lents à la première visite.", "12\u00a0profiles. Copies of pages and images kept to go faster. Your passwords, bookmarks, history and signed-in sites do not change. Sites will be a little slower on the first visit.");
   document.getElementById("rows").append(
-    row({ rule: "edge.cache", name: "Cache d'Edge", phrase, size: "1023\u00a0Mo", atLeast: true, available: true, alert: "1 profil rangé ailleurs, laissé tel quel." }),
-    row({ rule: "chrome.cache", name: "Cache de Chrome", available: false, alert: "Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau »." }),
+    row({ rule: "edge.cache", name: L("Cache d'Edge", "Edge cache"), phrase, size: L("1023\u00a0Mo", "1023\u00a0MB"), atLeast: true, available: true, alert: L("1 profil rangé ailleurs, laissé tel quel.", "Stored elsewhere by the EDGE_USER_DATA_DIR setting: left as it is.") }),
+    row({ rule: "chrome.cache", name: L("Cache de Chrome", "Chrome cache"), available: false, alert: L("Chrome est ouvert, peut-être sans fenêtre visible. Quittez-le, en confirmant s'il vous le demande, puis cliquez sur « Analyser à nouveau ».", "Chrome is open, perhaps with no visible window. Close it completely, confirming if it asks you to, then click “Scan again”.") }),
   );
   const band = document.createElement("span");
   band.dataset.rule = "edge.cache";
   band.style.flexGrow = 0.2;
   document.getElementById("bar").append(band);
-  for (const size of document.querySelectorAll(".size, #held")) if (size.textContent) size.textContent = "1023\u00a0Mo au moins";
-  document.getElementById("total").textContent = "1023\u00a0Mo";
+  for (const size of document.querySelectorAll(".size, #held")) if (size.textContent) size.textContent = L("1023\u00a0Mo au moins", "at least 1023\u00a0MB");
+  document.getElementById("total").textContent = L("1023\u00a0Mo", "1023\u00a0MB");
   document.getElementById("least").hidden = false;
-  document.getElementById("see").textContent = "Voir les 1\u00a0234\u00a0567\u00a0fichiers";
+  document.getElementById("see").textContent = L("Voir les 1\u00a0234\u00a0567\u00a0fichiers", "See the 1,234,567\u00a0files");
   for (const element of document.querySelectorAll(".attention, #other-disk, #issues, .message")) element.hidden = false;
-  for (const element of document.querySelectorAll(".message")) element.textContent = "Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été touché.";
-  document.getElementById("other-disk").textContent = "12\u00a0fichiers sur un autre disque : pas proposés.";
+  for (const element of document.querySelectorAll(".message")) element.textContent = L("Le dossier des fichiers mis de côté ne peut pas être utilisé. Aucun fichier n'a été touché.", "The folder of the files set aside cannot be used. No file was touched.");
+  document.getElementById("other-disk").textContent = L("12\u00a0fichiers sur un autre disque : pas proposés.", "12\u00a0files on another disk: not proposed.");
   const issues = document.getElementById("issues");
   issues.open = true;
-  issues.querySelector("summary").textContent = "51 éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.";
-  issues.querySelector("ul").innerHTML = "<li>C:\\" + "dossier-sans-espace".repeat(12) + " : accès refusé</li>";
+  issues.querySelector("summary").textContent = L("51 éléments n'ont pas pu être vérifiés : ils ne sont pas proposés.", "51 items could not be checked: they are not proposed.");
+  issues.querySelector("ul").innerHTML = "<li>C:\\" + "dossier-sans-espace".repeat(12) + L(" : accès refusé", ": access denied") + "</li>";
 })()
 '@
 
 # Une liste de plusieurs pages : noms sans espace, balises, notes.
 $longList = @'
 (() => {
-  document.getElementById("list-title").textContent = "Fichiers à mettre de côté";
+  document.getElementById("list-title").textContent = L("Fichiers à mettre de côté", "Files to set aside");
   document.getElementById("list-sizes").hidden = false;
-  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: "Un autre fichier a pris sa place. Il reste de côté." };
+  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: L("1023\u00a0Mo", "1023\u00a0MB"), note: L("Un autre fichier a pris sa place. Il reste de côté.", "Another file has taken its place. It stays set aside.") };
   document.getElementById("list").replaceChildren(file(data), file({ ...data, note: null }), file({ ...data, size: null }), file({ ...data, folder: null }));
-  document.getElementById("shown").textContent = "200 sur 1 394";
+  document.getElementById("shown").textContent = L("200 sur 1 394", "200 of 1,394");
   document.getElementById("next").hidden = false;
   show("files");
   if (document.querySelector("#list b")) throw new Error("un nom de fichier a été lu comme du HTML");
@@ -150,10 +201,10 @@ $longList = @'
 # Le rapport le plus chargé.
 $longReport = @'
 tell({
-  title: "Mise de côté incomplète", size: "1023\u00a0Mo au moins", done: "1\u00a0393\u00a0fichiers mis de côté", others: 1234,
-  stopped: "Tout s'est arrêté : accès refusé (os error 5).",
-  reasons: [{ text: "3\u00a0fichiers : un programme les utilise. Ils restent à leur place.", problem: true }, { text: "1\u00a0fichier : à vérifier à la main : C:\\" + "dossier-sans-espace".repeat(12), problem: false }],
-}, "cleaning", LEFT)
+  title: L("Mise de côté incomplète", "Not everything was set aside"), size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), done: L("1\u00a0393\u00a0fichiers mis de côté", "1,393\u00a0files set aside"), others: 1234,
+  stopped: L("Tout s'est arrêté : accès refusé (os error 5).", "Everything stopped: access denied (code 5)."),
+  reasons: [{ text: L("3\u00a0fichiers : un programme les utilise. Ils restent à leur place.", "3\u00a0files: a program is using them. They stay in place."), problem: true }, { text: L("1\u00a0fichier : à vérifier à la main : C:\\", "1\u00a0file: check it by hand: C:\\") + "dossier-sans-espace".repeat(12), problem: false }],
+}, "cleaning", t("report.later"))
 '@
 
 # « Mis de côté », avec un problème annoncé et détaillé.
@@ -161,27 +212,27 @@ $longAside = @'
 here = "aside";
 show("aside");
 held({
-  aside: { size: "1023\u00a0Mo au moins", rows: [{ id: "1", date: 1754000000000, files: "11\u00a0394\u00a0fichiers", size: "1023\u00a0Mo au moins", restorable: true, listed: true, deletable: true, problem: "3\u00a0fichiers à vérifier : voir la liste." },
-    { id: "2", date: 1753000000000, files: "9\u00a0fichiers", size: "1023\u00a0Mo", restorable: false, deletable: true, listed: true, problem: "Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer." }] },
-  attention: true, alerts: ["Fichier introuvable après un arrêt : C:\\" + "dossier-sans-espace".repeat(9)],
+  aside: { size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), rows: [{ id: "1", date: 1754000000000, files: L("11\u00a0394\u00a0fichiers", "11,394\u00a0files"), size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), restorable: true, listed: true, deletable: true, problem: L("3\u00a0fichiers à vérifier : voir la liste.", "3\u00a0files to check: see the list.") },
+    { id: "2", date: 1753000000000, files: L("9\u00a0fichiers", "9\u00a0files"), size: L("1023\u00a0Mo", "1023\u00a0MB"), restorable: false, deletable: true, listed: true, problem: L("Une partie du cache de Chrome a déjà été supprimée. Le reste ne peut plus être remis en place ; vous pouvez le supprimer.", "Part of the Chrome cache has already been deleted. The rest can no longer be put back; you can delete it.") }] },
+  attention: true, alerts: [L("Fichier introuvable après un arrêt : C:\\", "File not found after a stop: C:\\") + "dossier-sans-espace".repeat(9)],
 })
 '@
 
 # La boîte de suppression la plus chargée, au-dessus de « Mis de côté ». Aucun plan derrière.
 $longBox = @'
 (() => {
-  document.getElementById("deletion-title").textContent = "Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins sur le disque)\u00a0?";
-  document.getElementById("deletion-from").textContent = "Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.";
-  text(document.getElementById("deletion-linked"), "12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.");
-  text(document.getElementById("deletion-excluded"), "3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.");
-  text(document.getElementById("deletion-condemned"), "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place.");
+  document.getElementById("deletion-title").textContent = L("Supprimer définitivement 11\u00a0394\u00a0fichiers (1023\u00a0Mo au moins sur le disque)\u00a0?", "Permanently delete 11,394\u00a0files (at least 1023\u00a0MB on disk)?");
+  document.getElementById("deletion-from").textContent = L("Mis de côté le 30 septembre 2025 à 10:00\u00a0: Fichiers temporaires, Paquets gardés par npm.", "Set aside on 30 September 2025 at 10:00: Temporary files, Packages kept by npm.");
+  text(document.getElementById("deletion-linked"), L("12\u00a0fichiers existent aussi ailleurs : les supprimer ne libère rien.", "12\u00a0files also exist elsewhere: deleting them frees nothing."));
+  text(document.getElementById("deletion-excluded"), L("3\u00a0fichiers introuvables, illisibles ou remplacés ne seront pas supprimés.", "3\u00a0files not found, not readable or replaced will not be deleted."));
+  text(document.getElementById("deletion-condemned"), L("Ce qui reste d'un cache de navigateur ne pourra plus être remis en place.", "It will no longer be possible to put back what remains of a browser cache."));
   document.getElementById("deletion-condemned").parentElement.hidden = false;
-  document.getElementById("modified-title").textContent = "2\u00a0fichiers modifiés depuis l’analyse\u00a0:";
-  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: "1023\u00a0Mo", note: null };
+  document.getElementById("modified-title").textContent = L("2\u00a0fichiers modifiés depuis l’analyse\u00a0:", "2\u00a0files changed since the scan:");
+  const data = { name: "<b>" + "nom-sans-espace".repeat(20), folder: "C:\\" + "dossier-sans-espace".repeat(20), size: L("1023\u00a0Mo", "1023\u00a0MB"), note: null };
   document.getElementById("modified").replaceChildren(file(data), file(data));
   document.getElementById("deletion-files").hidden = false;
   document.getElementById("deletion-all").hidden = document.getElementById("deletion-more").hidden = true;
-  document.getElementById("deletion-see").textContent = "Voir les 11\u00a0394\u00a0fichiers";
+  document.getElementById("deletion-see").textContent = L("Voir les 11\u00a0394\u00a0fichiers", "See the 11,394\u00a0files");
   document.getElementById("deletion-see").hidden = false;
   if (!document.getElementById("deletion").open) document.getElementById("deletion").showModal();
   document.getElementById("keep").focus();
@@ -209,7 +260,7 @@ $defects = @'
     const walker = document.createTreeWalker(zone, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      if (!node.data.trim() || !node.parentElement.checkVisibility() || node.parentElement.matches(".unseen")) continue;
+      if (!node.data.trim() || !node.parentElement.checkVisibility() || node.parentElement.matches(".unseen, option")) continue;
       texts++;
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -217,7 +268,7 @@ $defects = @'
       if (!inside(box, limits) || !inside(box, parent)) found.push("texte coupé : " + node.data.trim());
       if (box.height > 2 * box.width && box.height > 60) found.push("texte en colonne : " + node.data.trim());
     }
-    for (const button of zone.querySelectorAll("button, input")) {
+    for (const button of zone.querySelectorAll("button, input, select")) {
       if (!button.checkVisibility()) continue;
       buttons += button.type === "button";
       // Dans une ligne de la liste, un bouton peut demander de défiler.
@@ -279,7 +330,7 @@ function Test-Keyboard([string] $Screen) {
     $wanted = Read-Page @'
 (() => {
   const box = document.querySelector("dialog[open]");
-  window.wanted = new Set([...(box ?? document).querySelectorAll("button:enabled, input:enabled, summary")].filter((e) => e.checkVisibility()));
+  window.wanted = new Set([...(box ?? document).querySelectorAll("button:enabled, input:enabled, select:enabled, summary")].filter((e) => e.checkVisibility()));
   document.activeElement.blur();
   return wanted.size;
 })()
@@ -292,19 +343,20 @@ function Test-Keyboard([string] $Screen) {
     if ($missed) { throw "$Screen : hors d'atteinte au clavier : $missed" }
     $tree = (Invoke-Page 'Accessibility.getFullAXTree').nodes
     $nodes = $tree | Where-Object { -not $_['ignored'] }
-    $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'dialog', 'progressbar', 'heading' }
+    $temporary = Read-Page "L('Fichiers temporaires', 'Temporary files')"
+    $controls = $nodes | Where-Object { $_['role'] -and $_['role'].value -in 'button', 'checkbox', 'combobox', 'dialog', 'progressbar', 'heading' }
     if (-not $controls) { throw "$Screen : aucun nom lu." }
-    if ($Screen -eq 'exam' -and -not ($controls | Where-Object { $_['role'].value -eq 'checkbox' -and $_['name']?.value -eq 'Fichiers temporaires' })) { throw "$Screen : carte « Fichiers temporaires » absente." }
+    if ($Screen -eq 'exam' -and -not ($controls | Where-Object { $_['role'].value -eq 'checkbox' -and $_['name']?.value -eq $temporary })) { throw "$Screen : carte « $temporary » absente." }
     foreach ($node in $controls) {
         if (-not "$($node['name']?.value)".Trim()) { throw "$Screen : un élément « $($node['role'].value) » n'a pas de nom." }
         # Une carte se lit avec sa taille.
-        if ($node['role'].value -eq 'checkbox' -and $Screen -eq 'exam' -and $node['name'].value -eq 'Fichiers temporaires' -and "$($node['description']?.value)" -notmatch '\d+.[KMG]?o') { throw "$Screen : taille non lue : $($node['description']?.value)" }
+        if ($node['role'].value -eq 'checkbox' -and $Screen -eq 'exam' -and $node['name'].value -eq $temporary -and "$($node['description']?.value)" -notmatch '\d+.[KMG]?[oB]') { throw "$Screen : taille non lue : $($node['description']?.value)" }
     }
     $byId = @{}
     foreach ($node in $tree) { $byId[$node.nodeId] = $node }
     if ($Screen -eq 'exam') {
         $words = Get-Words $tree[0] $byId
-        if ($words -notmatch 'sur le disque\s+à mettre de côté') { throw "$Screen : total mal lu : $words" }
+        if ($words -notmatch 'sur le disque\s+à mettre de côté|of disk space\s+to set aside') { throw "$Screen : total mal lu : $words" }
     }
     # Une ligne de fichier se lit avec une pause entre le nom, la taille, le dossier et la note :
     # collés, « a.tmp » de « 15 o » s'entendrait « a.tmp15 o ».
@@ -351,7 +403,10 @@ try {
 
     # La fenêtre peut encore montrer sa page vide : le bandeau n'y est pas.
     # Aucun bouton n'est pressé avant d'avoir vu le bandeau de la démonstration.
-    Wait-Page "document.readyState === 'complete' && document.getElementById('notice')?.textContent.startsWith('Démonstration')" 'le bandeau de la démonstration'
+    Wait-Page "document.readyState === 'complete' && document.getElementById('notice')?.textContent.match(/^D[ée]monstration/)" 'le bandeau de la démonstration'
+
+    Set-Language 'fr'
+    Test-EarlyClick
 
     # L'accueil, et rien d'autre tant que rien n'est demandé.
     Wait-Page "document.getElementById('held').checkVisibility()" 'les fichiers déjà mis de côté'
@@ -488,45 +543,51 @@ try {
         # La plus petite fenêtre permise (680 x 400).
         @{ name = 'minimum-texte-200'; width = 340; height = 200; scale = 2 }
     )
-    # Boutons par écran, avec les deux de la navigation.
-    foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
-        if ($screen -eq 'worst') { [void] (Read-Page $worst) }
-        elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
-        elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
-        elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = 'Mise de côté en cours…'; document.getElementById('closing').textContent = 'La fenêtre pourra être fermée à la fin.'; document.getElementById('moving-browsers').hidden = false; show('moving')") }
-        elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
-        elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
-        elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse('L’analyse n’a pas abouti', { message: 'Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', details: ['Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.'] })") }
-        elseif ($screen -eq 'confirm') { [void] (Read-Page "document.getElementById('confirm-moved').textContent = 'Ces fichiers seront déplacés, pas supprimés : vous pourrez les remettre en place.'; document.getElementById('confirm-browsers').hidden = false; show('confirm')") }
-        elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
-        # Ce que mesurent les chiffres est dit une fois, près du total.
-        if ($screen -in 'exam', 'files', 'confirm', 'report', 'aside', 'box') {
-            $told = Read-Page "[...document.querySelectorAll('.unit, #list-sizes, #deletion-title')].filter((e) => e.checkVisibility() && (!document.querySelector('dialog[open]') || e.closest('dialog')) && /sur le disque|taille de chaque/.test(e.textContent)).length"
-            if ($told -ne 1) { throw "$screen : la mesure des chiffres est dite $told fois." }
-        }
-        foreach ($size in $sizes) {
-            foreach ($theme in 'light', 'dark', 'contrast') {
-                [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
-                [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme -eq 'light' ? 'light' : 'dark' }, @{ name = 'forced-colors'; value = $theme -eq 'contrast' ? 'active' : 'none' }) })
-                # Sans le bandeau de la démonstration, une fois sur trois : comme la vraie application.
-                [void] (Read-Page "document.getElementById('notice').hidden = $($theme -eq 'dark' ? 'true' : 'false')")
-                $seen = Read-Page $defects
-                $contrast = Read-Page $contrasts
-                if ($Images) {
-                    [void] (New-Item -ItemType Directory -Force $Images)
-                    $image = (Invoke-Page 'Page.captureScreenshot' @{ format = 'png' }).data
-                    [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path $Images) "$screen-$($size.name)-$theme.png"), [Convert]::FromBase64String($image))
-                }
-                $where = "$screen, $($size.name), $theme"
-                if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
-                if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 7; box = 10; working = 3; refused = 3 }[$screen]
-                if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
-                Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
+    foreach ($language in 'en', 'fr') {
+        [void] (Invoke-Page 'Emulation.clearDeviceMetricsOverride')
+        Set-Language $language
+        [void] (Read-Page "document.getElementById('analyse').click()")
+        Wait-Page "document.getElementById('exam').checkVisibility()" 'l''examen'
+        # Boutons par écran, avec les deux de la navigation.
+        foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'box', 'working', 'refused') {
+            if ($screen -eq 'worst') { [void] (Read-Page $worst) }
+            elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
+            elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
+            elseif ($screen -eq 'moving') { [void] (Read-Page "document.getElementById('moving-title').textContent = t('moving.aside'); document.getElementById('closing').textContent = t('moving.closing'); document.getElementById('moving-browsers').hidden = false; show('moving')") }
+            elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
+            elseif ($screen -eq 'box') { [void] (Read-Page $longBox) }
+            elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse(t('refused.scan'), { message: L('Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', 'Another window or a zaki command is using the files set aside. No file was touched.'), details: [L('Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.', 'Close the other window or wait for the command to finish, then try again.')] })") }
+            elseif ($screen -eq 'confirm') { [void] (Read-Page "document.getElementById('confirm-title').textContent = t('confirm.title', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-size').textContent = L('1023\u00a0Mo au moins', 'at least 1023\u00a0MB'); document.getElementById('confirm-see').textContent = t('see.many', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-moved').textContent = t('confirm.back'); document.getElementById('confirm-browsers').hidden = false; show('confirm')") }
+            elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
+            # Ce que mesurent les chiffres est dit une fois, près du total.
+            if ($screen -in 'exam', 'files', 'confirm', 'report', 'aside', 'box') {
+                $told = Read-Page "[...document.querySelectorAll('.unit, #list-sizes, #deletion-title')].filter((e) => e.checkVisibility() && (!document.querySelector('dialog[open]') || e.closest('dialog')) && /sur le disque|taille de chaque|disk space|on disk|size of each/.test(e.textContent)).length"
+                if ($told -ne 1) { throw "$screen : la mesure des chiffres est dite $told fois." }
             }
+            foreach ($size in $sizes) {
+                foreach ($theme in 'light', 'dark', 'contrast') {
+                    [void] (Invoke-Page 'Emulation.setDeviceMetricsOverride' @{ width = $size.width; height = $size.height; deviceScaleFactor = $size.scale; mobile = $false })
+                    [void] (Invoke-Page 'Emulation.setEmulatedMedia' @{ features = @(@{ name = 'prefers-color-scheme'; value = $theme -eq 'light' ? 'light' : 'dark' }, @{ name = 'forced-colors'; value = $theme -eq 'contrast' ? 'active' : 'none' }) })
+                    # Sans le bandeau de la démonstration, une fois sur trois : comme la vraie application.
+                    [void] (Read-Page "document.getElementById('notice').hidden = $($theme -eq 'dark' ? 'true' : 'false')")
+                    $seen = Read-Page $defects
+                    $contrast = Read-Page $contrasts
+                    if ($Images) {
+                        [void] (New-Item -ItemType Directory -Force $Images)
+                        $image = (Invoke-Page 'Page.captureScreenshot' @{ format = 'png' }).data
+                        [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path $Images) "$language-$screen-$($size.name)-$theme.png"), [Convert]::FromBase64String($image))
+                    }
+                    $where = "$language, $screen, $($size.name), $theme"
+                    if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
+                    if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
+                    $buttons = @{ exam = 5; worst = 5; files = 4; confirm = 5; moving = 2; report = 4; home = 3; aside = 7; box = 10; working = 3; refused = 3 }[$screen]
+                    if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
+                    Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
+                }
+            }
+            [void] (Read-Page "document.getElementById('notice').hidden = false")
+            Test-Keyboard $screen
         }
-        [void] (Read-Page "document.getElementById('notice').hidden = false")
-        Test-Keyboard $screen
     }
 
     # Animations réduites : l'arc de l'analyse ne tourne plus.

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use zaki_application::text::{Tally, display_path};
 use zaki_application::{
-    ExcludedItem, PreparedPurge, Progress, PurgeReport, PurgeResult, Quarantine, purge,
+    ExcludedItem, Lang, PreparedPurge, Progress, PurgeReport, PurgeResult, Quarantine, purge, tr,
 };
 use zaki_domain::{PurgeEntry, PurgePlan};
 
@@ -26,33 +26,55 @@ pub struct Deletion {
 }
 
 impl Deletion {
-    pub fn new<Q>(mut prepared: PreparedPurge<Q>, quarantine: Q) -> Result<Self, Refusal>
+    pub fn new<Q>(
+        lang: Lang,
+        mut prepared: PreparedPurge<Q>,
+        quarantine: Q,
+    ) -> Result<Self, Refusal>
     where
         Q: Quarantine + Send + 'static,
         PreparedPurge<Q>: Send,
     {
         let Some(plan) = prepared.plan.take() else {
-            let mut refusal =
-                Refusal::because("Il n'y a rien à supprimer dans cette mise de côté.");
-            let why = noted(&prepared.excluded).take(DETAILS);
+            let mut refusal = Refusal::because(
+                lang,
+                tr!(
+                    lang,
+                    "Il n'y a rien à supprimer dans cette mise de côté.",
+                    "There is nothing to delete in this set-aside."
+                ),
+            );
+            let why = noted(lang, &prepared.excluded).take(DETAILS);
             refusal.details = why
-                .map(|item| format!("{} : {}", display_path(&item.path), item.text()))
+                .map(|item| {
+                    tr!(
+                        lang,
+                        "{} : {}",
+                        "{}: {}",
+                        display_path(&item.path),
+                        item.text()
+                    )
+                })
                 .collect();
             return Err(refusal);
         };
-        let excluded = noted(&prepared.excluded).count();
+        let excluded = noted(lang, &prepared.excluded).count();
         Ok(Self {
-            view: view(&plan, excluded, prepared.partial_cache),
-            files: plan.entries().iter().map(kept).collect(),
+            view: view(lang, &plan, excluded, prepared.partial_cache),
+            files: plan
+                .entries()
+                .iter()
+                .map(|entry| kept(lang, entry))
+                .collect(),
             approve: Box::new(move |progress| {
                 let done = purge(prepared, plan.approve(), progress);
-                reported(&done, &quarantine)
+                reported(lang, &done, &quarantine)
             }),
         })
     }
 }
 
-fn view(plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
+fn view(lang: Lang, plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
     let entries = plan.entries();
     let mut total = Tally::default();
     for entry in entries {
@@ -60,72 +82,78 @@ fn view(plan: &PurgePlan, excluded: usize, partial_cache: bool) -> Value {
         total.add(shown.identity.size, Some(shown.links), entry.allocated);
     }
     let rules: BTreeSet<_> = entries.iter().map(|entry| &entry.rule_id).collect();
-    let name = |rule| words(rule).map_or("Autres fichiers", |words| words.name);
+    let name = |rule| {
+        words(lang, rule).map_or(lang.pick(["Autres fichiers", "Other files"]), |words| {
+            words.name
+        })
+    };
     let modified = entries.iter().filter(|entry| entry.modified);
     let excluded = match excluded {
         0 => None,
-        1 => Some(
-            "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé.".to_owned(),
-        ),
-        n => Some(format!(
+        1 => Some(tr!(
+            lang,
+            "1\u{a0}fichier introuvable, illisible ou remplacé ne sera pas supprimé.",
+            "1\u{a0}file not found, not readable or replaced will not be deleted."
+        )),
+        n => Some(tr!(
+            lang,
             "{} introuvables, illisibles ou remplacés ne seront pas supprimés.",
-            screen_files(n)
+            "{} not found, not readable or replaced will not be deleted.",
+            screen_files(lang, n)
         )),
     };
     json!({
         "state": "deletion",
         "count": total.count,
-        "files": screen_files(total.count),
-        "size": size_text(total.space, total.at_least),
+        "files": screen_files(lang, total.count),
+        "size": size_text(lang, total.space, total.at_least),
         "from": rules.into_iter().map(name).collect::<Vec<_>>(),
         // Tous, sans limite : un fichier modifié est toujours nommé.
         "modified": modified.map(|entry| {
-            let mut kept = kept(entry);
+            let mut kept = kept(lang, entry);
             kept.note = None; // dit une fois, au-dessus de la liste
-            described(&kept.shown())
+            described(lang, &kept.shown())
         }).collect::<Vec<_>>(),
         "excluded": excluded,
         // La boîte prend toute la ligne : une partie ne reste que si des fichiers sont écartés.
-        "condemned": partial_cache.then_some(
-            "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place."
-        ),
+        "condemned": partial_cache.then(|| tr!(lang, "Ce qui reste d'un cache de navigateur ne pourra plus être remis en place.", "It will no longer be possible to put back what remains of a browser cache.")),
         "linked": match total.linked {
             0 => None,
-            1 => Some("1\u{a0}fichier existe aussi ailleurs : le supprimer ne libère rien.".to_owned()),
-            n => Some(format!("{} existent aussi ailleurs : les supprimer ne libère rien.", screen_files(n))),
+            1 => Some(tr!(lang, "1\u{a0}fichier existe aussi ailleurs : le supprimer ne libère rien.", "1\u{a0}file also exists elsewhere: deleting it frees nothing.")),
+            n => Some(tr!(lang, "{} existent aussi ailleurs : les supprimer ne libère rien.", "{} also exist elsewhere: deleting them frees nothing.", screen_files(lang, n))),
         },
     })
 }
 
-fn kept(entry: &PurgeEntry) -> Kept {
+fn kept(lang: Lang, entry: &PurgeEntry) -> Kept {
     Kept {
         path: entry.origin.clone(),
         size: entry.shown.identity.size,
         note: entry
             .modified
-            .then(|| "Modifié depuis l'analyse.".to_owned()),
+            .then(|| tr!(lang, "Modifié depuis l'analyse.", "Changed since the scan.")),
     }
 }
 
 /// Ce qui n'entre pas dans la boîte et dont il faut parler.
-fn noted(excluded: &[ExcludedItem]) -> impl Iterator<Item = Noted> + '_ {
-    excluded.iter().filter_map(|item| {
+fn noted(lang: Lang, excluded: &[ExcludedItem]) -> impl Iterator<Item = Noted> + '_ {
+    excluded.iter().filter_map(move |item| {
         Some(Noted {
             path: item.origin.clone(),
             size: None,
-            note: report::not_deletable(&item.reason, &item.in_quarantine)?,
+            note: report::not_deletable(lang, &item.reason, &item.in_quarantine)?,
             problem: true,
         })
     })
 }
 
-fn reported(done: &PurgeReport, quarantine: &impl Quarantine) -> Report {
+fn reported(lang: Lang, done: &PurgeReport, quarantine: &impl Quarantine) -> Report {
     let mut count = 0;
     let mut at_least = false;
     let mut others = Vec::new();
     for item in &done.items {
         let kind = quarantine.kind_of(&item.in_quarantine);
-        let (deleted, note) = report::deleted(&item.result, &item.in_quarantine, kind);
+        let (deleted, note) = report::deleted(lang, &item.result, &item.in_quarantine, kind);
         count += usize::from(deleted);
         at_least |= matches!(
             item.result,
@@ -141,16 +169,17 @@ fn reported(done: &PurgeReport, quarantine: &impl Quarantine) -> Report {
             problem: !deleted,
         }));
     }
-    others.extend(noted(&done.excluded));
+    others.extend(noted(lang, &done.excluded));
     let verb = Verb {
-        one: "supprimé",
-        many: "supprimés",
-        incomplete: "Suppression incomplète",
+        one: lang.pick(["supprimé", "permanently deleted"]),
+        many: lang.pick(["supprimés", "permanently deleted"]),
+        incomplete: lang.pick(["Suppression incomplète", "Not everything was deleted"]),
     };
     Report::new(
+        lang,
         &verb,
         count,
-        Some(size_text(done.freed_bytes(), at_least)),
+        Some(size_text(lang, done.freed_bytes(), at_least)),
         others,
         done.stopped.as_ref(),
         Vec::new(), // déjà signalés à l'ouverture de la boîte

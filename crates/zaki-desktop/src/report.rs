@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 use zaki_application::text::{self, browser_reason, cache_left, detail, display_path};
 use zaki_application::{
     BrowserSkip, CacheLeft, EntryKind, ItemResult, Lang, NotPurgeable, PurgeResult, RestoreResult,
-    SkipReason,
+    SkipReason, tr,
 };
 use zaki_domain::{Detail, ElementStatus, Failure, IgnoreReason, RuleId};
 
+use crate::aside::Alert;
 use crate::files::{DETAILS, Shown, screen_files};
 use crate::words::words;
 
@@ -21,11 +22,8 @@ pub struct Note {
 }
 
 impl Note {
-    fn new(one: &str, many: &str) -> Self {
-        Self {
-            one: one.into(),
-            many: many.into(),
-        }
+    fn new(one: String, many: String) -> Self {
+        Self { one, many }
     }
 
     fn same(text: String) -> Self {
@@ -79,25 +77,26 @@ pub struct Report {
     /// Les fichiers à signaler, les problèmes d'abord.
     pub others: Vec<Noted>,
     /// Les problèmes qui touchent des fichiers déjà mis de côté.
-    pub alerts: Vec<String>,
+    pub alerts: Vec<Alert>,
 }
 
 impl Report {
     /// Un seul problème ou un arrêt, et le titre ne dit plus que c'est réussi.
     pub fn new(
+        lang: Lang,
         verb: &Verb,
         done: usize,
         size: Option<String>,
         mut others: Vec<Noted>,
         stopped: Option<&Detail>,
-        alerts: Vec<String>,
+        alerts: Vec<Alert>,
     ) -> Self {
         others.sort_by_key(|other| !other.problem);
         let problem = stopped.is_some() || others.iter().any(|other| other.problem);
         let count = match done {
-            0 => format!("Aucun fichier {}", verb.one),
-            1 => format!("{} {}", screen_files(done), verb.one),
-            _ => format!("{} {}", screen_files(done), verb.many),
+            0 => tr!(lang, "Aucun fichier {}", "No file {}", verb.one),
+            1 => format!("{} {}", screen_files(lang, done), verb.one),
+            _ => format!("{} {}", screen_files(lang, done), verb.many),
         };
         let partial = problem && done > 0;
         let view = json!({
@@ -108,9 +107,9 @@ impl Report {
             "problem": problem,
             "stopped": stopped.map(|reason| {
                 // Les fichiers pas traités, s'il y en a, sont dits dans les raisons.
-                format!("Tout s'est arrêté : {}.", detail(Lang::Fr, reason))
+                tr!(lang, "Tout s'est arrêté : {}.", "Everything stopped: {}.", detail(lang, reason))
             }),
-            "reasons": reasons(&others),
+            "reasons": reasons(lang, &others),
             "others": others.len(),
         });
         Self {
@@ -122,7 +121,7 @@ impl Report {
 }
 
 /// Chaque raison une fois, avec son nombre de fichiers.
-fn reasons(others: &[Noted]) -> Vec<Value> {
+fn reasons(lang: Lang, others: &[Noted]) -> Vec<Value> {
     let mut counts: Vec<(&Noted, usize)> = Vec::new();
     for other in others {
         if let Some((_, count)) = counts.iter_mut().find(|(o, _)| o.note == other.note) {
@@ -135,7 +134,7 @@ fn reasons(others: &[Noted]) -> Vec<Value> {
         let Note { one, many } = &other.note;
         let text = if count > 1 { many } else { one };
         json!({
-            "text": format!("{} : {}", screen_files(count), uncapitalized(text)),
+            "text": tr!(lang, "{} : {}", "{}: {}", screen_files(lang, count), uncapitalized(text)),
             "problem": other.problem,
         })
     };
@@ -149,82 +148,178 @@ fn uncapitalized(text: &str) -> String {
 }
 
 /// Ce que devient un fichier du plan : est-il de côté, et ce qu'il faut en dire.
-pub fn set_aside(result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
-    let stays = Note::new("Il reste à sa place.", "Ils restent à leur place.");
+pub fn set_aside(lang: Lang, result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
+    let stays = Note::new(
+        tr!(lang, "Il reste à sa place.", "It stays in place."),
+        tr!(lang, "Ils restent à leur place.", "They stay in place."),
+    );
     let note = match result {
         ItemResult::Done => return (true, None),
         ItemResult::KeptModified => {
             let note = Note::new(
-                "Modifié pendant le déplacement. Il est de côté tel quel.",
-                "Modifiés pendant le déplacement. Ils sont de côté tels quels.",
+                tr!(
+                    lang,
+                    "Modifié pendant le déplacement. Il est de côté tel quel.",
+                    "Changed during the move. It is set aside as it is."
+                ),
+                tr!(
+                    lang,
+                    "Modifiés pendant le déplacement. Ils sont de côté tels quels.",
+                    "Changed during the move. They are set aside as they are."
+                ),
             );
             return (true, Some(note));
         }
         ItemResult::Ignored(IgnoreReason::Changed) => Note::new(
-            "Il a changé depuis l'analyse.",
-            "Ils ont changé depuis l'analyse.",
+            tr!(
+                lang,
+                "Il a changé depuis l'analyse.",
+                "It has changed since the scan."
+            ),
+            tr!(
+                lang,
+                "Ils ont changé depuis l'analyse.",
+                "They have changed since the scan."
+            ),
         )
         .then(&stays),
         ItemResult::Ignored(IgnoreReason::Vanished) => Note::new(
-            "Il a disparu depuis l'analyse.",
-            "Ils ont disparu depuis l'analyse.",
+            tr!(
+                lang,
+                "Il a disparu depuis l'analyse.",
+                "It has disappeared since the scan."
+            ),
+            tr!(
+                lang,
+                "Ils ont disparu depuis l'analyse.",
+                "They have disappeared since the scan."
+            ),
         ),
         ItemResult::Ignored(IgnoreReason::Protected) => Note::new(
-            "Il est maintenant protégé ou derrière un lien.",
-            "Ils sont maintenant protégés ou derrière un lien.",
+            tr!(
+                lang,
+                "Il est maintenant protégé ou derrière un lien.",
+                "It is now protected or behind a link."
+            ),
+            tr!(
+                lang,
+                "Ils sont maintenant protégés ou derrière un lien.",
+                "They are now protected or behind a link."
+            ),
         )
         .then(&stays),
-        ItemResult::Ignored(IgnoreReason::NoLongerSelected) => {
-            Note::new("Il n'est plus à nettoyer.", "Ils ne sont plus à nettoyer.").then(&stays)
-        }
+        ItemResult::Ignored(IgnoreReason::NoLongerSelected) => Note::new(
+            tr!(
+                lang,
+                "Il n'est plus à nettoyer.",
+                "It no longer needs cleaning up."
+            ),
+            tr!(
+                lang,
+                "Ils ne sont plus à nettoyer.",
+                "They no longer need cleaning up."
+            ),
+        )
+        .then(&stays),
         ItemResult::PutBack => Note::new(
-            "Il a changé pendant le déplacement. Il a été remis à sa place.",
-            "Ils ont changé pendant le déplacement. Ils ont été remis à leur place.",
+            tr!(
+                lang,
+                "Il a changé pendant le déplacement. Il a été remis à sa place.",
+                "It changed during the move. It was put back in place."
+            ),
+            tr!(
+                lang,
+                "Ils ont changé pendant le déplacement. Ils ont été remis à leur place.",
+                "They changed during the move. They were put back in place."
+            ),
         ),
         // Pas « sa place » : c'est la destination, dans la quarantaine, qui est prise.
-        ItemResult::Failed(Failure::Occupied) => {
-            Note::same("L'emplacement prévu est déjà occupé.".into()).then(&stays)
-        }
-        ItemResult::Failed(failure) => cause(failure).then(&stays),
+        ItemResult::Failed(Failure::Occupied) => Note::same(tr!(
+            lang,
+            "L'emplacement prévu est déjà occupé.",
+            "The planned location is already taken."
+        ))
+        .then(&stays),
+        ItemResult::Failed(failure) => cause(lang, failure).then(&stays),
         ItemResult::Missing => Note::new(
-            "Introuvable après le déplacement.",
-            "Introuvables après le déplacement.",
+            tr!(
+                lang,
+                "Introuvable après le déplacement.",
+                "Not found after the move."
+            ),
+            tr!(
+                lang,
+                "Introuvables après le déplacement.",
+                "Not found after the move."
+            ),
         ),
-        ItemResult::KeptSubstitute { in_quarantine } => Note::same(substitute(in_quarantine)),
-        ItemResult::Undecided => unconfirmed(),
+        ItemResult::KeptSubstitute { in_quarantine } => Note::same(substitute(lang, in_quarantine)),
+        ItemResult::Undecided => unconfirmed(lang),
         ItemResult::CacheLeft(left) => {
-            let text = match (left, words(rule)) {
+            let text = match (left, words(lang, rule)) {
                 (
                     CacheLeft::Skipped(SkipReason::Browser(BrowserSkip::BrowserOpen)),
                     Some(words),
                 ) => {
-                    format!("Le navigateur {} a été ouvert entre-temps.", words.tool)
+                    tr!(
+                        lang,
+                        "Le navigateur {} a été ouvert entre-temps.",
+                        "The {} browser was opened in the meantime.",
+                        words.tool
+                    )
                 }
                 (_, Some(words)) => {
-                    format!("{} laissé : {}.", words.name, cache_left(Lang::Fr, left))
+                    tr!(
+                        lang,
+                        "{} laissé : {}.",
+                        "The {} was left: {}.",
+                        words.name,
+                        cache_left(lang, left)
+                    )
                 }
-                (_, None) => format!("Cache laissé : {}.", cache_left(Lang::Fr, left)),
+                (_, None) => tr!(
+                    lang,
+                    "Cache laissé : {}.",
+                    "Cache left: {}.",
+                    cache_left(lang, left)
+                ),
             };
             Note::same(text).then(&stays)
         }
-        ItemResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
+        ItemResult::NotStarted => Note::new(
+            tr!(lang, "Pas traité.", "Not processed."),
+            tr!(lang, "Pas traités.", "Not processed."),
+        )
+        .then(&stays),
     };
     (false, Some(note))
 }
 
 /// Ce que devient un fichier remis en place : l'est-il, et ce qu'il faut en dire.
 pub fn put_back(
+    lang: Lang,
     result: &RestoreResult,
     rule: &RuleId,
     in_quarantine: &Path,
 ) -> (bool, Option<Note>) {
-    let stays = Note::new("Il reste de côté.", "Ils restent de côté.");
+    let stays = Note::new(
+        tr!(lang, "Il reste de côté.", "It stays set aside."),
+        tr!(lang, "Ils restent de côté.", "They stay set aside."),
+    );
     let note = match result {
         RestoreResult::Restored { modified: false } => return (true, None),
         RestoreResult::Restored { modified: true } => {
             let note = Note::new(
-                "Modifié depuis sa mise de côté. Il est remis en place tel quel.",
-                "Modifiés depuis leur mise de côté. Ils sont remis en place tels quels.",
+                tr!(
+                    lang,
+                    "Modifié depuis sa mise de côté. Il est remis en place tel quel.",
+                    "Changed since it was set aside. It is put back as it is."
+                ),
+                tr!(
+                    lang,
+                    "Modifiés depuis leur mise de côté. Ils sont remis en place tels quels.",
+                    "Changed since they were set aside. They are put back as they are."
+                ),
             );
             return (true, Some(note));
         }
@@ -237,62 +332,109 @@ pub fn put_back(
             | ElementStatus::InQuarantine { .. }
             | ElementStatus::Purged { .. },
         ) => return (false, None),
-        RestoreResult::Refused => {
-            Note::same("Le dossier d'origine n'est plus un dossier que Zaki nettoie.".into())
-                .then(&stays)
-        }
+        RestoreResult::Refused => Note::same(tr!(
+            lang,
+            "Le dossier d'origine n'est plus un dossier que Zaki nettoie.",
+            "The original folder is no longer a folder that Zaki cleans."
+        ))
+        .then(&stays),
         RestoreResult::RootGone { expected, reason } => {
             let why = match reason {
-                SkipReason::Absent => "n'existe plus".to_owned(),
-                SkipReason::Moved { variable } => format!("a été changé par {variable}"),
-                SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
+                SkipReason::Absent => tr!(lang, "n'existe plus", "no longer exists"),
+                SkipReason::Moved { variable } => tr!(
+                    lang,
+                    "a été changé par {variable}",
+                    "was changed by {variable}"
+                ),
+                SkipReason::NotAFolder => tr!(
+                    lang,
+                    "est devenu un lien ou un fichier",
+                    "has become a link or a file"
+                ),
                 SkipReason::Unreadable(error) => {
-                    format!("est illisible ({})", detail(Lang::Fr, error))
+                    tr!(
+                        lang,
+                        "est illisible ({})",
+                        "cannot be read ({})",
+                        detail(lang, error)
+                    )
                 }
                 SkipReason::Browser(reason) => {
-                    format!("est laissé tel quel ({})", browser_reason(Lang::Fr, reason))
+                    tr!(
+                        lang,
+                        "est laissé tel quel ({})",
+                        "is left as it is ({})",
+                        browser_reason(lang, reason)
+                    )
                 }
             };
             let expected = display_path(expected);
-            Note::same(format!("Le dossier d'origine, {expected}, {why}.")).then(&stays)
+            Note::same(tr!(
+                lang,
+                "Le dossier d'origine, {expected}, {why}.",
+                "The original folder, {expected}, {why}."
+            ))
+            .then(&stays)
         }
         RestoreResult::CacheLeft(left) => {
-            let text = match (left, words(rule)) {
+            let text = match (left, words(lang, rule)) {
                 (
                     CacheLeft::Skipped(SkipReason::Browser(BrowserSkip::BrowserOpen)),
                     Some(words),
-                ) => format!(
-                    "Le navigateur {} est ouvert, peut-être sans fenêtre visible. Quittez-le, \
-                     puis réessayez.",
+                ) => tr!(
+                    lang,
+                    "Le navigateur {} est ouvert, peut-être sans fenêtre visible. Quittez-le, puis réessayez.",
+                    "The {} browser is open, perhaps with no visible window. Close it completely, then try again.",
                     words.tool
                 ),
-                (CacheLeft::Rebuilt, Some(words)) => format!(
+                (CacheLeft::Rebuilt, Some(words)) => tr!(
+                    lang,
                     "Le navigateur {} a déjà refait ce cache : l'ancien n'est pas remis en place.",
+                    "The {} browser has already rebuilt this cache: the old one is not put back.",
                     words.tool
                 ),
-                (CacheLeft::PartlyPurged, Some(words)) => format!(
+                (CacheLeft::PartlyPurged, Some(words)) => tr!(
+                    lang,
                     "{} Le reste ne peut plus être remis en place.",
-                    words.partly_deleted()
+                    "{} The rest can no longer be put back.",
+                    words.partly_deleted(lang)
                 ),
                 (_, Some(words)) => {
-                    format!("{} laissé : {}.", words.name, cache_left(Lang::Fr, left))
+                    tr!(
+                        lang,
+                        "{} laissé : {}.",
+                        "The {} was left: {}.",
+                        words.name,
+                        cache_left(lang, left)
+                    )
                 }
-                (_, None) => format!("Cache laissé : {}.", cache_left(Lang::Fr, left)),
+                (_, None) => tr!(
+                    lang,
+                    "Cache laissé : {}.",
+                    "Cache left: {}.",
+                    cache_left(lang, left)
+                ),
             };
             Note::same(text).then(&stays)
         }
-        RestoreResult::Failed(failure) => cause(failure).then(&stays),
-        RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => missing(),
+        RestoreResult::Failed(failure) => cause(lang, failure).then(&stays),
+        RestoreResult::Missing | RestoreResult::NotRestorable(ElementStatus::Missing) => {
+            missing(lang)
+        }
         RestoreResult::NotRestorable(ElementStatus::KeptSubstitute) => {
-            Note::same(substitute(in_quarantine))
+            Note::same(substitute(lang, in_quarantine))
         }
         RestoreResult::Interrupted
         | RestoreResult::NotRestorable(
             ElementStatus::Pending
             | ElementStatus::RestorePending { .. }
             | ElementStatus::PurgePending { .. },
-        ) => unconfirmed(),
-        RestoreResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
+        ) => unconfirmed(lang),
+        RestoreResult::NotStarted => Note::new(
+            tr!(lang, "Pas traité.", "Not processed."),
+            tr!(lang, "Pas traités.", "Not processed."),
+        )
+        .then(&stays),
     };
     (false, Some(note))
 }
@@ -300,52 +442,84 @@ pub fn put_back(
 /// Ce que devient un fichier à supprimer : l'est-il, et ce qu'il faut en dire. `kind` : ce
 /// qui se trouve maintenant à sa place dans la quarantaine.
 pub fn deleted(
+    lang: Lang,
     result: &PurgeResult,
     in_quarantine: &Path,
     kind: EntryKind,
 ) -> (bool, Option<Note>) {
-    let stays = Note::new("Il reste de côté.", "Ils restent de côté.");
+    let stays = Note::new(
+        tr!(lang, "Il reste de côté.", "It stays set aside."),
+        tr!(lang, "Ils restent de côté.", "They stay set aside."),
+    );
     let note = match result {
         PurgeResult::Purged { links: 2.., .. } => {
             let note = Note::new(
-                "Il existe aussi ailleurs : sa suppression n'a rien libéré.",
-                "Ils existent aussi ailleurs : leur suppression n'a rien libéré.",
+                tr!(
+                    lang,
+                    "Il existe aussi ailleurs : sa suppression n'a rien libéré.",
+                    "It also exists elsewhere: deleting it freed nothing."
+                ),
+                tr!(
+                    lang,
+                    "Ils existent aussi ailleurs : leur suppression n'a rien libéré.",
+                    "They also exist elsewhere: deleting them freed nothing."
+                ),
             );
             return (true, Some(note));
         }
         PurgeResult::Purged { .. } => return (true, None),
         PurgeResult::Ignored(_) => Note::new(
-            "Il a changé depuis l'ouverture de la boîte.",
-            "Ils ont changé depuis l'ouverture de la boîte.",
+            tr!(
+                lang,
+                "Il a changé depuis l'ouverture de la boîte.",
+                "It has changed since the box was opened."
+            ),
+            tr!(
+                lang,
+                "Ils ont changé depuis l'ouverture de la boîte.",
+                "They have changed since the box was opened."
+            ),
         )
         .then(&stays),
         PurgeResult::Failed(failure) => match kind {
-            EntryKind::File | EntryKind::Unreadable => cause(failure).then(&stays),
-            EntryKind::Nothing => missing(),
-            _ => Note::same(substitute(in_quarantine)),
+            EntryKind::File | EntryKind::Unreadable => cause(lang, failure).then(&stays),
+            EntryKind::Nothing => missing(lang),
+            _ => Note::same(substitute(lang, in_quarantine)),
         },
-        PurgeResult::Undecided => {
-            Note::same("Suppression non confirmée. Regardez dans « Mis de côté ».".into())
-        }
-        PurgeResult::NotStarted => Note::new("Pas traité.", "Pas traités.").then(&stays),
+        PurgeResult::Undecided => Note::same(tr!(
+            lang,
+            "Suppression non confirmée. Regardez dans « Mis de côté ».",
+            "Deletion not confirmed. Look in “Set aside”."
+        )),
+        PurgeResult::NotStarted => Note::new(
+            tr!(lang, "Pas traité.", "Not processed."),
+            tr!(lang, "Pas traités.", "Not processed."),
+        )
+        .then(&stays),
     };
     (false, Some(note))
 }
 
 /// Pourquoi un fichier de côté n'entre pas dans la boîte. `None` : déjà réglé, ou resté à
 /// sa place.
-pub fn not_deletable(reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note> {
+pub fn not_deletable(lang: Lang, reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note> {
     let place = display_path(in_quarantine);
     let note = match reason {
-        NotPurgeable::OtherFile => Note::same(format!(
-            "Ce n'est pas le fichier mis de côté : laissé tel quel ({place})."
+        NotPurgeable::OtherFile => Note::same(tr!(
+            lang,
+            "Ce n'est pas le fichier mis de côté : laissé tel quel ({place}).",
+            "This is not the file that was set aside: left as it is ({place})."
         )),
-        NotPurgeable::Substitute => Note::same(substitute(in_quarantine)),
-        NotPurgeable::Unreadable(error) => Note::same(format!(
+        NotPurgeable::Substitute => Note::same(substitute(lang, in_quarantine)),
+        NotPurgeable::Unreadable(error) => Note::same(tr!(
+            lang,
             "Illisible ({}) : laissé tel quel.",
-            detail(Lang::Fr, error)
+            "Cannot be read ({}): left as it is.",
+            detail(lang, error)
         )),
-        NotPurgeable::Missing | NotPurgeable::NotInQuarantine(ElementStatus::Missing) => missing(),
+        NotPurgeable::Missing | NotPurgeable::NotInQuarantine(ElementStatus::Missing) => {
+            missing(lang)
+        }
         NotPurgeable::SubstituteRemoved
         | NotPurgeable::AlreadyPurged
         | NotPurgeable::NotInQuarantine(_) => return None,
@@ -353,43 +527,90 @@ pub fn not_deletable(reason: &NotPurgeable, in_quarantine: &Path) -> Option<Note
     Some(note)
 }
 
-fn missing() -> Note {
+fn missing(lang: Lang) -> Note {
     Note::new(
-        "Introuvable parmi les fichiers mis de côté.",
-        "Introuvables parmi les fichiers mis de côté.",
+        tr!(
+            lang,
+            "Introuvable parmi les fichiers mis de côté.",
+            "Not found among the files set aside."
+        ),
+        tr!(
+            lang,
+            "Introuvables parmi les fichiers mis de côté.",
+            "Not found among the files set aside."
+        ),
     )
 }
 
-fn unconfirmed() -> Note {
-    Note::same("Déplacement non confirmé. Regardez dans « Mis de côté ».".into())
+fn unconfirmed(lang: Lang) -> Note {
+    Note::same(tr!(
+        lang,
+        "Déplacement non confirmé. Regardez dans « Mis de côté ».",
+        "Move not confirmed. Look in “Set aside”."
+    ))
 }
 
-pub fn substitute(in_quarantine: &Path) -> String {
-    format!(
+pub fn substitute(lang: Lang, in_quarantine: &Path) -> String {
+    tr!(
+        lang,
         "Un dossier ou un lien a pris la place d'un fichier pendant le déplacement. À vérifier à la main : {}",
+        "A folder or a link took the place of a file during the move. Check it by hand: {}",
         display_path(in_quarantine)
     )
 }
 
-fn cause(failure: &Failure) -> Note {
+fn cause(lang: Lang, failure: &Failure) -> Note {
     match failure {
-        Failure::Locked => Note::new("Un programme l'utilise.", "Un programme les utilise."),
-        Failure::PermissionDenied => Note::same("Accès refusé.".into()),
+        Failure::Locked => Note::new(
+            tr!(lang, "Un programme l'utilise.", "A program is using it."),
+            tr!(
+                lang,
+                "Un programme les utilise.",
+                "A program is using them."
+            ),
+        ),
+        Failure::PermissionDenied => Note::same(tr!(lang, "Accès refusé.", "Access denied.")),
         Failure::OtherVolume => Note::new(
-            "Il est sur un autre disque.",
-            "Ils sont sur un autre disque.",
+            tr!(
+                lang,
+                "Il est sur un autre disque.",
+                "It is on another disk."
+            ),
+            tr!(
+                lang,
+                "Ils sont sur un autre disque.",
+                "They are on another disk."
+            ),
         ),
         Failure::Occupied => Note::new(
-            "Un autre fichier a pris sa place.",
-            "D'autres fichiers ont pris leur place.",
+            tr!(
+                lang,
+                "Un autre fichier a pris sa place.",
+                "Another file has taken its place."
+            ),
+            tr!(
+                lang,
+                "D'autres fichiers ont pris leur place.",
+                "Other files have taken their place."
+            ),
         ),
         Failure::Unsupported => Note::new(
-            "Ce disque ne permet pas de le déplacer sans risque.",
-            "Ce disque ne permet pas de les déplacer sans risque.",
+            tr!(
+                lang,
+                "Ce disque ne permet pas de le déplacer sans risque.",
+                "This disk does not allow moving it safely."
+            ),
+            tr!(
+                lang,
+                "Ce disque ne permet pas de les déplacer sans risque.",
+                "This disk does not allow moving them safely."
+            ),
         ),
-        Failure::Io(detail) => Note::same(format!(
+        Failure::Io(detail) => Note::same(tr!(
+            lang,
             "Erreur du disque ({}).",
-            text::detail(Lang::Fr, detail)
+            "Disk error ({}).",
+            text::detail(lang, detail)
         )),
     }
 }
@@ -408,7 +629,15 @@ mod tests {
             incomplete: "Mise de côté incomplète",
         };
         let stopped = Detail::Zaki(zaki_domain::Cause::JournalBroken);
-        let report = Report::new(&verb, 3, None, Vec::new(), Some(&stopped), Vec::new());
+        let report = Report::new(
+            Lang::Fr,
+            &verb,
+            3,
+            None,
+            Vec::new(),
+            Some(&stopped),
+            Vec::new(),
+        );
         assert_eq!(report.view["title"], "Mise de côté incomplète");
         assert_eq!(report.view["problem"], true);
         assert_eq!(report.view["done"], "3\u{a0}fichiers mis de côté");
@@ -423,9 +652,9 @@ mod tests {
     fn lost_file_is_said_before_deleting() {
         let lost = NotPurgeable::NotInQuarantine(ElementStatus::Missing);
         for reason in [lost, NotPurgeable::Missing] {
-            assert!(not_deletable(&reason, Path::new("q")).is_some());
+            assert!(not_deletable(Lang::Fr, &reason, Path::new("q")).is_some());
         }
         let back = NotPurgeable::NotInQuarantine(ElementStatus::Restored);
-        assert!(not_deletable(&back, Path::new("q")).is_none());
+        assert!(not_deletable(Lang::Fr, &back, Path::new("q")).is_none());
     }
 }

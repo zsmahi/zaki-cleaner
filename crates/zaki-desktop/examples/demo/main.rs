@@ -27,7 +27,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     zaki_desktop::run_in(
         engine,
         &dir.path().join("WebView"),
-        "Démonstration : fichiers d'exemple, vrai espace libre du disque",
+        [
+            "Démonstration : fichiers d'exemple, vrai espace libre du disque",
+            "Demonstration: sample files, real free space of the disk",
+        ],
     )?;
     // WebView2 finit de se fermer après la fenêtre et tient encore ses fichiers.
     for _ in 0..20 {

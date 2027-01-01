@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Value, json};
 use tauri::State;
 use zaki_application::text::{Tally, screen_size};
-use zaki_application::{ExecutionRefused, Lang, Progress, Step};
+use zaki_application::{ExecutionRefused, Lang, Progress, Step, tr};
 use zaki_domain::{CleaningPlan, Finding};
 
-use crate::aside::{Aside, Kept};
+use crate::aside::{Alert, Aside, Kept};
 use crate::deletion::Deletion;
 use crate::desk::{Engine, Exam, Frozen, Refusal, add};
 use crate::files::{Shown, page, screen_files};
@@ -59,6 +59,7 @@ impl Drop for Busy<'_> {
 }
 
 pub struct Session {
+    lang: Mutex<Lang>,
     engine: Box<dyn Engine>,
     /// Dernier identifiant donné à un plan ; jamais deux fois le même.
     last_id: AtomicU64,
@@ -77,7 +78,7 @@ pub struct Session {
     kept: Mutex<BTreeMap<String, Vec<Kept>>>,
     /// Restent jusqu'à la fermeture : la réconciliation ne signale un problème qu'une
     /// fois, même si l'analyse qui l'a vu est arrêtée ou refaite.
-    alerts: Mutex<Vec<String>>,
+    alerts: Mutex<Vec<Alert>>,
 }
 
 /// Un fil interrompu par une panique ne bloque pas la fenêtre.
@@ -86,8 +87,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Session {
-    pub fn new(engine: impl Engine + 'static) -> Self {
+    pub fn new(engine: impl Engine + 'static, lang: Lang) -> Self {
         Self {
+            lang: Mutex::new(lang),
             engine: Box::new(engine),
             last_id: AtomicU64::default(),
             moving: Mutex::default(),
@@ -101,13 +103,26 @@ impl Session {
         }
     }
 
+    pub fn lang(&self) -> Lang {
+        *lock(&self.lang)
+    }
+
+    /// La page change de langue avant de revenir à l'accueil. Refusé pendant une opération, dont
+    /// le rapport mêlerait deux langues.
+    pub fn speak(&self, lang: Lang) {
+        let moving = lock(&self.moving);
+        if !moving.active {
+            *lock(&self.lang) = lang;
+        }
+    }
+
     /// L'accueil. Attend la fin d'une analyse arrêtée, qui tient peut-être la quarantaine.
     fn home(&self) -> Value {
         // Hors du verrou : un disque réseau qui tarde ne retient pas l'analyse.
-        let disk = self.engine.disk();
+        let disk = self.engine.disk(self.lang());
         let _working = lock(&self.working);
         let mut view = json!({ "message": null, "disk": disk });
-        match self.engine.aside() {
+        match self.engine.aside(self.lang()) {
             Ok(aside) => self.show_aside(aside, &mut view),
             // Ce que la page montre déjà reste connu : la quarantaine est peut-être tenue
             // par notre propre boîte.
@@ -130,10 +145,12 @@ impl Session {
     fn show_alerts(&self, view: &mut Value) {
         let alerts = lock(&self.alerts);
         view["attention"] = (!alerts.is_empty()).into();
-        view["alerts"] = json!(*alerts);
+        let lang = self.lang();
+        let texts: Vec<String> = alerts.iter().map(|alert| alert.text(lang)).collect();
+        view["alerts"] = json!(texts);
     }
 
-    fn warn(&self, found: Vec<String>) {
+    fn warn(&self, found: Vec<Alert>) {
         let mut alerts = lock(&self.alerts);
         for alert in found {
             if !alerts.contains(&alert) {
@@ -153,7 +170,7 @@ impl Session {
             *lock(&self.deletion) = None;
         }
         let _working = lock(&self.working);
-        let mut found = self.engine.analyse(&mut |rule, seen| {
+        let mut found = self.engine.analyse(self.lang(), &mut |rule, seen| {
             let mut shown = lock(&run.rule);
             if *shown != rule {
                 rule.clone_into(&mut shown);
@@ -193,6 +210,7 @@ impl Session {
 
     /// Ce que désignent les règles cochées. Une règle inconnue ou indisponible n'ajoute rien.
     fn total(&self, rules: &[String]) -> Value {
+        let lang = self.lang();
         let exam = lock(&self.exam);
         let checked = exam.iter().flat_map(|exam| &exam.tallies);
         let checked: Vec<_> = checked.filter(|(rule, _)| rules.contains(rule)).collect();
@@ -204,45 +222,52 @@ impl Session {
         let part = |tally: &Tally| tally.space as f64 / total.space.max(1) as f64;
         let parts: BTreeMap<_, _> = checked.iter().map(|(r, t)| (*r, part(t))).collect();
         json!({
-            "size": screen_size(Lang::Fr, total.space),
+            "size": screen_size(lang, total.space),
             "atLeast": total.at_least,
             "count": total.count,
-            "files": screen_files(total.count),
+            "files": screen_files(lang, total.count),
             "parts": parts,
         })
     }
 
     /// Les fichiers que désigne la page, par pages.
     fn files(&self, which: &Which, from: usize) -> Value {
+        let lang = self.lang();
         match which {
             Which::Rules(rules) => {
                 let exam = lock(&self.exam);
                 let planned = exam.iter().flat_map(|exam| &exam.planned);
                 let checked = planned.filter(|finding| rules.contains(&finding.rule_id.0));
-                page(checked.map(of_plan), from)
+                page(lang, checked.map(of_plan), from)
             }
             Which::Plan(id) => {
                 if let Some((_, open)) = lock(&self.deletion).as_ref().filter(|(d, _)| d == id) {
-                    return page(open.files.iter().map(Kept::shown), from);
+                    return page(lang, open.files.iter().map(Kept::shown), from);
                 }
                 let exam = lock(&self.exam);
                 let frozen = exam.iter().filter_map(|exam| exam.frozen.as_ref());
                 let shown = frozen.filter(|frozen| frozen.id == *id);
                 page(
+                    lang,
                     shown.flat_map(|frozen| frozen.plan.entries()).map(of_plan),
                     from,
                 )
             }
             Which::Kept(id) => {
                 let kept = lock(&self.kept);
-                page(kept.get(id).into_iter().flatten().map(Kept::shown), from)
+                page(
+                    lang,
+                    kept.get(id).into_iter().flatten().map(Kept::shown),
+                    from,
+                )
             }
-            Which::Reported => page(lock(&self.others).iter().map(Noted::shown), from),
+            Which::Reported => page(lang, lock(&self.others).iter().map(Noted::shown), from),
         }
     }
 
     /// Fige les règles cochées : c'est ce plan, et lui seul, que le bouton approuvera.
     fn freeze(&self, rules: &[String]) -> Value {
+        let lang = self.lang();
         let mut exam = lock(&self.exam);
         let plan = exam.as_ref().and_then(|exam| {
             let checked = |finding: &&Finding| rules.contains(&finding.rule_id.0);
@@ -250,7 +275,15 @@ impl Session {
             Some((CleaningPlan::new(checked).ok()?, exam.at))
         });
         let (Some((plan, scanned_at)), Some(exam)) = (plan, exam.as_mut()) else {
-            return Refusal::because("Il n'y a rien à mettre de côté dans cette liste.").view();
+            return Refusal::because(
+                lang,
+                tr!(
+                    lang,
+                    "Il n'y a rien à mettre de côté dans cette liste.",
+                    "There is nothing to set aside in this list."
+                ),
+            )
+            .view();
         };
         let mut total = Tally::default();
         for finding in plan.entries() {
@@ -261,10 +294,10 @@ impl Session {
             "state": "confirm",
             "id": id,
             "count": total.count,
-            "files": screen_files(total.count),
-            "size": screen_size(Lang::Fr, total.space),
+            "files": screen_files(lang, total.count),
+            "size": screen_size(lang, total.space),
             "atLeast": total.at_least,
-            "rows": self.engine.rows(&plan),
+            "rows": self.engine.rows(lang, &plan),
         });
         exam.frozen = Some(Frozen {
             id,
@@ -281,6 +314,7 @@ impl Session {
     /// Fige ce que contient la mise de côté `execution` et ouvre la boîte. La quarantaine
     /// est tenue jusqu'à l'abandon ou la fin de la suppression.
     fn prepare_deletion(&self, execution: &str) -> Value {
+        let lang = self.lang();
         // La précédente tient encore le verrou.
         *lock(&self.deletion) = None;
         // Une analyse en cours aurait besoin de la quarantaine ; terminée, elle reste valable.
@@ -289,7 +323,7 @@ impl Session {
         let mut found = Vec::new();
         let prepared = self
             .known(execution)
-            .and_then(|id| self.engine.prepare_deletion(id, &mut found));
+            .and_then(|id| self.engine.prepare_deletion(lang, id, &mut found));
         self.warn(found);
         let mut deletion = match prepared {
             Ok(deletion) => deletion,
@@ -302,7 +336,11 @@ impl Session {
         // Sous ce verrou : une fenêtre qui se ferme ne laisse aucune boîte derrière elle.
         let moving = lock(&self.moving);
         if moving.closed {
-            return Refusal::because("La fenêtre se ferme.").view();
+            return Refusal::because(
+                lang,
+                tr!(lang, "La fenêtre se ferme.", "The window is closing."),
+            )
+            .view();
         }
         let id = self.next_id();
         let mut view = deletion.view.take();
@@ -315,7 +353,7 @@ impl Session {
     /// Le bouton de la boîte `id`, et rien d'autre, approuve ce qu'elle montrait.
     fn delete(&self, id: u64) -> Value {
         self.operate(
-            || self.take_deletion(id).ok_or_else(outdated),
+            || self.take_deletion(id).ok_or_else(|| outdated(self.lang())),
             |deletion, progress| Ok((deletion.approve)(progress)),
         )
     }
@@ -335,9 +373,10 @@ impl Session {
     fn known<'a>(&self, id: &'a str) -> Result<&'a str, Refusal> {
         match lock(&self.kept).contains_key(id) {
             true => Ok(id),
-            false => Err(Refusal::from(&ExecutionRefused::UnknownExecution(
-                id.into(),
-            ))),
+            false => Err(Refusal::refused(
+                self.lang(),
+                &ExecutionRefused::UnknownExecution(id.into()),
+            )),
         }
     }
 
@@ -346,7 +385,7 @@ impl Session {
         let mut found = Vec::new();
         let view = self.operate(
             || self.known(id),
-            |id, progress| self.engine.restore(id, &mut found, progress),
+            |id, progress| self.engine.restore(self.lang(), id, &mut found, progress),
         );
         self.warn(found);
         view
@@ -354,8 +393,8 @@ impl Session {
 
     fn set_aside(&self, id: u64) -> Value {
         self.operate(
-            || self.take_frozen(id).ok_or_else(outdated),
-            |frozen, progress| self.engine.clean(frozen, progress),
+            || self.take_frozen(id).ok_or_else(|| outdated(self.lang())),
+            |frozen, progress| self.engine.clean(self.lang(), frozen, progress),
         )
     }
 
@@ -366,13 +405,26 @@ impl Session {
         ready: impl FnOnce() -> Result<T, Refusal>,
         work: impl FnOnce(T, Progress) -> Result<Report, Refusal>,
     ) -> Value {
+        let lang = self.lang();
         let _busy = {
             let mut moving = lock(&self.moving);
             if moving.closed {
-                return Refusal::because("La fenêtre se ferme.").view();
+                return Refusal::because(
+                    lang,
+                    tr!(lang, "La fenêtre se ferme.", "The window is closing."),
+                )
+                .view();
             }
             if moving.active {
-                return Refusal::because("Une opération est déjà en cours.").view();
+                return Refusal::because(
+                    lang,
+                    tr!(
+                        lang,
+                        "Une opération est déjà en cours.",
+                        "An operation is already running."
+                    ),
+                )
+                .view();
             }
             *moving = Moving {
                 active: true,
@@ -411,8 +463,15 @@ impl Session {
     }
 }
 
-fn outdated() -> Refusal {
-    Refusal::because("Cette liste n'est plus celle qui vous a été montrée.")
+fn outdated(lang: Lang) -> Refusal {
+    Refusal::because(
+        lang,
+        tr!(
+            lang,
+            "Cette liste n'est plus celle qui vous a été montrée.",
+            "This list is no longer the one you were shown."
+        ),
+    )
 }
 
 /// Une liste que la page peut demander.
@@ -458,8 +517,14 @@ pub fn progress(session: State<'_, Session>) -> Value {
     let run = Arc::clone(&lock(&session.current));
     let rule = lock(&run.rule).clone();
     let seen = run.seen.load(Ordering::Relaxed);
-    let plural = if seen > 1 { "s" } else { "" };
-    json!({ "rule": rule, "seen": format!("{} vu{plural}", screen_files(seen)) })
+    let lang = session.lang();
+    let files = screen_files(lang, seen);
+    let seen = if seen > 1 {
+        tr!(lang, "{files} vus", "{files} seen")
+    } else {
+        tr!(lang, "{files} vu", "{files} seen")
+    };
+    json!({ "rule": rule, "seen": seen })
 }
 
 #[tauri::command]
