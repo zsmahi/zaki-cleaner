@@ -257,3 +257,29 @@ fn v0_2_0_journal_is_purged() {
         ElementStatus::Purged { found_gone: false }
     );
 }
+
+/// Un journal d'avant l'historique : ce qu'il sait est compté, le reste est sans date. Lire ne le
+/// change pas, et une suppression d'aujourd'hui y est datée.
+#[test]
+fn v0_2_0_journal_has_an_undated_past() {
+    let Bench { _dir, env } = bench();
+    let journal = env.quarantine().join("1/journal");
+    let before = fs::read(&journal).unwrap();
+    let past = || {
+        let (_, mut pasts) = zaki_application::history(&env, &FsQuarantine).unwrap();
+        pasts.remove(0)
+    };
+    let old = past();
+    assert_eq!(old.operations, []);
+    assert_eq!((old.undated_deleted, old.undated_restored), (0, 1));
+    assert_eq!(fs::read(&journal).unwrap(), before);
+
+    let mut prepared = prepare_purge("1", None, &env, &FsQuarantine).unwrap();
+    let plan = prepared.plan.take().unwrap();
+    purge(prepared, plan.approve(), &mut |_, _| {});
+    let new = past();
+    assert_eq!(new.operations.len(), 1);
+    // Le journal figé est daté d'avant : la date d'aujourd'hui est crue.
+    assert!(new.operations[0].at.is_some());
+    assert_eq!((new.undated_deleted, new.undated_restored), (0, 1));
+}

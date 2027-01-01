@@ -458,3 +458,23 @@ fn purged_element_is_not_restorable() {
     let output = String::from_utf8(output).unwrap();
     assert!(output.contains(": purgé"), "{output}");
 }
+
+/// L'historique ne s'écrit pas : c'est dit, et le code reste celui de la purge ou de la remise.
+#[test]
+fn an_unrecorded_operation_is_said_with_the_same_code() {
+    let bench = cleaned(&THREE);
+    let history = bench.env.quarantine().join("1").join("history");
+    fs::create_dir(&history).unwrap();
+    let sentence = "Cette opération n'a pas pu être notée dans l'historique : ";
+    let (code, output) = purge(&bench, Some(&[Selector::Item(0)]), "purger\n");
+    assert_eq!((code, output.matches(sentence).count()), (0, 1), "{output}");
+    let mut output = Vec::new();
+    let lang = zaki_application::Lang::Fr;
+    let code = zaki_cli::restore::run(lang, "1", None, &bench.env, &FsQuarantine, &mut output);
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!((code, output.matches(sentence).count()), (0, 1), "{output}");
+
+    let bench = cleaned(&THREE);
+    let (code, output) = purge(&bench, None, "purger\n");
+    assert_eq!((code, output.matches(sentence).count()), (0, 0), "{output}");
+}

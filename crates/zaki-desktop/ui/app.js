@@ -407,6 +407,7 @@ function tell(report, track, space) {
       return element;
     }),
   );
+  text($("report-unrecorded"), report.unrecorded);
   const { others } = report;
   text($("report-see"), others && (others > 1 ? t("report.many", { count: number(others) }) : t("report.one")));
   reach("report", track);

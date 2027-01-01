@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use zaki_domain::{
-    Candidate, Detail, Failure, IgnoreReason, InvalidProtectedPath, Platform, ProtectedPaths,
-    Record, RootVar, Seen, Shown, TargetIdentity,
+    Candidate, Detail, Failure, HistoryNote, IgnoreReason, InvalidProtectedPath, Platform,
+    ProtectedPaths, Record, RootVar, Seen, Shown, TargetIdentity,
 };
 
 use crate::quarantine::QuarantineRefused;
@@ -271,6 +271,12 @@ pub trait LockedQuarantine {
     fn open(&self, name: &str) -> Result<Execution<Self::Journal, Self::Store>, Detail>;
     /// Nouvelle exécution au nom inédit, journal vide et synchronisé.
     fn create(&self) -> io::Result<Execution<Self::Journal, Self::Store>>;
+    /// Ajoute une ligne à l'historique de l'exécution `name`, synchronisée (ADR 0011). Une erreur
+    /// ne change jamais ce que fait l'opération.
+    fn note_history(&self, name: &str, note: &HistoryNote) -> io::Result<()>;
+    /// Les lignes de son historique, `None` pour une ligne abîmée ; aucune s'il est absent ou
+    /// illisible. Pour l'écran de l'historique seul.
+    fn past_notes(&self, name: &str) -> Vec<Option<HistoryNote>>;
 }
 
 /// Où en est une commande, avec le nombre d'éléments déjà traités.

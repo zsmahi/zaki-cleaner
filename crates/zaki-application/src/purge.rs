@@ -5,10 +5,12 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::PathBuf;
+use std::time::{Instant, SystemTime};
 
 use zaki_domain::{
-    ApprovedPurge, Cause, Comparison, Detail, ElementState, ElementStatus, Failure, IgnoreReason,
-    PurgeEntry, PurgePlan, Record, RuleId, Seen, Shown, compare_with_journal,
+    ApprovedPurge, Cause, Comparison, Detail, ElementState, ElementStatus, Failure, FreedSpace,
+    IgnoreReason, Operation, PurgeEntry, PurgePlan, Record, RuleId, Seen, Shown,
+    compare_with_journal,
 };
 
 use crate::browser::Caches;
@@ -16,6 +18,7 @@ use crate::builtin_rules;
 use crate::command::{
     ExecutionRefused, Opened, OpenedExecution, Reconciled, Selector, open_execution, select,
 };
+use crate::history::Recorded;
 use crate::ports::{
     Environment, Inspected, Journal, Outcome, Progress, Quarantine, QuarantineStore, Step,
 };
@@ -75,6 +78,8 @@ pub struct PreparedPurge<Q: Quarantine> {
     named: HashSet<u64>,
     /// Copie du plan montré : seule son approbation est acceptée.
     shown: Vec<PurgeEntry>,
+    /// L'heure, pour l'historique : avancée de ce que dure la question.
+    at: (SystemTime, Instant),
     execution: OpenedExecution<Q>,
     // En dernier : le verrou est rendu après la fermeture de l'exécution.
     _locked: Q::Locked,
@@ -123,22 +128,15 @@ pub struct PurgeReport {
     /// déplacés ou illisibles, ou élément
     /// encore visible après sa destruction : tout s'est arrêté là.
     pub stopped: Option<Detail>,
+    /// Pourquoi l'historique ne dit rien de cette purge. Jamais un échec.
+    pub unrecorded: Option<Detail>,
 }
 
 impl PurgeReport {
     /// Place sur le disque des éléments purgés qui n'avaient aucun autre lien
     /// physique ; une place inconnue compte zéro.
     pub fn freed_bytes(&self) -> u64 {
-        self.items
-            .iter()
-            .map(|item| match item.result {
-                PurgeResult::Purged {
-                    allocated: Some(allocated),
-                    links: 1,
-                } => allocated,
-                _ => 0,
-            })
-            .sum()
+        freed_space(&self.items).bytes
     }
 
     /// Code 3 : un élément a échoué, n'a pas été traité, est introuvable ou est un
@@ -154,6 +152,25 @@ impl PurgeReport {
                 )
             })
     }
+}
+
+fn freed_space(items: &[PurgedItem]) -> FreedSpace {
+    let mut space = FreedSpace::default();
+    for item in items {
+        match item.result {
+            PurgeResult::Purged {
+                allocated: Some(allocated),
+                links: 1,
+            } => {
+                space.bytes += allocated;
+                space.measured += 1;
+            }
+            PurgeResult::Purged { links: 1, .. } => space.unknown += 1,
+            PurgeResult::Purged { .. } => space.linked += 1,
+            _ => {}
+        }
+    }
+    space
 }
 
 /// Prépare la purge des éléments `items` de l'exécution `execution`, ou, sans liste,
@@ -219,6 +236,7 @@ pub fn prepare_purge<Q: Quarantine>(
         partial_cache,
         named: selected.named,
         shown: entries.clone(),
+        at: (env.now(), Instant::now()),
         plan: PurgePlan::new(execution.name.clone(), entries),
         execution,
         _locked,
@@ -283,28 +301,35 @@ pub fn purge<Q: Quarantine>(
     progress: Progress,
 ) -> PurgeReport {
     let PreparedPurge {
-        _locked, // lié en premier, donc rendu en dernier
+        _locked: locked, // lié en premier, donc rendu en dernier
         reconciled,
         plan: _,
         partial_cache: _,
         excluded,
         named,
         shown,
+        at: (shown_at, clock),
         mut execution,
     } = prepared;
-    let mut stop = if approved.execution() != execution.name || approved.entries() != shown {
+    let other = approved.execution() != execution.name || approved.entries() != shown;
+    let mut journal = Recorded::new(&mut execution.journal, execution.records.len());
+    let mut stop = if other {
         Some(Cause::OtherPurgePlan.into())
-    } else if execution.records.contains(&Record::SchemaRaised) {
-        None
     } else {
-        execution.journal.append(&Record::SchemaRaised).err()
+        let at = shown_at + clock.elapsed();
+        journal.start(Operation::Deletion, at, &locked, &execution.name);
+        if execution.records.contains(&Record::SchemaRaised) {
+            None
+        } else {
+            journal.append(&Record::SchemaRaised).err()
+        }
     };
     let mut items = Vec::new();
     for entry in approved.entries() {
         let result = if stop.is_some() {
             PurgeResult::NotStarted
         } else {
-            let (result, error) = purge_one(&entry.shown, &execution.store, &mut execution.journal);
+            let (result, error) = purge_one(&entry.shown, &execution.store, &mut journal);
             stop = error;
             result
         };
@@ -317,11 +342,13 @@ pub fn purge<Q: Quarantine>(
         });
         progress(Step::Done(items.len()), approved.entries().len());
     }
+    let unrecorded = journal.finish(freed_space(&items), &locked, &execution.name);
     PurgeReport {
         reconciled,
         excluded,
         items,
         named,
+        unrecorded,
         stopped: stop.map(Detail::from),
     }
 }

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use zaki_application::text::{self, browser_reason, cache_left, detail, display_path};
+use zaki_application::text::{self, browser_reason, cache_left, detail, display_path, unrecorded};
 use zaki_application::{
     BrowserSkip, CacheLeft, EntryKind, ItemResult, Lang, NotPurgeable, PurgeResult, RestoreResult,
     SkipReason, tr,
@@ -117,6 +117,12 @@ impl Report {
             others,
             alerts,
         }
+    }
+
+    /// Dit que l'historique ne montrera pas l'opération. Ne change rien d'autre au rapport.
+    pub fn unrecorded(mut self, lang: Lang, reason: Option<&Detail>) -> Self {
+        self.view["unrecorded"] = json!(reason.map(|reason| unrecorded(lang, reason)));
+        self
     }
 }
 

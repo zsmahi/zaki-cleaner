@@ -11,7 +11,7 @@ use crate::summary::{LISTED, files, lost_label};
 pub use zaki_application::text::{
     browser_reason, cache_left, detail, disk_space, display_path, failure, format_size, hidden,
     ignore_reason, issue_label, plain_path, profile_list, raw_detail, reminder, unavailable,
-    visible,
+    unrecorded, visible,
 };
 use zaki_application::{
     BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Lang, Quarantine, ReconcileError,

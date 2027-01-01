@@ -9,9 +9,10 @@ use zaki_application::{
     EntryKind, Execution, FoundEntry, LockedQuarantine, Quarantine, QuarantineUnavailable,
 };
 
-use zaki_domain::{Cause, Detail};
+use zaki_domain::{Cause, Detail, HistoryNote};
 
 use crate::destroy::VerifiedFiles;
+use crate::history_file;
 use crate::journal_file::{JournalFile, LockError, QuarantineLock, Unreadable};
 use crate::store::{DirId, FsQuarantineStore, dir_id, prepare_store, volume_at};
 use crate::sys;
@@ -147,6 +148,20 @@ impl LockedQuarantine for LockedFsQuarantine {
             records: content.records,
             store,
         })
+    }
+
+    fn note_history(&self, name: &str, note: &HistoryNote) -> io::Result<()> {
+        let files = self.verified_files(name)?;
+        history_file::append(&self.dir.join(name), note, || files.still_in_place())
+    }
+
+    fn past_notes(&self, name: &str) -> Vec<Option<HistoryNote>> {
+        let Ok(files) = self.verified_files(name) else {
+            return Vec::new();
+        };
+        let notes = history_file::read(&self.dir.join(name));
+        // Ce qui a été lu par son chemin vient bien du dossier vérifié.
+        files.still_in_place().map(|()| notes).unwrap_or_default()
     }
 
     /// Le numéro suit le plus grand nom-numéro présent, quel que soit son type :

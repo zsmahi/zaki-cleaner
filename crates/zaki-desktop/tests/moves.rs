@@ -830,3 +830,20 @@ fn a_panic_is_answered() {
     assert!(free(&env));
     frozen(&bench, &["temp.user"]);
 }
+
+/// L'historique ne s'écrit pas : le rapport le dit, et reste celui d'une réussite.
+#[test]
+fn an_unrecorded_operation_is_said_without_a_problem() {
+    let (bench, env) = bench();
+    let (id, _) = old_aside(&bench, &env);
+    let quarantine = env.quarantine_dir().unwrap();
+    std::fs::create_dir(quarantine.join("1/history")).unwrap();
+    let shown = boxed(&bench, &id);
+    let report = bench.call("delete", json!({ "id": shown["id"] })).unwrap();
+    assert_eq!(
+        (&report["problem"], &report["stopped"]),
+        (&json!(false), &Value::Null)
+    );
+    let said = report["unrecorded"].as_str().unwrap();
+    assert!(said.contains("notée dans l'historique"), "{said}");
+}

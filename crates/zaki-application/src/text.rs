@@ -118,6 +118,16 @@ pub fn reminder(lang: Lang, size: &str, at_least: bool) -> String {
     }
 }
 
+/// L'opération est faite, mais l'historique ne le dira pas.
+pub fn unrecorded(lang: Lang, reason: &Detail) -> String {
+    tr!(
+        lang,
+        "Cette opération n'a pas pu être notée dans l'historique : {}.",
+        "This operation could not be recorded in the history: {}.",
+        detail(lang, reason)
+    )
+}
+
 pub fn failure(lang: Lang, failure: &Failure) -> String {
     match failure {
         Failure::Locked => tr!(lang, "fichier verrouillé", "file locked"),
@@ -309,6 +319,11 @@ fn worded(
             lang,
             "suppression immédiate non prise en charge par ce système de fichiers",
             "immediate deletion is not supported by this file system"
+        ),
+        Cause::HistoryUnusable => tr!(
+            lang,
+            "son historique est trop long ou n'est pas un fichier ordinaire",
+            "its history is too long or is not an ordinary file"
         ),
         Cause::JournalBroken => tr!(
             lang,

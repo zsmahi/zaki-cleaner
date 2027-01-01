@@ -118,6 +118,12 @@ impl LockedQuarantine for HaltingLocked {
     fn create(&self) -> io::Result<HaltingExecution> {
         self.0.create().map(|execution| self.wrap(execution))
     }
+    fn note_history(&self, name: &str, note: &zaki_domain::HistoryNote) -> std::io::Result<()> {
+        self.0.note_history(name, note)
+    }
+    fn past_notes(&self, name: &str) -> Vec<Option<zaki_domain::HistoryNote>> {
+        self.0.past_notes(name)
+    }
 }
 
 impl Journal for HaltingJournal {
@@ -612,5 +618,23 @@ fn killed_process_during_purge_then_reconcile() {
         child.kill().unwrap();
         child.wait().unwrap();
         bench.assert_reconciled_after(step);
+
+        // L'historique garde la date du début, et n'invente ni nombre ni place. La purge
+        // suivante, elle, est notée en entier.
+        let env = TestEnvironment::new(&bench.base);
+        let (_, pasts) = zaki_application::history(&env, &FsQuarantine).unwrap();
+        let [killed, next] = pasts[0].operations[..] else {
+            panic!("{step} : {pasts:?}");
+        };
+        let interrupted = zaki_domain::PastOutcome::Unfinished { interrupted: true };
+        assert_eq!(killed.outcome, interrupted, "{step}");
+        assert!(killed.at.is_some() && next.at >= killed.at, "{step}");
+        let gone = if step == "destroyed" { 2 } else { 1 };
+        assert_eq!(pasts[0].undated_deleted, gone, "{step}");
+        let zaki_domain::PastOutcome::Done { files, space } = next.outcome else {
+            panic!("{step} : {next:?}");
+        };
+        assert_eq!((files, space.is_some()), (3 - gone, true), "{step}");
+        assert_eq!(pasts[0].freed().unmeasured, gone, "{step}");
     }
 }

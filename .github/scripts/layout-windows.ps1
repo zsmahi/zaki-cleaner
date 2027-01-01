@@ -205,6 +205,7 @@ tell({
   title: L("Mise de côté incomplète", "Not everything was set aside"), size: L("1023\u00a0Mo au moins", "at least 1023\u00a0MB"), done: L("1\u00a0393\u00a0fichiers mis de côté", "1,393\u00a0files set aside"), others: 1234,
   stopped: L("Tout s'est arrêté : accès refusé (os error 5).", "Everything stopped: access denied (code 5)."),
   reasons: [{ text: L("3\u00a0fichiers : un programme les utilise. Ils restent à leur place.", "3\u00a0files: a program is using them. They stay in place."), problem: true }, { text: L("1\u00a0fichier : à vérifier à la main : C:\\", "1\u00a0file: check it by hand: C:\\") + "dossier-sans-espace".repeat(12), problem: false }],
+  unrecorded: L("Cette opération n'a pas pu être notée dans l'historique : accès refusé (os error 5).", "This operation could not be recorded in the history: access denied (code 5)."),
 }, "cleaning", t("report.later"))
 '@
 

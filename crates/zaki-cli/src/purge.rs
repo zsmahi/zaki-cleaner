@@ -15,7 +15,7 @@ use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
 use crate::question::{Decision, List, Word, ask, list_word};
 use crate::render::{
     detail, disk_space, display_path, format_size, freed, ignore_reason, reconciled, refusal, say,
-    still_there, stopped_line, substitute,
+    still_there, stopped_line, substitute, unrecorded,
 };
 use crate::summary::{
     LISTED, Line, PROGRESS_EVERY, Tally, files, lost_label, many_lost, progress, report,
@@ -124,6 +124,10 @@ pub fn run(
         "Space freed: about {} on disk.\n",
         freed(lang, purged_all.freed_bytes())
     ));
+    if let Some(reason) = &purged_all.unrecorded {
+        text.push_str(&unrecorded(lang, reason));
+        text.push('\n');
+    }
     say(output, &text, if purged_all.has_failure() { 3 } else { 0 })
 }
 

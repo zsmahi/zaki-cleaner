@@ -206,19 +206,7 @@ impl QuarantineLock {
 /// pas un fichier ordinaire à un seul lien.
 fn open_journal(path: &Path, write: bool) -> Result<File, Unreadable> {
     let mut options = OpenOptions::new();
-    options.read(true).write(write);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // `O_NONBLOCK` : un tube nommé mis à sa place est refusé, sans attendre.
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
+    refuse_links(options.read(true).write(write));
     // Unix : `O_NOFOLLOW` sur un lien donne `ELOOP`.
     #[cfg(unix)]
     let link = |error: &io::Error| error.raw_os_error() == Some(libc::ELOOP);
@@ -232,6 +220,22 @@ fn open_journal(path: &Path, write: bool) -> Result<File, Unreadable> {
         }
     })?;
     single_regular_file(file)
+}
+
+/// Ouvre ce qui porte le nom, jamais la cible d'un lien.
+pub(crate) fn refuse_links(options: &mut OpenOptions) -> &mut OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // `O_NONBLOCK` : un tube nommé mis à sa place est refusé, sans attendre.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+    }
 }
 
 fn single_regular_file(file: File) -> Result<File, Unreadable> {
@@ -257,14 +261,14 @@ fn open_for_check(path: &Path) -> Result<File, Unreadable> {
 }
 
 #[cfg(unix)]
-fn is_single_regular_file(file: &File) -> io::Result<bool> {
+pub(crate) fn is_single_regular_file(file: &File) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata()?;
     Ok(metadata.is_file() && metadata.nlink() == 1)
 }
 
 #[cfg(windows)]
-fn is_single_regular_file(file: &File) -> io::Result<bool> {
+pub(crate) fn is_single_regular_file(file: &File) -> io::Result<bool> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
     let metadata = file.metadata()?;
@@ -345,7 +349,7 @@ fn encode_line(record: &Record) -> String {
 }
 
 /// La somme en tête de la ligne est celle de ses champs, compris ou non.
-fn has_valid_checksum(line: &[u8]) -> bool {
+pub(crate) fn has_valid_checksum(line: &[u8]) -> bool {
     line.split_at_checked(9)
         .is_some_and(|(sum, fields)| sum == format!("{:08x} ", crc32(fields)).as_bytes())
 }
@@ -506,7 +510,7 @@ fn decode_fields(fields: &[&str]) -> Option<Record> {
 
 /// Chiffres seulement : ni signe, ni espace, ni séparateur. C'est aussi le nom de
 /// l'élément dans le dossier des fichiers, qui ne peut donc rien désigner d'autre.
-fn number(field: &str) -> Option<u64> {
+pub(crate) fn number(field: &str) -> Option<u64> {
     digits(field)?.parse().ok()
 }
 
@@ -533,14 +537,14 @@ fn parse_identity(fields: &[&str]) -> Option<TargetIdentity> {
     })
 }
 
-fn time(t: SystemTime) -> String {
+pub(crate) fn time(t: SystemTime) -> String {
     match t.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_nanos().to_string(),
         Err(before) => format!("-{}", before.duration().as_nanos()),
     }
 }
 
-fn parse_time(field: &str) -> Option<SystemTime> {
+pub(crate) fn parse_time(field: &str) -> Option<SystemTime> {
     let (negative, magnitude) = match field.strip_prefix('-') {
         Some(magnitude) => (true, magnitude),
         None => (false, field),

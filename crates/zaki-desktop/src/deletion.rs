@@ -184,4 +184,5 @@ fn reported(lang: Lang, done: &PurgeReport, quarantine: &impl Quarantine) -> Rep
         done.stopped.as_ref(),
         Vec::new(), // déjà signalés à l'ouverture de la boîte
     )
+    .unrecorded(lang, done.unrecorded.as_ref())
 }

@@ -249,7 +249,8 @@ where
             others,
             done.stopped.as_ref(),
             self.alerts(&done.reconciled),
-        ))
+        )
+        .unrecorded(lang, done.unrecorded.as_ref()))
     }
 
     fn prepare_deletion(

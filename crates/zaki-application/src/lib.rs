@@ -5,6 +5,7 @@
 mod browser;
 mod command;
 mod execute;
+mod history;
 mod lang;
 mod plan;
 mod ports;
@@ -22,6 +23,7 @@ pub use command::{
     ReconciledItem, Selector, clean, list, quarantine_volume,
 };
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
+pub use history::history;
 pub use lang::Lang;
 #[doc(hidden)]
 pub use lang::same_values;

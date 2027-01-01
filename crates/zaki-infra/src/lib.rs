@@ -11,6 +11,7 @@ mod crc32;
 mod destroy;
 mod env;
 mod fs;
+mod history_file;
 /// Lecture de l'identité, partagée par le scan et l'exécution. Publique pour les canaris.
 #[doc(hidden)]
 pub mod identity;

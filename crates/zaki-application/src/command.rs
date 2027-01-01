@@ -438,6 +438,15 @@ pub fn list<Q: Quarantine>(
     env: &impl Environment,
     quarantine: &Q,
 ) -> Result<Listing, QuarantineUnavailable> {
+    survey(env, quarantine, |_, _, _| {})
+}
+
+/// `each` voit aussi le journal de chaque exécution, vide s'il est illisible.
+pub(crate) fn survey<Q: Quarantine>(
+    env: &impl Environment,
+    quarantine: &Q,
+    mut each: impl FnMut(&Q::Locked, &str, &[Record]),
+) -> Result<Listing, QuarantineUnavailable> {
     let (locked, reconciled) = begin(env, quarantine)?;
     let (dir, now) = (validated(env)?, env.now());
     // Relues après la réconciliation, qui a pu compléter leurs journaux.
@@ -447,8 +456,14 @@ pub fn list<Q: Quarantine>(
         .map(|name| {
             let contents = locked.contents(&name).ok();
             let (header, elements) = match locked.open(&name) {
-                Err(reason) => (None, Err(reason)),
-                Ok(execution) => described(&execution.records, &execution.store),
+                Err(reason) => {
+                    each(&locked, &name, &[]);
+                    (None, Err(reason))
+                }
+                Ok(execution) => {
+                    each(&locked, &name, &execution.records);
+                    described(&execution.records, &execution.store)
+                }
             };
             ExecutionSummary {
                 folder: dir.join(&name),

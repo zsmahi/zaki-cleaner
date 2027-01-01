@@ -7,12 +7,13 @@ use std::io;
 use std::path::PathBuf;
 
 use zaki_domain::{
-    Cause, Detail, ElementStatus, Failure, Planned, Platform, Record, RootVar, Rule, RuleId, Seen,
-    TargetIdentity, is_within,
+    Cause, Detail, ElementStatus, Failure, FreedSpace, Operation, Planned, Platform, Record,
+    RootVar, Rule, RuleId, Seen, TargetIdentity, is_within,
 };
 
 use crate::browser::{CacheLeft, Caches};
 use crate::command::{ExecutionRefused, Opened, Reconciled, Selector, open_execution, select};
+use crate::history::Recorded;
 use crate::ports::{Environment, Journal, Progress, Quarantine, QuarantineStore, RootCheck, Step};
 use crate::rules::builtin_rules;
 use crate::scan::{IssueKind, SkipReason};
@@ -69,6 +70,8 @@ pub struct RestoreReport {
     /// Journal non écrit, dossiers non synchronisés ou quarantaine illisible :
     /// tout s'est arrêté là.
     pub stopped: Option<Detail>,
+    /// Pourquoi l'historique ne dit rien de cette restauration. Jamais un échec.
+    pub unrecorded: Option<Detail>,
 }
 
 impl RestoreReport {
@@ -126,7 +129,12 @@ pub fn restore<Q: Quarantine>(
         items: Vec::new(),
         named: selected.named,
         stopped: None,
+        unrecorded: None,
     };
+    let mut journal = Recorded::new(&mut opened.journal, opened.records.len());
+    if (selected.states.iter()).any(|state| state.can_restore()) {
+        journal.start(Operation::Restoration, env.now(), &locked, execution);
+    }
     let total = selected.states.len();
     for state in selected.states {
         let planned = &state.planned;
@@ -146,7 +154,7 @@ pub fn restore<Q: Quarantine>(
                             env,
                             &rules,
                             &opened.store,
-                            &mut opened.journal,
+                            &mut journal,
                         );
                         report.stopped = stop.map(Detail::from);
                         let back = matches!(result, RestoreResult::Restored { .. });
@@ -174,6 +182,7 @@ pub fn restore<Q: Quarantine>(
         });
         progress(Step::Done(report.items.len()), total);
     }
+    report.unrecorded = journal.finish(FreedSpace::default(), &locked, execution);
     Ok(report)
 }
 

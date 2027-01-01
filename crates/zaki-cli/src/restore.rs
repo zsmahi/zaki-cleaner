@@ -13,6 +13,7 @@ use zaki_domain::{ElementStatus, RuleId};
 use crate::render::{
     browser_reason, cache_left, detail, disk_space, display_path, duration, format_size,
     reconciled, refusal, reminder, say, still_there, stopped_line, substitute, unavailable,
+    unrecorded,
 };
 use crate::summary::{Line, PROGRESS_EVERY, files, lost_label, many_lost, progress, report};
 
@@ -325,6 +326,10 @@ pub fn run(
     }
     if let Some(stopped) = &done.stopped {
         text.push_str(&stopped_line(lang, stopped));
+    }
+    if let Some(reason) = &done.unrecorded {
+        text.push_str(&unrecorded(lang, reason));
+        text.push('\n');
     }
     say(output, &text, if done.has_failure() { 3 } else { 0 })
 }

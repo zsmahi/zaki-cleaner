@@ -197,6 +197,12 @@ impl LockedQuarantine for MeteredLocked {
     fn create(&self) -> io::Result<MeteredExecution> {
         self.0.create().map(|execution| self.wrap(execution))
     }
+    fn note_history(&self, name: &str, note: &zaki_domain::HistoryNote) -> std::io::Result<()> {
+        self.0.note_history(name, note)
+    }
+    fn past_notes(&self, name: &str) -> Vec<Option<zaki_domain::HistoryNote>> {
+        self.0.past_notes(name)
+    }
 }
 
 impl Journal for MeteredJournal {

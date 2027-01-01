@@ -597,6 +597,12 @@ impl zaki_application::LockedQuarantine for PausingLocked {
     fn create(&self) -> std::io::Result<PausingExecution> {
         self.0.create().map(pausing)
     }
+    fn note_history(&self, name: &str, note: &zaki_domain::HistoryNote) -> std::io::Result<()> {
+        self.0.note_history(name, note)
+    }
+    fn past_notes(&self, name: &str) -> Vec<Option<zaki_domain::HistoryNote>> {
+        self.0.past_notes(name)
+    }
 }
 
 impl zaki_application::Journal for PausingJournal {

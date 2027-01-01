@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use zaki_domain::{Planned, RuleId};
+use zaki_domain::{HistoryNote, Planned, RuleId};
 
 use crate::QuarantineRefused;
 use crate::execute::ItemResult;
@@ -38,6 +38,8 @@ pub(crate) struct FakeQuarantine {
     pub(crate) journal_fail_at: std::cell::Cell<Option<usize>>,
     pub(crate) sync_fails: std::cell::Cell<bool>,
     pub(crate) purge_fault: std::cell::Cell<PurgeFault>,
+    pub(crate) history: RefCell<Vec<Option<HistoryNote>>>,
+    pub(crate) history_fails: std::cell::Cell<bool>,
 }
 
 impl FakeQuarantine {
@@ -54,6 +56,8 @@ impl FakeQuarantine {
             journal_fail_at: std::cell::Cell::new(None),
             sync_fails: std::cell::Cell::new(false),
             purge_fault: std::cell::Cell::new(PurgeFault::None),
+            history: RefCell::default(),
+            history_fails: std::cell::Cell::new(false),
         }
     }
 
@@ -153,6 +157,16 @@ impl LockedQuarantine for FakeLocked<'_> {
             records: Vec::new(),
             store: FakeStore::new(&self.0.log, &FILES),
         })
+    }
+    fn note_history(&self, _: &str, note: &HistoryNote) -> io::Result<()> {
+        if self.0.history_fails.get() {
+            return Err(io::Error::other("disque plein"));
+        }
+        self.0.history.borrow_mut().push(Some(*note));
+        Ok(())
+    }
+    fn past_notes(&self, _: &str) -> Vec<Option<HistoryNote>> {
+        self.0.history.borrow().clone()
     }
 }
 

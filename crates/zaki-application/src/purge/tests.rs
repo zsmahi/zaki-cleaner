@@ -5,6 +5,8 @@ use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use zaki_domain::HistoryNote;
+
 use crate::command::list;
 use crate::command::tests::{FakeQuarantine, position};
 use crate::execute::tests::{Disk, FakeEnv, Log, PurgeFault, abs, allocated, identity, now};
@@ -610,4 +612,57 @@ fn two_syncs_per_file_in_order() {
     };
     assert_eq!(steps[0], "append+sync SchemaRaised");
     assert_eq!(steps[1..], [file(0), file(1), file(2)].concat());
+}
+
+/// Notée avant la première écriture au journal, puis après la dernière. En panne, l'historique ne
+/// change rien d'autre que sa propre phrase.
+#[test]
+fn purge_is_recorded_around_its_journal_lines() {
+    let log = Log::default();
+    let (quarantine, _) = three(&log);
+    let before = records(&quarantine).len() as u64;
+    let report = run(&quarantine);
+    let notes = quarantine.history.take();
+    let [
+        Some(HistoryNote::Started(begun)),
+        Some(HistoryNote::Finished {
+            begun: same,
+            to,
+            space,
+        }),
+    ] = notes[..]
+    else {
+        panic!("{notes:?}");
+    };
+    assert_eq!((begun, begun.from), (same, before));
+    assert_eq!(to, records(&quarantine).len() as u64);
+    assert_eq!((space.bytes, space.measured), (report.freed_bytes(), 3));
+    assert_eq!(report.unrecorded, None);
+
+    let other = Log::default();
+    let (quarantine, _) = three(&other);
+    quarantine.history_fails.set(true);
+    let failed = run(&quarantine);
+    assert_eq!(results(&failed), results(&report));
+    assert_eq!((failed.has_failure(), failed.stopped), (false, None));
+    assert!(failed.unrecorded.is_some());
+    assert_eq!(*other.borrow(), *log.borrow());
+}
+
+/// Un plan qui n'est pas celui montré ne fait rien : rien à noter non plus.
+#[test]
+fn a_refused_plan_is_not_recorded() {
+    let log = Log::default();
+    let (quarantine, _) = three(&log);
+    let mut shown = prepare(&&quarantine, None).unwrap();
+    shown.plan.take();
+    let only = [Selector::Item(0)];
+    let other = three(&Log::default()).0;
+    let approved = prepare(&&other, Some(&only)).unwrap().plan.take().unwrap();
+    let report = purge(shown, approved.approve(), &mut |_, _| {});
+    assert!(report.stopped.is_some());
+    assert_eq!(
+        (report.unrecorded, quarantine.history.take()),
+        (None, vec![])
+    );
 }

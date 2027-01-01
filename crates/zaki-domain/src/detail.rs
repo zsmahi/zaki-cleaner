@@ -51,6 +51,8 @@ pub enum Cause {
 
     /// Une écriture a déjà échoué.
     JournalBroken,
+    /// `history` : trop long, ou pas un fichier ordinaire à un seul nom.
+    HistoryUnusable,
     /// Modifié par un autre programme.
     JournalTouched,
     JournalLost(Box<Detail>),
