@@ -8,7 +8,7 @@ use std::io::BufRead;
 use std::time::SystemTime;
 
 use zaki_application::{
-    CleanReport, Environment, FileSystem, ItemResult, PrepareError, Prepared, Processes,
+    CleanReport, Environment, FileSystem, ItemResult, Lang, PrepareError, Prepared, Processes,
     Quarantine, SkippedRule, clean, prepare, quarantine_volume, rules_for, scan, tools_in_use,
 };
 use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
@@ -60,7 +60,13 @@ pub fn run(
     let skipped = skipped_text(&report.skipped, &report.findings);
     let volume = match quarantine_volume(env, quarantine) {
         Ok(volume) => volume,
-        Err(error) => return say(output, &format!("{skipped}{}\n", unavailable(&error)), 1),
+        Err(error) => {
+            return say(
+                output,
+                &format!("{skipped}{}\n", unavailable(Lang::Fr, &error)),
+                1,
+            );
+        }
     };
     match prepare(&report, volume) {
         Err(PrepareError::RefusedRoot) => {
@@ -155,7 +161,7 @@ pub fn confirm_and_clean(
         &mut progress(output, PROGRESS_EVERY),
     );
     match cleaned {
-        Err(error) => say(output, &format!("{}\n", unavailable(&error)), 1),
+        Err(error) => say(output, &format!("{}\n", unavailable(Lang::Fr, &error)), 1),
         Ok(cleaned) => {
             let code = if cleaned.has_failure() { 3 } else { 0 };
             say(
@@ -171,7 +177,7 @@ fn planned(entry: &Finding) -> String {
     format!(
         "{}  taille {}  ({})",
         display_path(&entry.path),
-        format_size(entry.identity.size),
+        format_size(Lang::Fr, entry.identity.size),
         entry.rule_id.0
     )
 }
@@ -204,8 +210,8 @@ fn every_file(
         text,
         "{}, taille {}. Rien n'est supprimé.\n{}\
          Tapez « oui » pour mettre ces fichiers en quarantaine : ",
-        files(entries.len()),
-        format_size(size),
+        files(Lang::Fr, entries.len()),
+        format_size(Lang::Fr, size),
         browser_advice(shown.keys().copied(), rules)
     );
     text
@@ -218,7 +224,7 @@ fn summary(shown: &BTreeMap<&RuleId, Tally>, rules: &[Rule], env: &impl Environm
     let mut total = Tally::default();
     for (id, tally) in shown {
         total += *tally;
-        let _ = writeln!(text, "  {}  {}", id.0, tally.line());
+        let _ = writeln!(text, "  {}  {}", id.0, tally.line(Lang::Fr));
         let rule = rules.iter().find(|rule| rule.id == **id);
         if let Some(root) = rule.and_then(|rule| env.resolve(rule.root).ok()) {
             let _ = writeln!(text, "      {}", display_path(&root));
@@ -233,8 +239,8 @@ fn summary(shown: &BTreeMap<&RuleId, Tally>, rules: &[Rule], env: &impl Environm
          La place ne sera rendue qu'à la purge. Rien n'est supprimé.\n{}\
          Tapez « oui » pour mettre ces fichiers en quarantaine, « liste » ou \
          « liste <règle> » pour voir chaque fichier : ",
-        total.line(),
-        total.linked_line(),
+        total.line(Lang::Fr),
+        total.linked_line(Lang::Fr),
         browser_advice(shown.keys().copied(), rules)
     );
     text
@@ -288,7 +294,7 @@ fn report_text(
     let _ = writeln!(
         text,
         "Mis en quarantaine : taille {}. Espace libéré : {} de place sur le disque.",
-        format_size(cleaned.report.quarantined_bytes),
+        format_size(Lang::Fr, cleaned.report.quarantined_bytes),
         freed(cleaned.report.freed_bytes)
     );
     // Non confirmé : déplacé quand même ; `restore` réconcilie d'abord.
@@ -396,18 +402,18 @@ fn refusal(reason: &PlanRefusal) -> String {
 fn item(result: &ItemResult, quarantine: &impl Quarantine) -> String {
     match result {
         ItemResult::Done => "mis en quarantaine".into(),
-        ItemResult::Ignored(reason) => format!("ignoré, {}", ignore_reason(*reason)),
+        ItemResult::Ignored(reason) => format!("ignoré, {}", ignore_reason(Lang::Fr, *reason)),
         ItemResult::PutBack => "remis en place, il a changé pendant le déplacement".into(),
         ItemResult::KeptModified => {
             "conservé en quarantaine, modifié, sa place a été reprise".into()
         }
-        ItemResult::Failed(reason) => format!("ÉCHEC, {}", failure(reason)),
+        ItemResult::Failed(reason) => format!("ÉCHEC, {}", failure(Lang::Fr, reason)),
         ItemResult::Missing => "INTROUVABLE".into(),
         ItemResult::KeptSubstitute { in_quarantine } => {
             substitute(in_quarantine, quarantine.kind_of(in_quarantine))
         }
         ItemResult::Undecided => "déplacé, non confirmé : en attente de réconciliation".into(),
-        ItemResult::CacheLeft(left) => format!("LAISSÉ à sa place, {}", cache_left(left)),
+        ItemResult::CacheLeft(left) => format!("LAISSÉ à sa place, {}", cache_left(Lang::Fr, left)),
         ItemResult::NotStarted => "non traité".into(),
     }
 }

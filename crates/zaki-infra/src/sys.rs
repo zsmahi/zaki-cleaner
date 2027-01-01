@@ -109,6 +109,15 @@ pub fn show_error(title: &str, text: &str) {
     eprintln!("{title} : {text}");
 }
 
+/// Identifiant de la langue d'affichage de Windows pour l'utilisateur.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn ui_language() -> u16 {
+    // SAFETY: GetUserDefaultUILanguage ne prend aucun argument et ne touche aucune mémoire
+    // de l'appelant.
+    unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() }
+}
+
 /// UID effectif du processus.
 #[cfg(unix)]
 #[allow(unsafe_code)]

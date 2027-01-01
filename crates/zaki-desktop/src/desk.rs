@@ -11,7 +11,7 @@ use zaki_application::text::{
     Tally, browser_reason, display_path, issue_label, screen_size, unavailable, visible,
 };
 use zaki_application::{
-    BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Progress,
+    BrowserSkip, Environment, ExecutionRefused, FileSystem, IssueKind, Lang, Progress,
     QuarantineUnavailable, Reconciled, ScanIssue, ScanReport, SkipReason, ToolsInUse, clean, list,
     prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while, tools_in_use,
 };
@@ -238,8 +238,8 @@ where
         match disk_space(&home) {
             Ok(space) if space.total > 0 => json!({
                 "name": disk_name(&home),
-                "free": screen_size(space.free),
-                "total": screen_size(space.total),
+                "free": screen_size(Lang::Fr, space.free),
+                "total": screen_size(Lang::Fr, space.total),
                 "used": 1.0 - space.free as f64 / space.total as f64,
             }),
             _ => Value::Null,
@@ -382,7 +382,7 @@ impl From<&QuarantineUnavailable> for Refusal {
         }
         let mut refusal =
             Self::because("Le dossier des fichiers mis de côté ne peut pas être utilisé.");
-        refusal.details.push(unavailable(error));
+        refusal.details.push(unavailable(Lang::Fr, error));
         refusal
     }
 }
@@ -468,7 +468,7 @@ fn offered(rule: &Rule, tally: &Tally, running: &ToolsInUse, profiles: usize) ->
         "phrase": phrase,
         "browser": rule.root.is_browser(),
         "alert": alert,
-        "size": screen_size(tally.space),
+        "size": screen_size(Lang::Fr, tally.space),
         "atLeast": tally.at_least,
         "available": true,
     })
@@ -515,8 +515,8 @@ fn left_text(rule: &Rule, reason: &SkipReason) -> Option<String> {
         }
         SkipReason::Browser(
             reason @ (BrowserSkip::ProfilesElsewhere(_) | BrowserSkip::ProfilesUnlisted(_)),
-        ) => format!("{}.", browser_reason(reason)),
-        SkipReason::Browser(reason) => format!("Laissé tel quel : {}.", browser_reason(reason)),
+        ) => format!("{}.", browser_reason(Lang::Fr, reason)),
+        SkipReason::Browser(reason) => format!("Laissé tel quel : {}.", browser_reason(Lang::Fr, reason)),
     })
 }
 
@@ -549,7 +549,7 @@ fn details(issues: &[ScanIssue]) -> Vec<String> {
 fn issue_text(issue: &ScanIssue) -> String {
     let label = match &issue.kind {
         IssueKind::Vanished => "disparu pendant l'analyse".into(),
-        kind => issue_label(kind),
+        kind => issue_label(Lang::Fr, kind),
     };
     match issue.path.as_deref() {
         Some(path) => format!("{} : {label}", display_path(path)),

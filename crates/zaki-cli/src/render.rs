@@ -13,8 +13,8 @@ pub use zaki_application::text::{
     ignore_reason, issue_label, plain_path, unavailable, visible,
 };
 use zaki_application::{
-    BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Quarantine, ReconcileError, Reconciled,
-    RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
+    BrowserSkip, EntryKind, ExecutionRefused, IssueKind, Lang, Quarantine, ReconcileError,
+    Reconciled, RuleError, ScanIssue, ScanReport, SkipReason, SkippedRule,
 };
 use zaki_domain::{
     EvaluationIssue, Failure, Finding, ProposedAction, Record, RiskLevel, Rule, RuleId,
@@ -42,7 +42,7 @@ pub fn text(report: &ScanReport, rules: &[Rule]) -> String {
             "Règle {} (v{}) : {count} {files}, {} (estimation)",
             rule.id.0,
             rule.version,
-            format_size(size)
+            format_size(Lang::Fr, size)
         );
         let _ = writeln!(
             out,
@@ -332,8 +332,8 @@ pub fn skipped_lines<'a>(
             SkipReason::Unreadable(error) => {
                 format!("dossier illisible ({}) : {path}", visible(error))
             }
-            SkipReason::Browser(reason) if path.is_empty() => browser_reason(reason),
-            SkipReason::Browser(reason) => format!("{} : {path}", browser_reason(reason)),
+            SkipReason::Browser(reason) if path.is_empty() => browser_reason(Lang::Fr, reason),
+            SkipReason::Browser(reason) => format!("{} : {path}", browser_reason(Lang::Fr, reason)),
         };
         let _ = writeln!(out, "  {} : {reason}", rule.rule_id.0);
     }
@@ -359,7 +359,9 @@ pub fn issue_lines(issues: &[ScanIssue]) -> String {
 fn issue_groups(issues: &[ScanIssue]) -> BTreeMap<String, (usize, Vec<String>)> {
     let mut groups: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
     for issue in issues {
-        let group = groups.entry(issue_label(&issue.kind)).or_default();
+        let group = groups
+            .entry(issue_label(Lang::Fr, &issue.kind))
+            .or_default();
         group.0 += 1;
         if let Some(path) = &issue.path
             && group.1.len() < EXAMPLES
@@ -469,7 +471,7 @@ pub fn still_there(reason: &Failure, in_quarantine: &Path, quarantine: &impl Qua
         }
         _ => format!(": {}", substitute(in_quarantine, kind)),
     };
-    format!("ÉCHEC, {} {place}", failure(reason))
+    format!("ÉCHEC, {} {place}", failure(Lang::Fr, reason))
 }
 
 pub fn stopped_line(stopped: &str) -> String {
@@ -482,14 +484,14 @@ pub fn freed(bytes: u64) -> String {
     if bytes == 0 {
         "0 octet".into()
     } else {
-        format_size(bytes)
+        format_size(Lang::Fr, bytes)
     }
 }
 
 /// Exécution refusée avant toute action.
 pub fn refusal(refused: &ExecutionRefused) -> String {
     match refused {
-        ExecutionRefused::Unavailable(error) => unavailable(error),
+        ExecutionRefused::Unavailable(error) => unavailable(Lang::Fr, error),
         ExecutionRefused::UnknownExecution(name) => format!("Exécution inconnue : {name}"),
         ExecutionRefused::Unreadable(reason) => {
             let reason = visible(reason);
@@ -538,14 +540,14 @@ pub fn reconciled(all: &[Reconciled], quarantine: &impl Quarantine) -> String {
                 let stayed = many(|record| matches!(record, Record::NotExecuted { .. }));
                 let lost = many(|record| matches!(record, Record::Missing { .. }));
                 if let Some(count) = stayed {
-                    let _ = writeln!(out, "  {} restés à leur place", files(count));
+                    let _ = writeln!(out, "  {} restés à leur place", files(Lang::Fr, count));
                 }
                 if let Some(count) = lost {
                     let _ = writeln!(
                         out,
                         "  {} {LOST}S après un arrêt, sans doute effacés ou changés depuis. \
                          Leur liste : zaki quarantine {}",
-                        files(count),
+                        files(Lang::Fr, count),
                         execution.execution
                     );
                 }
@@ -603,10 +605,10 @@ fn reconciled_record(
         Record::PurgeFoundGone { .. } => "purgé, constaté après un arrêt".into(),
         // La réconciliation n'ajoute pas ceux-ci ; libellés pour un rapport complet.
         Record::PutBack { .. } => "remis en place".into(),
-        Record::Ignored { reason, .. } => format!("ignoré, {}", ignore_reason(*reason)),
+        Record::Ignored { reason, .. } => format!("ignoré, {}", ignore_reason(Lang::Fr, *reason)),
         Record::Failed { reason, .. }
         | Record::RestoreFailed { reason, .. }
-        | Record::PurgeFailed { reason, .. } => format!("ÉCHEC, {}", failure(reason)),
+        | Record::PurgeFailed { reason, .. } => format!("ÉCHEC, {}", failure(Lang::Fr, reason)),
         Record::PurgePlanned { .. } => "purge prévue".into(),
         Record::Purged { .. } => "purgé".into(),
         Record::PurgeIgnored { .. } => format!("changé, non purgé ({place})"),
@@ -928,10 +930,10 @@ mod tests {
 
     #[test]
     fn sizes_round_to_the_next_unit() {
-        assert_eq!(format_size(1023), "1023 o");
-        assert_eq!(format_size(1024), "1,0 Kio");
-        assert_eq!(format_size(1_048_575), "1,0 Mio");
-        assert_eq!(format_size(1_572_864), "1,5 Mio");
+        assert_eq!(format_size(Lang::Fr, 1023), "1023 o");
+        assert_eq!(format_size(Lang::Fr, 1024), "1,0 Kio");
+        assert_eq!(format_size(Lang::Fr, 1_048_575), "1,0 Mio");
+        assert_eq!(format_size(Lang::Fr, 1_572_864), "1,5 Mio");
     }
 
     #[test]

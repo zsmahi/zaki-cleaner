@@ -15,6 +15,7 @@ mod fs;
 #[doc(hidden)]
 pub mod identity;
 mod journal_file;
+mod language;
 mod profiles;
 mod quarantine;
 mod store;
@@ -27,6 +28,7 @@ pub mod sys;
 pub use cache_roots::CacheRoots;
 pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
+pub use language::system_language;
 pub use quarantine::{FsQuarantine, LockedFsQuarantine};
 pub use sys::{DiskSpace, disk_space, show_error};
 

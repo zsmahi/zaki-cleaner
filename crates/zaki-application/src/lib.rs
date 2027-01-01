@@ -5,6 +5,7 @@
 mod browser;
 mod command;
 mod execute;
+mod lang;
 mod plan;
 mod ports;
 mod purge;
@@ -21,6 +22,7 @@ pub use command::{
     ReconciledItem, Selector, clean, list, quarantine_volume,
 };
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
+pub use lang::Lang;
 pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
     CacheFolder, EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,

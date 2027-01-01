@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::io::BufRead;
 
 use zaki_application::{
-    Environment, ExcludedItem, NotPurgeable, PurgeResult, PurgedItem, Quarantine, Selector,
+    Environment, ExcludedItem, Lang, NotPurgeable, PurgeResult, PurgedItem, Quarantine, Selector,
     prepare_purge, purge,
 };
 use zaki_domain::{ElementStatus, PurgeEntry, PurgePlan, RuleId};
@@ -113,7 +113,7 @@ pub fn plan_text(plan: &PurgePlan, excluded: &str) -> String {
         " : "
     } else {
         for (rule, tally) in by_rule(plan) {
-            let _ = writeln!(text, "  {}  {}", rule.0, tally.line());
+            let _ = writeln!(text, "  {}  {}", rule.0, tally.line(Lang::Fr));
         }
         let mut modified = entries.iter().filter(|entry| entry.modified).peekable();
         if modified.peek().is_some() {
@@ -148,9 +148,9 @@ fn shown(entry: &PurgeEntry) -> String {
         "{}  {}  taille {}, {}",
         entry.shown.item,
         display_path(&entry.origin),
-        format_size(entry.shown.identity.size),
+        format_size(Lang::Fr, entry.shown.identity.size),
         match entry.allocated {
-            Some(allocated) => disk_space(allocated, false),
+            Some(allocated) => disk_space(Lang::Fr, allocated, false),
             None => "place sur le disque inconnue".into(),
         }
     );
@@ -169,12 +169,16 @@ fn totals(plan: &PurgePlan) -> String {
     for tally in by_rule(plan).into_values() {
         total += tally;
     }
-    let mut text = format!("{} à libérer environ.\n", total.line());
+    let mut text = format!("{} à libérer environ.\n", total.line(Lang::Fr));
     let modified = plan.entries().iter().filter(|e| e.modified).count();
     if modified > 0 {
-        let _ = writeln!(text, "Dont {} MODIFIÉ depuis le scan.", files(modified));
+        let _ = writeln!(
+            text,
+            "Dont {} MODIFIÉ depuis le scan.",
+            files(Lang::Fr, modified)
+        );
     }
-    text + &total.linked_line()
+    text + &total.linked_line(Lang::Fr)
 }
 
 /// Introuvable depuis un arrêt, au journal ; pas un fichier de côté disparu depuis.
@@ -229,7 +233,7 @@ fn purged(item: &PurgedItem, quarantine: &impl Quarantine) -> Line {
         PurgeResult::Ignored(reason) => (
             format!(
                 "ignoré, {} depuis l'affichage ; il reste en quarantaine ({})",
-                ignore_reason(*reason),
+                ignore_reason(Lang::Fr, *reason),
                 display_path(&item.in_quarantine)
             ),
             false,

@@ -7,8 +7,8 @@ use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
 use zaki_application::{
-    Environment, FileSystem, IssueKind, Quarantine, ScanIssue, TooRecent, Visited, Visitor, list,
-    prepare, quarantine_volume, rules_for, scan, text,
+    Environment, FileSystem, IssueKind, Lang, Quarantine, ScanIssue, TooRecent, Visited, Visitor,
+    list, prepare, quarantine_volume, rules_for, scan, text,
 };
 use zaki_desktop::Desk;
 use zaki_infra::{FsQuarantine, StdFileSystem};
@@ -64,7 +64,11 @@ fn totals_are_those_of_the_engine_whatever_is_checked() {
         });
         let total = bench.call("total", json!({ "rules": checked })).unwrap();
         assert_eq!(total["count"], count, "{checked:?}");
-        assert_eq!(total["size"], text::screen_size(space), "{checked:?}");
+        assert_eq!(
+            total["size"],
+            text::screen_size(Lang::Fr, space),
+            "{checked:?}"
+        );
         // La barre : la part de chaque règle cochée, et d'elle seule.
         let parts = total["parts"].as_object().unwrap();
         assert_eq!(parts.len(), checked.len(), "{total}");
@@ -92,7 +96,7 @@ fn old_set_aside_is_shown_with_its_date() {
     let aside = &exam["aside"];
     assert!(aside["rows"][0]["date"].as_u64().is_some(), "{aside}");
     assert_eq!(exam["attention"], false);
-    assert_ne!(aside["size"], text::screen_size(0));
+    assert_ne!(aside["size"], text::screen_size(Lang::Fr, 0));
 }
 
 #[cfg(windows)]
@@ -149,7 +153,7 @@ fn home_shows_the_real_disk() {
     let bench = support::open(None);
     let disk = bench.call("home", json!({})).unwrap()["disk"].take();
     let real = zaki_infra::disk_space(&std::env::temp_dir()).unwrap();
-    assert_eq!(disk["total"], text::screen_size(real.total));
+    assert_eq!(disk["total"], text::screen_size(Lang::Fr, real.total));
     let used = 1.0 - real.free as f64 / real.total as f64;
     // D'autres programmes écrivent entre les deux lectures.
     assert!(

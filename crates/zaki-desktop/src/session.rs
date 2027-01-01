@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde_json::{Value, json};
 use tauri::State;
 use zaki_application::text::{Tally, screen_size};
-use zaki_application::{ExecutionRefused, Progress, Step};
+use zaki_application::{ExecutionRefused, Lang, Progress, Step};
 use zaki_domain::{CleaningPlan, Finding};
 
 use crate::aside::{Aside, Kept};
@@ -204,7 +204,7 @@ impl Session {
         let part = |tally: &Tally| tally.space as f64 / total.space.max(1) as f64;
         let parts: BTreeMap<_, _> = checked.iter().map(|(r, t)| (*r, part(t))).collect();
         json!({
-            "size": screen_size(total.space),
+            "size": screen_size(Lang::Fr, total.space),
             "atLeast": total.at_least,
             "count": total.count,
             "files": screen_files(total.count),
@@ -262,7 +262,7 @@ impl Session {
             "id": id,
             "count": total.count,
             "files": screen_files(total.count),
-            "size": screen_size(total.space),
+            "size": screen_size(Lang::Fr, total.space),
             "atLeast": total.at_least,
             "rows": self.engine.rows(&plan),
         });

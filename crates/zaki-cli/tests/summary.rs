@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use zaki_application::{
-    Environment, Prepared, SkipReason, SkippedRule, prepare, quarantine_volume, rules_for, scan,
+    Environment, Lang, Prepared, SkipReason, SkippedRule, prepare, quarantine_volume, rules_for,
+    scan,
 };
 use zaki_cli::clean::confirm_and_clean;
 use zaki_cli::purge::plan_text;
@@ -193,7 +194,7 @@ fn summary_equals_sum_of_list() {
     let plan = prepared(&bench).0.plan.unwrap();
     let place = |rule: &str| -> String {
         let entries = plan.entries().iter().filter(|e| e.rule_id.0 == rule);
-        zaki_cli::render::format_size(entries.map(|e| e.allocated.unwrap()).sum())
+        zaki_cli::render::format_size(Lang::Fr, entries.map(|e| e.allocated.unwrap()).sum())
     };
     let mut all = Vec::new();
     let mut bytes = 0;
@@ -221,7 +222,7 @@ fn summary_equals_sum_of_list() {
             .lines()
             .find(|l| l.starts_with(&format!("  {rule}  ")))
             .unwrap();
-        let size_text = zaki_cli::render::format_size(size);
+        let size_text = zaki_cli::render::format_size(Lang::Fr, size);
         let expected = format!("  {rule}  {} fichiers, taille {size_text}, ", lines.len());
         assert!(summary.starts_with(&expected), "{summary} / {expected}");
         assert_ne!(place(rule), size_text);
@@ -234,7 +235,7 @@ fn summary_equals_sum_of_list() {
     all.dedup();
     assert_eq!((all.len(), bytes), (120, (1..=120).sum()));
     let (_, output) = clean(&bench, "non\n");
-    let total = zaki_cli::render::format_size(bytes);
+    let total = zaki_cli::render::format_size(Lang::Fr, bytes);
     assert!(
         output.contains(&format!("Total : 120 fichiers, taille {total}, ")),
         "{output}"

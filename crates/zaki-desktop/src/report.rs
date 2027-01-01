@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zaki_application::text::{browser_reason, cache_left, display_path, visible};
 use zaki_application::{
-    BrowserSkip, CacheLeft, EntryKind, ItemResult, NotPurgeable, PurgeResult, RestoreResult,
+    BrowserSkip, CacheLeft, EntryKind, ItemResult, Lang, NotPurgeable, PurgeResult, RestoreResult,
     SkipReason,
 };
 use zaki_domain::{ElementStatus, Failure, IgnoreReason, RuleId};
@@ -200,8 +200,10 @@ pub fn set_aside(result: &ItemResult, rule: &RuleId) -> (bool, Option<Note>) {
                 ) => {
                     format!("Le navigateur {} a été ouvert entre-temps.", words.tool)
                 }
-                (_, Some(words)) => format!("{} laissé : {}.", words.name, cache_left(left)),
-                (_, None) => format!("Cache laissé : {}.", cache_left(left)),
+                (_, Some(words)) => {
+                    format!("{} laissé : {}.", words.name, cache_left(Lang::Fr, left))
+                }
+                (_, None) => format!("Cache laissé : {}.", cache_left(Lang::Fr, left)),
             };
             Note::same(text).then(&stays)
         }
@@ -246,7 +248,7 @@ pub fn put_back(
                 SkipReason::NotAFolder => "est devenu un lien ou un fichier".to_owned(),
                 SkipReason::Unreadable(error) => format!("est illisible ({})", visible(error)),
                 SkipReason::Browser(reason) => {
-                    format!("est laissé tel quel ({})", browser_reason(reason))
+                    format!("est laissé tel quel ({})", browser_reason(Lang::Fr, reason))
                 }
             };
             let expected = display_path(expected);
@@ -270,8 +272,10 @@ pub fn put_back(
                     "{} Le reste ne peut plus être remis en place.",
                     words.partly_deleted()
                 ),
-                (_, Some(words)) => format!("{} laissé : {}.", words.name, cache_left(left)),
-                (_, None) => format!("Cache laissé : {}.", cache_left(left)),
+                (_, Some(words)) => {
+                    format!("{} laissé : {}.", words.name, cache_left(Lang::Fr, left))
+                }
+                (_, None) => format!("Cache laissé : {}.", cache_left(Lang::Fr, left)),
             };
             Note::same(text).then(&stays)
         }

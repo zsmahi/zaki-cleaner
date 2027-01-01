@@ -6,7 +6,7 @@ use std::fmt::Write;
 use std::path::PathBuf;
 
 use zaki_application::{
-    EntryKind, Environment, ExecutionRefused, ExecutionSummary, ListedElement, Quarantine,
+    EntryKind, Environment, ExecutionRefused, ExecutionSummary, Lang, ListedElement, Quarantine,
     RestoreResult, Selector, SkipReason, list, restore,
 };
 use zaki_domain::{ElementStatus, RuleId};
@@ -46,7 +46,7 @@ fn shown(
 ) -> u8 {
     let listing = match list(env, quarantine) {
         Ok(listing) => listing,
-        Err(error) => return say(output, &format!("{}\n", unavailable(&error)), 1),
+        Err(error) => return say(output, &format!("{}\n", unavailable(Lang::Fr, &error)), 1),
     };
     let mut text = reconciled(&listing.reconciled, quarantine);
     let mut executions = listing.executions.iter();
@@ -67,7 +67,7 @@ fn shown(
             let _ = writeln!(
                 text,
                 "Total : {}\nChaque élément et son numéro : zaki quarantine <exécution>",
-                disk_space(bytes, at_least)
+                disk_space(Lang::Fr, bytes, at_least)
             );
         }
     }
@@ -88,7 +88,7 @@ fn execution_text(
     };
     let space = match occupied.bytes {
         0 if occupied.at_least => "place sur le disque inconnue".into(),
-        bytes => disk_space(bytes, occupied.at_least),
+        bytes => disk_space(Lang::Fr, bytes, occupied.at_least),
     };
     let mut text = format!("Exécution {} : {since}, {space}\n", execution.name);
     match &execution.elements {
@@ -120,13 +120,13 @@ fn execution_text(
                             "  {}  {}  taille {}  : {status}",
                             element.state.planned.item,
                             display_path(&element.state.planned.origin),
-                            format_size(size)
+                            format_size(Lang::Fr, size)
                         );
                     }
                 }
             }
             for ((rule, label), (count, total)) in counts {
-                let (count, total) = (files(count), format_size(total));
+                let (count, total) = (files(Lang::Fr, count), format_size(Lang::Fr, total));
                 let _ = writeln!(text, "  {} : {count}, taille {total}, {label}", rule.0);
             }
             text.push_str(&listed);
@@ -261,7 +261,10 @@ fn cause(reason: &SkipReason) -> (String, &'static str) {
             format!("illisible, {}", visible(error)),
             "Quand il sera lisible, relancez la commande.",
         ),
-        SkipReason::Browser(reason) => (browser_reason(reason), "Relancez la commande plus tard."),
+        SkipReason::Browser(reason) => (
+            browser_reason(Lang::Fr, reason),
+            "Relancez la commande plus tard.",
+        ),
     }
 }
 
@@ -304,7 +307,7 @@ fn result(
             display_path(expected)
         ),
         RestoreResult::CacheLeft(left) => {
-            format!("LAISSÉ en quarantaine, {}", cache_left(left))
+            format!("LAISSÉ en quarantaine, {}", cache_left(Lang::Fr, left))
         }
         RestoreResult::Failed(reason) => still_there(reason, in_quarantine, quarantine),
         RestoreResult::Missing => "INTROUVABLE en quarantaine".into(),

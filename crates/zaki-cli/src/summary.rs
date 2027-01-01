@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
+use zaki_application::Lang;
 
 use zaki_application::Step;
 use zaki_domain::RuleId;
@@ -55,7 +56,7 @@ pub fn report(lines: &[Line]) -> String {
     }
     let mut text = String::new();
     for ((rule, label), count) in counts {
-        let _ = writeln!(text, "  {rule} : {}, {label}", files(count));
+        let _ = writeln!(text, "  {rule} : {}, {label}", files(Lang::Fr, count));
     }
     text + &listed
 }
@@ -72,7 +73,7 @@ pub fn progress(
             last = Instant::now();
             let line = match step {
                 Step::Preparing(_) => "  Préparation…\n".to_owned(),
-                Step::Done(done) => format!("  {done} sur {} traités…\n", files(total)),
+                Step::Done(done) => format!("  {done} sur {} traités…\n", files(Lang::Fr, total)),
             };
             let _ = output
                 .write_all(line.as_bytes())

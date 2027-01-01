@@ -5,9 +5,11 @@ use std::path::Path;
 use zaki_domain::{EvaluationIssue, Failure, IgnoreReason};
 
 use crate::browser::CacheLeft;
+use crate::lang::Lang;
 use crate::ports::QuarantineUnavailable;
 use crate::quarantine::QuarantineRefused;
 use crate::scan::{BrowserSkip, IssueKind, SkipReason};
+use crate::tr;
 
 /// Limite : un nom non Unicode est rendu avec le caractère de remplacement (U+FFFD),
 /// donc pas forcément réutilisable tel quel. Sous Windows, sans le préfixe `\\?\` de la forme canonique.
@@ -56,12 +58,17 @@ pub fn plain_path(path: &Path) -> String {
     text.into_owned()
 }
 
-/// Unités binaires, une décimale, virgule française.
+/// Unités binaires, une décimale ; virgule en français, point en anglais.
 /// Limite : précision de `f64`, sans effet visible sous 8 Pio.
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["Kio", "Mio", "Gio", "Tio"];
+pub fn format_size(lang: Lang, bytes: u64) -> String {
+    const UNITS: [[&str; 2]; 4] = [
+        ["Kio", "KiB"],
+        ["Mio", "MiB"],
+        ["Gio", "GiB"],
+        ["Tio", "TiB"],
+    ];
     if bytes < 1024 {
-        return format!("{bytes} o");
+        return tr!(lang, "{bytes} o", "{bytes} B");
     }
     let mut value = bytes as f64 / 1024.0;
     let mut unit = 0;
@@ -70,46 +77,92 @@ pub fn format_size(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+    let [fr, en] = UNITS[unit];
+    decimal(lang, tr!(lang, "{value:.1} {fr}", "{value:.1} {en}"))
+}
+
+fn decimal(lang: Lang, number: String) -> String {
+    match lang {
+        Lang::Fr => number.replace('.', ","),
+        Lang::En => number,
+    }
 }
 
 /// « place sur le disque 8,0 Kio », ou « au moins » si une place est inconnue.
-pub fn disk_space(bytes: u64, at_least: bool) -> String {
-    let at_least = if at_least { "au moins " } else { "" };
-    format!("place sur le disque {at_least}{}", format_size(bytes))
+pub fn disk_space(lang: Lang, bytes: u64, at_least: bool) -> String {
+    let size = format_size(lang, bytes);
+    if at_least {
+        tr!(
+            lang,
+            "place sur le disque au moins {size}",
+            "space on disk at least {size}"
+        )
+    } else {
+        tr!(lang, "place sur le disque {size}", "space on disk {size}")
+    }
 }
 
-pub fn failure(failure: &Failure) -> String {
+pub fn failure(lang: Lang, failure: &Failure) -> String {
     match failure {
-        Failure::Locked => "fichier verrouillé".into(),
-        Failure::PermissionDenied => "accès refusé".into(),
-        Failure::OtherVolume => "autre volume".into(),
-        Failure::Occupied => "emplacement occupé".into(),
-        Failure::Unsupported => "renommage sans écrasement non pris en charge".into(),
-        Failure::Io(detail) => format!("erreur d'entrée-sortie : {}", visible(detail)),
+        Failure::Locked => tr!(lang, "fichier verrouillé", "file locked"),
+        Failure::PermissionDenied => tr!(lang, "accès refusé", "access denied"),
+        Failure::OtherVolume => tr!(lang, "autre volume", "other volume"),
+        Failure::Occupied => tr!(lang, "emplacement occupé", "location already taken"),
+        Failure::Unsupported => tr!(
+            lang,
+            "renommage sans écrasement non pris en charge",
+            "renaming without overwriting is not supported"
+        ),
+        Failure::Io(detail) => tr!(
+            lang,
+            "erreur d'entrée-sortie : {}",
+            "input/output error: {}",
+            visible(detail)
+        ),
     }
 }
 
-pub fn ignore_reason(reason: IgnoreReason) -> &'static str {
+pub fn ignore_reason(lang: Lang, reason: IgnoreReason) -> String {
     match reason {
-        IgnoreReason::Changed => "le fichier a changé",
-        IgnoreReason::Vanished => "le fichier a disparu",
-        IgnoreReason::Protected => "chemin protégé ou hors de la racine",
-        IgnoreReason::NoLongerSelected => "la règle ne le retient plus",
+        IgnoreReason::Changed => tr!(lang, "le fichier a changé", "the file has changed"),
+        IgnoreReason::Vanished => tr!(lang, "le fichier a disparu", "the file is gone"),
+        IgnoreReason::Protected => tr!(
+            lang,
+            "chemin protégé ou hors de la racine",
+            "path protected or outside the root"
+        ),
+        IgnoreReason::NoLongerSelected => tr!(
+            lang,
+            "la règle ne le retient plus",
+            "the rule no longer selects it"
+        ),
     }
 }
 
-/// « 9 012 fichiers ».
-pub fn files(count: usize) -> String {
+/// « 9 012 fichiers », « 9,012 files ».
+pub fn files(lang: Lang, count: usize) -> String {
+    let count_text = grouped(lang, count);
+    match (lang, count) {
+        (Lang::Fr, 0 | 1) | (Lang::En, 1) => tr!(lang, "{count_text} fichier", "{count_text} file"),
+        _ => tr!(lang, "{count_text} fichiers", "{count_text} files"),
+    }
+}
+
+/// Chiffres groupés par trois : « 9 012 », « 9,012 ».
+fn grouped(lang: Lang, count: usize) -> String {
+    let separator = match lang {
+        Lang::Fr => ' ',
+        Lang::En => ',',
+    };
     let digits = count.to_string();
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push(' ');
+            text.push(separator);
         }
         text.push(digit);
     }
-    format!("{text} fichier{}", if count > 1 { "s" } else { "" })
+    text
 }
 
 /// Taille de tous les fichiers, et place de ceux qui n'ont pas d'autre lien physique.
@@ -136,22 +189,26 @@ impl Tally {
     }
 
     /// « 9 012 fichiers, taille 2,0 Gio, place sur le disque 2,0 Gio ».
-    pub fn line(&self) -> String {
-        format!(
+    pub fn line(&self, lang: Lang) -> String {
+        tr!(
+            lang,
             "{}, taille {}, {}",
-            files(self.count),
-            format_size(self.size),
-            disk_space(self.space, self.at_least)
+            "{}, size {}, {}",
+            files(lang, self.count),
+            format_size(lang, self.size),
+            disk_space(lang, self.space, self.at_least)
         )
     }
 
-    pub fn linked_line(&self) -> String {
+    pub fn linked_line(&self, lang: Lang) -> String {
         if self.linked == 0 {
             return String::new();
         }
-        format!(
+        tr!(
+            lang,
             "Dont {} avec un autre lien physique, qui garde le contenu.\n",
-            files(self.linked)
+            "Including {} with another hard link, which keeps the content.\n",
+            files(lang, self.linked)
         )
     }
 }
@@ -167,65 +224,150 @@ impl std::ops::AddAssign for Tally {
 }
 
 /// Pourquoi une entrée n'a pas été analysée.
-pub fn issue_label(kind: &IssueKind) -> String {
+pub fn issue_label(lang: Lang, kind: &IssueKind) -> String {
     match kind {
-        IssueKind::PermissionDenied => "accès refusé".into(),
-        IssueKind::Vanished => "fichier disparu pendant le scan".into(),
-        IssueKind::RootNotAllowed => "racine non autorisée".into(),
-        IssueKind::ProtectedRoot => "racine protégée".into(),
-        IssueKind::InvalidProtectedPath(entry) => {
-            format!("liste protégée invalide : {}", display_path(&entry.0))
+        IssueKind::PermissionDenied => tr!(lang, "accès refusé", "access denied"),
+        IssueKind::Vanished => tr!(
+            lang,
+            "fichier disparu pendant le scan",
+            "file gone during the scan"
+        ),
+        IssueKind::RootNotAllowed => tr!(lang, "racine non autorisée", "root not allowed"),
+        IssueKind::ProtectedRoot => tr!(lang, "racine protégée", "protected root"),
+        IssueKind::InvalidProtectedPath(entry) => tr!(
+            lang,
+            "liste protégée invalide : {}",
+            "invalid protected list: {}",
+            display_path(&entry.0)
+        ),
+        IssueKind::UnresolvedRoot => tr!(
+            lang,
+            "dossier temporaire introuvable",
+            "temporary folder not found"
+        ),
+        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => {
+            tr!(lang, "date dans le futur", "date in the future")
         }
-        IssueKind::UnresolvedRoot => "dossier temporaire introuvable".into(),
-        IssueKind::Evaluation(EvaluationIssue::FutureTimestamp) => "date dans le futur".into(),
-        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => "cible protégée".into(),
-        IssueKind::Skipped(_) => "règle écartée".into(),
-        IssueKind::Other(message) => format!("problème inattendu : {}", visible(message)),
+        IssueKind::Evaluation(EvaluationIssue::ProtectedTarget) => {
+            tr!(lang, "cible protégée", "protected target")
+        }
+        IssueKind::Skipped(_) => tr!(lang, "règle écartée", "rule skipped"),
+        IssueKind::Other(message) => tr!(
+            lang,
+            "problème inattendu : {}",
+            "unexpected problem: {}",
+            visible(message)
+        ),
     }
 }
 
 /// Pourquoi la quarantaine ne peut pas servir.
-pub fn unavailable(error: &QuarantineUnavailable) -> String {
+pub fn unavailable(lang: Lang, error: &QuarantineUnavailable) -> String {
     match error {
-        QuarantineUnavailable::Locked => {
-            "La quarantaine est utilisée par une autre commande zaki.".into()
-        }
-        QuarantineUnavailable::Io(detail) => {
-            format!("Quarantaine inaccessible : {}", visible(detail))
-        }
-        QuarantineUnavailable::Refused(refused) => {
-            let (why, path) = match refused {
-                QuarantineRefused::Unresolved => {
-                    return "Quarantaine refusée : dossier personnel ou temporaire introuvable."
-                        .into();
-                }
-                QuarantineRefused::NotComparable(path) => ("chemin non comparable", path),
-                QuarantineRefused::OutsideHome(path) => ("hors du dossier personnel", path),
-                QuarantineRefused::OverlapsRoot(path) => ("chevauche une racine nettoyée", path),
-                QuarantineRefused::UnderTemp(path) => ("sous le dossier temporaire", path),
-                QuarantineRefused::NotADirectory(path) => ("pas un dossier ordinaire", path),
-                QuarantineRefused::Moved(path) => ("déplacée pendant le contrôle", path),
-                QuarantineRefused::OwnedByOther(path) => {
-                    ("appartient à un autre utilisateur", path)
-                }
-                QuarantineRefused::OpenToOthers(path) => ("ouverte au groupe ou aux autres", path),
-                QuarantineRefused::Io(path, detail) => {
-                    return format!(
-                        "Quarantaine refusée ({}) : {}",
-                        display_path(path),
-                        visible(detail)
-                    );
-                }
-            };
-            format!("Quarantaine refusée, {why} : {}", display_path(path))
-        }
+        QuarantineUnavailable::Locked => tr!(
+            lang,
+            "La quarantaine est utilisée par une autre commande zaki.",
+            "The quarantine is in use by another zaki command."
+        ),
+        QuarantineUnavailable::Io(detail) => tr!(
+            lang,
+            "Quarantaine inaccessible : {}",
+            "Quarantine not accessible: {}",
+            visible(detail)
+        ),
+        QuarantineUnavailable::Refused(refused) => quarantine_refused(lang, refused),
     }
 }
 
+fn quarantine_refused(lang: Lang, refused: &QuarantineRefused) -> String {
+    let (why, path) = match refused {
+        QuarantineRefused::Unresolved => {
+            return tr!(
+                lang,
+                "Quarantaine refusée : dossier personnel ou temporaire introuvable.",
+                "Quarantine refused: home or temporary folder not found."
+            );
+        }
+        QuarantineRefused::NotComparable(path) => (
+            tr!(lang, "chemin non comparable", "path cannot be compared"),
+            path,
+        ),
+        QuarantineRefused::OutsideHome(path) => (
+            tr!(lang, "hors du dossier personnel", "outside the home folder"),
+            path,
+        ),
+        QuarantineRefused::OverlapsRoot(path) => (
+            tr!(
+                lang,
+                "chevauche une racine nettoyée",
+                "overlaps a cleaned root"
+            ),
+            path,
+        ),
+        QuarantineRefused::UnderTemp(path) => (
+            tr!(
+                lang,
+                "sous le dossier temporaire",
+                "inside the temporary folder"
+            ),
+            path,
+        ),
+        QuarantineRefused::NotADirectory(path) => (
+            tr!(lang, "pas un dossier ordinaire", "not an ordinary folder"),
+            path,
+        ),
+        QuarantineRefused::Moved(path) => (
+            tr!(
+                lang,
+                "déplacée pendant le contrôle",
+                "moved during the check"
+            ),
+            path,
+        ),
+        QuarantineRefused::OwnedByOther(path) => (
+            tr!(
+                lang,
+                "appartient à un autre utilisateur",
+                "belongs to another user"
+            ),
+            path,
+        ),
+        QuarantineRefused::OpenToOthers(path) => (
+            tr!(
+                lang,
+                "ouverte au groupe ou aux autres",
+                "open to the group or to others"
+            ),
+            path,
+        ),
+        QuarantineRefused::Io(path, detail) => {
+            return tr!(
+                lang,
+                "Quarantaine refusée ({}) : {}",
+                "Quarantine refused ({}): {}",
+                display_path(path),
+                visible(detail)
+            );
+        }
+    };
+    tr!(
+        lang,
+        "Quarantaine refusée, {why} : {}",
+        "Quarantine refused, {why}: {}",
+        display_path(path)
+    )
+}
+
 /// Taille pour l'interface, comme l'Explorateur de Windows : unités binaires nommées
-/// « Ko », « Mo », « Go », une décimale sous 10, espace insécable.
-pub fn screen_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
+/// « Ko », « Mo », « Go » (« KB », « MB », « GB »), une décimale sous 10, espace insécable.
+pub fn screen_size(lang: Lang, bytes: u64) -> String {
+    const UNITS: [[&str; 2]; 5] = [
+        ["o", "B"],
+        ["Ko", "KB"],
+        ["Mo", "MB"],
+        ["Go", "GB"],
+        ["To", "TB"],
+    ];
     let mut value = bytes as f64;
     let mut unit = 0;
     // 1023,5 s'arrondirait en « 1024 » : on passe à l'unité suivante.
@@ -235,103 +377,217 @@ pub fn screen_size(bytes: u64) -> String {
     }
     // 9,95 s'arrondirait en « 10,0 ».
     let decimals = usize::from(unit > 0 && value < 9.95);
-    format!("{value:.decimals$}\u{a0}{}", UNITS[unit]).replace('.', ",")
+    let [fr, en] = UNITS[unit];
+    let text = tr!(
+        lang,
+        "{value:.decimals$}\u{a0}{fr}",
+        "{value:.decimals$}\u{a0}{en}"
+    );
+    decimal(lang, text)
 }
 
 /// Pourquoi un navigateur, ou une partie de ses profils, est laissé. Aucun nom de profil.
-pub fn browser_reason(reason: &BrowserSkip) -> String {
-    let several = |n: usize, one: &str, many: &str| match n {
-        1 => format!("1 {one}"),
-        n => format!("{n} {many}"),
-    };
+pub fn browser_reason(lang: Lang, reason: &BrowserSkip) -> String {
     match reason {
-        BrowserSkip::BrowserOpen => "navigateur ouvert, peut-être sans fenêtre visible".into(),
-        BrowserSkip::ProcessesUnreadable => {
-            "impossible de savoir si le navigateur est ouvert".into()
-        }
-        BrowserSkip::ProfileList(why) => format!("liste des profils {}", visible(why)),
-        BrowserSkip::ProfilesElsewhere(n) => several(
-            *n,
-            "profil rangé ailleurs, laissé tel quel",
-            "profils rangés ailleurs, laissés tels quels",
+        BrowserSkip::BrowserOpen => tr!(
+            lang,
+            "navigateur ouvert, peut-être sans fenêtre visible",
+            "browser open, maybe without a visible window"
         ),
-        BrowserSkip::ProfilesUnlisted(n) => several(
-            *n,
-            "dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
-            "dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
+        BrowserSkip::ProcessesUnreadable => tr!(
+            lang,
+            "impossible de savoir si le navigateur est ouvert",
+            "cannot tell whether the browser is open"
         ),
-        BrowserSkip::IndexMissing => {
-            "index du cache absent ou illisible, cache laissé tel quel".into()
-        }
+        BrowserSkip::ProfileList(why) => tr!(
+            lang,
+            "liste des profils {}",
+            "profile list {}",
+            visible(why)
+        ),
+        BrowserSkip::ProfilesElsewhere(1) => tr!(
+            lang,
+            "1 profil rangé ailleurs, laissé tel quel",
+            "1 profile stored elsewhere, left as is"
+        ),
+        BrowserSkip::ProfilesElsewhere(n) => tr!(
+            lang,
+            "{n} profils rangés ailleurs, laissés tels quels",
+            "{n} profiles stored elsewhere, left as is"
+        ),
+        BrowserSkip::ProfilesUnlisted(1) => tr!(
+            lang,
+            "1 dossier absent de la liste des profils, avec un cache, un lien ou un élément illisible, laissé tel quel",
+            "1 folder missing from the profile list, with a cache, a link or an unreadable item, left as is"
+        ),
+        BrowserSkip::ProfilesUnlisted(n) => tr!(
+            lang,
+            "{n} dossiers absents de la liste des profils, avec un cache, un lien ou un élément illisible, laissés tels quels",
+            "{n} folders missing from the profile list, with a cache, a link or an unreadable item, left as is"
+        ),
+        BrowserSkip::IndexMissing => tr!(
+            lang,
+            "index du cache absent ou illisible, cache laissé tel quel",
+            "cache index missing or unreadable, cache left as is"
+        ),
     }
 }
 
 /// Pourquoi un fichier d'un cache de navigateur est laissé où il est.
-pub fn cache_left(left: &CacheLeft) -> String {
+pub fn cache_left(lang: Lang, left: &CacheLeft) -> String {
     match left {
-        CacheLeft::Skipped(SkipReason::Absent) => "dossier de cache absent".into(),
-        CacheLeft::Skipped(SkipReason::NotAFolder) => {
-            "lien, jonction ou fichier à la place d'un dossier du cache".into()
+        CacheLeft::Skipped(SkipReason::Absent) => {
+            tr!(lang, "dossier de cache absent", "cache folder missing")
         }
-        CacheLeft::Skipped(SkipReason::Unreadable(error)) => {
-            format!("dossier de cache illisible ({})", visible(error))
-        }
+        CacheLeft::Skipped(SkipReason::NotAFolder) => tr!(
+            lang,
+            "lien, jonction ou fichier à la place d'un dossier du cache",
+            "link, junction or file in place of a cache folder"
+        ),
+        CacheLeft::Skipped(SkipReason::Unreadable(error)) => tr!(
+            lang,
+            "dossier de cache illisible ({})",
+            "cache folder unreadable ({})",
+            visible(error)
+        ),
         // Jamais rendu pour un navigateur : aucune variable ne le déplace.
-        CacheLeft::Skipped(SkipReason::Moved { .. }) => "dossier inutilisable".into(),
-        CacheLeft::Skipped(SkipReason::Browser(reason)) => browser_reason(reason),
-        CacheLeft::IndexBlocked => "l'index de ce cache n'a pas pu être déplacé".into(),
-        CacheLeft::PartlyPurged => "une partie de ce cache a déjà été supprimée : le reste ne \
-             peut plus être remis en place, vous pouvez le supprimer"
-            .into(),
-        CacheLeft::Incomplete => "ce cache n'est plus entier, ou a changé".into(),
-        CacheLeft::Newer => {
-            "une mise de côté plus récente a déjà pris ce cache : cette copie plus \
-             ancienne ne peut plus être remise en place"
-                .into()
+        CacheLeft::Skipped(SkipReason::Moved { .. }) => {
+            tr!(lang, "dossier inutilisable", "folder not usable")
         }
-        CacheLeft::NewerUnreadable => {
-            "les mises de côté plus récentes n'ont pas toutes pu être lues : dans le doute, ce \
-             cache n'est pas remis en place ; réessayez, et si cela se répète, gardez-les toutes"
-                .into()
-        }
-        CacheLeft::Rebuilt => "le navigateur a déjà refait ce cache".into(),
-        CacheLeft::Stopped => "un autre fichier de ce cache n'a pas pu être remis en place".into(),
+        CacheLeft::Skipped(SkipReason::Browser(reason)) => browser_reason(lang, reason),
+        CacheLeft::IndexBlocked => tr!(
+            lang,
+            "l'index de ce cache n'a pas pu être déplacé",
+            "the index of this cache could not be moved"
+        ),
+        CacheLeft::PartlyPurged => tr!(
+            lang,
+            "une partie de ce cache a déjà été supprimée : le reste ne peut plus être remis en place, vous pouvez le supprimer",
+            "part of this cache has already been deleted: the rest can no longer be put back, you can delete it"
+        ),
+        CacheLeft::Incomplete => tr!(
+            lang,
+            "ce cache n'est plus entier, ou a changé",
+            "this cache is no longer complete, or has changed"
+        ),
+        CacheLeft::Newer => tr!(
+            lang,
+            "une mise de côté plus récente a déjà pris ce cache : cette copie plus ancienne ne peut plus être remise en place",
+            "this cache has been set aside again since: this older copy can no longer be put back"
+        ),
+        CacheLeft::NewerUnreadable => tr!(
+            lang,
+            "les mises de côté plus récentes n'ont pas toutes pu être lues : dans le doute, ce cache n'est pas remis en place ; réessayez, et si cela se répète, gardez-les toutes",
+            "some of what was set aside more recently could not be read: to be safe, this cache is not put back; try again, and if it keeps happening, keep all of it"
+        ),
+        CacheLeft::Rebuilt => tr!(
+            lang,
+            "le navigateur a déjà refait ce cache",
+            "the browser has already rebuilt this cache"
+        ),
+        CacheLeft::Stopped => tr!(
+            lang,
+            "un autre fichier de ce cache n'a pas pu être remis en place",
+            "another file of this cache could not be put back"
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lang::Lang::{En, Fr};
 
     #[test]
     fn counts_are_grouped_by_thousands() {
-        for (count, text) in [
-            (0, "0 fichier"),
-            (1, "1 fichier"),
-            (999, "999 fichiers"),
-            (9_053, "9 053 fichiers"),
-            (1_234_567, "1 234 567 fichiers"),
+        for (count, fr, en) in [
+            (0, "0 fichier", "0 files"),
+            (1, "1 fichier", "1 file"),
+            (999, "999 fichiers", "999 files"),
+            (9_053, "9 053 fichiers", "9,053 files"),
+            (1_234_567, "1 234 567 fichiers", "1,234,567 files"),
         ] {
-            assert_eq!(files(count), text);
+            assert_eq!((files(Fr, count), files(En, count)), (fr.into(), en.into()));
+        }
+    }
+
+    const KIO: u64 = 1024;
+    const MIO: u64 = 1024 * KIO;
+    const GIO: u64 = 1024 * MIO;
+
+    #[test]
+    fn screen_sizes_read_like_windows() {
+        for (bytes, fr, en) in [
+            (0, "0 o", "0 B"),
+            (1023, "1023 o", "1023 B"),
+            (KIO, "1,0 Ko", "1.0 KB"),
+            (10 * KIO - 1, "10 Ko", "10 KB"),
+            (310 * MIO, "310 Mo", "310 MB"),
+            (GIO - 1, "1,0 Go", "1.0 GB"),
+            (GIO * 17 / 10, "1,7 Go", "1.7 GB"),
+            (5000 * 1024 * GIO, "5000 To", "5000 TB"),
+        ] {
+            let shown = |text: &str| text.replace(' ', "\u{a0}");
+            assert_eq!(screen_size(Fr, bytes), shown(fr));
+            assert_eq!(screen_size(En, bytes), shown(en));
         }
     }
 
     #[test]
-    fn screen_sizes_read_like_windows() {
-        const KIO: u64 = 1024;
-        const MIO: u64 = 1024 * KIO;
-        const GIO: u64 = 1024 * MIO;
-        for (bytes, text) in [
-            (0, "0 o"),
-            (1023, "1023 o"),
-            (KIO, "1,0 Ko"),
-            (10 * KIO - 1, "10 Ko"),
-            (310 * MIO, "310 Mo"),
-            (GIO - 1, "1,0 Go"),
-            (GIO * 17 / 10, "1,7 Go"),
-            (5000 * 1024 * GIO, "5000 To"),
+    fn command_sizes_name_their_binary_unit() {
+        for (bytes, fr, en) in [
+            (1023, "1023 o", "1023 B"),
+            (KIO, "1,0 Kio", "1.0 KiB"),
+            (GIO * 17 / 10, "1,7 Gio", "1.7 GiB"),
         ] {
-            assert_eq!(screen_size(bytes), text.replace(' ', "\u{a0}"));
+            assert_eq!(format_size(Fr, bytes), fr);
+            assert_eq!(format_size(En, bytes), en);
+        }
+    }
+
+    #[test]
+    fn tally_is_told_in_both_languages() {
+        let mut tally = Tally::default();
+        tally.add(KIO, Some(1), Some(2 * KIO));
+        tally.add(KIO, Some(2), Some(KIO));
+        tally.add(KIO, Some(1), None);
+        assert_eq!(
+            tally.line(Fr),
+            "3 fichiers, taille 3,0 Kio, place sur le disque au moins 2,0 Kio"
+        );
+        assert_eq!(
+            tally.line(En),
+            "3 files, size 3.0 KiB, space on disk at least 2.0 KiB"
+        );
+        assert_eq!(
+            tally.linked_line(En),
+            "Including 1 file with another hard link, which keeps the content.\n"
+        );
+    }
+
+    /// Une phrase avec le détail d'un problème, et un nom invisible qui reste échappé.
+    #[test]
+    fn reasons_keep_their_details_in_both_languages() {
+        let io = Failure::Io("x\n".into());
+        assert_eq!(failure(Fr, &io), "erreur d'entrée-sortie : x\\u{a}");
+        assert_eq!(failure(En, &io), "input/output error: x\\u{a}");
+        let refused = QuarantineUnavailable::Refused(QuarantineRefused::OutsideHome("q".into()));
+        assert_eq!(
+            unavailable(Fr, &refused),
+            "Quarantaine refusée, hors du dossier personnel : q"
+        );
+        assert_eq!(
+            unavailable(En, &refused),
+            "Quarantine refused, outside the home folder: q"
+        );
+        for (count, text) in [
+            (1, "1 profile stored elsewhere, left as is"),
+            (2, "2 profiles stored elsewhere, left as is"),
+        ] {
+            assert_eq!(
+                browser_reason(En, &BrowserSkip::ProfilesElsewhere(count)),
+                text
+            );
         }
     }
 }

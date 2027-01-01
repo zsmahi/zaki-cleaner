@@ -1,6 +1,7 @@
 //! Une liste de fichiers, page par page : la page n'en reçoit que des textes.
 
 use std::path::Path;
+use zaki_application::Lang;
 
 use serde_json::{Value, json};
 use zaki_application::text::{self, display_path, screen_size, visible};
@@ -37,19 +38,19 @@ pub fn described(file: &Shown) -> Value {
     json!({
         "name": visible(&name.to_string_lossy()),
         "folder": file.path.parent().map(display_path),
-        "size": file.size.map(screen_size),
+        "size": file.size.map(|size| screen_size(Lang::Fr, size)),
         "note": file.note,
     })
 }
 
 /// « 1 394 fichiers », sans coupure de ligne.
 pub fn screen_files(count: usize) -> String {
-    text::files(count).replace(' ', "\u{a0}")
+    text::files(Lang::Fr, count).replace(' ', "\u{a0}")
 }
 
 /// « 12 Mo », ou « 12 Mo au moins » si une place n'a pas pu être lue.
 pub fn size_text(bytes: u64, at_least: bool) -> String {
-    let size = screen_size(bytes);
+    let size = screen_size(Lang::Fr, bytes);
     if at_least {
         format!("{size} au moins")
     } else {
