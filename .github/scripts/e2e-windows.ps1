@@ -194,14 +194,19 @@ foreach ($turn in 'restore', 'purge') {
     }
     $files = Join-Path $folder 'files'
     $filesBefore = Get-Tree $files
+    $listing = Invoke-Zaki @('quarantine', $number) -Lang 'en'
+    $origin = [regex]::Escape("\$($tree.Name)\english.tmp")
+    Test-Expectation ($listing.Text -match "(?m)^  (\d+)  \S.*$origin  size ") 'le témoin anglais est listé'
+    $item = $Matches[1]
     foreach ($answer in 'yes', 'purger', 'Delete') {
-        $purge = Invoke-Zaki @('purge', $number) $answer -Lang 'en'
+        $purge = Invoke-Zaki @('purge', $number, $item) $answer -Lang 'en'
         Test-Expectation ($purge.Code -eq 4) "$answer | zaki --lang en purge sort en code 4"
         Test-Expectation ((Get-Tree $files) -ceq $filesBefore) "rien n'a changé dans files après « $answer »"
     }
-    $purge = Invoke-Zaki @('purge', $number) 'delete' -Lang 'en'
+    $purge = Invoke-Zaki @('purge', $number, $item) 'delete' -Lang 'en'
     Test-Expectation ($purge.Code -eq 0) 'delete | zaki --lang en purge sort en code 0'
-    Test-Expectation (@(Get-ChildItem -LiteralPath $files -Force).Count -eq 0) 'files est vide'
+    $expected = @($filesBefore.Split("`n") | Where-Object { -not $_.StartsWith("$item ") }) -join "`n"
+    Test-Expectation ((Get-Tree $files) -ceq $expected) 'seul le témoin anglais a disparu'
 }
 
 # 9f. `files` remplacé par une jonction vers le dossier témoin.

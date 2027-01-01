@@ -721,7 +721,7 @@ pub fn reconciled(lang: Lang, all: &[Reconciled], quarantine: &impl Quarantine) 
                     ));
                 }
                 if let Some(count) = lost {
-                    out.push_str(&tr!(lang, "  {} INTROUVABLES après un arrêt, sans doute effacés ou changés depuis. Leur liste : zaki quarantine {}\n", "  {} NOT FOUND after a stop, probably deleted or changed since. Their list: zaki quarantine {}\n", files(lang, count), execution.execution));
+                    out.push_str(&tr!(lang, "  {} INTROUVABLES après un arrêt, sans doute effacés ou changés depuis. Leur liste : zaki quarantine {}\n", "  {} NOT FOUND after an interruption, probably deleted or changed since. Their list: zaki quarantine {}\n", files(lang, count), execution.execution));
                 }
                 let counted = |record: &Record| match record {
                     Record::NotExecuted { .. } => stayed.is_some(),

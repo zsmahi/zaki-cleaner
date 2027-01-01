@@ -121,10 +121,13 @@ pub fn failure(lang: Lang, failure: &Failure) -> String {
     }
 }
 
-/// Le réglage qui mène une racine ailleurs. Windows en lit deux pour le dossier temporaire.
+/// Les deux variables que Windows lit pour le dossier temporaire.
+pub const TMP_OR_TEMP: &str = "TMP/TEMP";
+
+/// Le réglage qui mène une racine ailleurs, comme il se lit.
 pub fn variable(lang: Lang, name: &str) -> &str {
     match name {
-        "TMP/TEMP" => lang.pick(["TMP ou TEMP", "TMP or TEMP"]),
+        TMP_OR_TEMP => lang.pick(["TMP ou TEMP", "TMP or TEMP"]),
         name => name,
     }
 }

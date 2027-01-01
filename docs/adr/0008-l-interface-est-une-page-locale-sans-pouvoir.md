@@ -8,7 +8,7 @@ L'interface est une application Tauri dont la page, embarquée dans le programme
 - Tauri dépend de Tokio. Tokio n'est jamais utilisé directement, et ne sort pas de `zaki-desktop`.
 - Tauri n'est pris que par `zaki-desktop`, en version exacte, avec le moins d'options possible.
 
-> **Amendement, 1er janvier 2027 (v0.5) :** la page garde une chose, la langue choisie, dans les données que WebView2 a déjà (`localStorage`). Elle ne contient aucun texte à elle, sauf les noms des deux langues : elle demande à Rust ceux de la langue choisie. Changer de langue recharge la page et abandonne tout plan montré ; Rust le refuse pendant une opération.
+> **Amendement, 1er janvier 2027 (v0.5) :** la page garde la langue choisie, dans les données que WebView2 a déjà (`localStorage`), et les règles décochées, le temps que la fenêtre reste ouverte (`sessionStorage`). Elle ne contient aucun texte à elle, sauf les noms des deux langues : elle demande à Rust ceux de la langue choisie. Changer de langue recharge la page et abandonne tout plan montré ; Rust le refuse pendant une opération.
 
 ## Considered Options
 

@@ -293,7 +293,7 @@ fn destination_check(
             // Seul le dossier temporaire se résout ailleurs sans erreur.
             Ok(_) => {
                 let variable = match env.platform() {
-                    Platform::Windows => "TMP/TEMP",
+                    Platform::Windows => crate::text::TMP_OR_TEMP,
                     Platform::MacOs | Platform::Linux => "TMPDIR",
                 };
                 gone = Some((home.clone(), SkipReason::Moved { variable }));

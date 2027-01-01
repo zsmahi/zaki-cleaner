@@ -368,8 +368,10 @@ fn script_texts(script: &str) -> Vec<(usize, String)> {
                 let text = text.replace("${", "{");
                 let accented = text.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
                 let words = without_values(&text);
-                // Un sélecteur a toujours un de ces signes ; une phrase, presque jamais.
-                let technical = words.contains(['#', '.', '[', '=']);
+                // Un sélecteur a un de ces signes ; le point d'une phrase est à la fin d'un mot.
+                let class = |(at, _): (usize, _)| words[at + 1..].starts_with(char::is_alphabetic);
+                let technical =
+                    words.contains(['#', '[', '=']) || words.match_indices('.').any(class);
                 if accented || (!technical && is_sentence(&text)) {
                     found.push((line_of(script, at), text));
                 }
@@ -410,6 +412,10 @@ fn no_pair_mixes_the_languages() {
     let pairs = pairs();
     assert!(pairs.len() > 300, "{}", pairs.len());
     for pair in pairs {
+        // Écrites dans l'ordre : le français d'abord.
+        let french = pair.en.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
+        let swapped = french || pair.en.contains('«') || pair.fr.contains('“');
+        assert!(!swapped, "{} : {}", pair.place, pair.en);
         for word in words(&pair.fr).intersection(&words(&pair.en)) {
             if !same.contains(word.as_str()) {
                 let place = mixed.entry(word.clone()).or_default();
@@ -457,9 +463,10 @@ fn the_guard_sees_what_it_should() {
     let html = "<b aria-label=\"Fermer\">Oui</b><!-- non --><i>&#xe81c;</i>";
     let seen = html_texts(html).into_iter().map(|(_, text)| text);
     assert_eq!(seen.collect::<Vec<_>>(), ["Fermer", "Oui"]);
-    let script = "// un mot\nconst a = t(\"list.more\"), b = \"Voir la liste\", c = `déjà ${n}`;\n";
+    let script =
+        "// un mot\nconst a = t(\"list.more\"), b = \"Voir la liste.\", c = `déjà ${n}`;\n";
     let seen = script_texts(script).into_iter().map(|(_, text)| text);
-    assert_eq!(seen.collect::<Vec<_>>(), ["Voir la liste", "déjà {n}"]);
+    assert_eq!(seen.collect::<Vec<_>>(), ["Voir la liste.", "déjà {n}"]);
 }
 
 /// Les paires à relire (preuve 4) : `cargo test -p zaki-cli --test texts -- --ignored --nocapture`.
