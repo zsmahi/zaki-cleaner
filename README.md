@@ -1,12 +1,14 @@
 # Zaki Cleaner
 
+*In English: Zaki Cleaner is a free PC cleanup tool that shows everything it is about to do before doing it. It moves files aside, where you can put them back, and only deletes them permanently when you ask. The window and the command line speak French and English; this documentation is in French. No version has been released yet: you have to build it from source.*
+
 Un outil de nettoyage de PC, libre, qui montre tout ce qu'il va faire avant de le faire. Il est écrit en Rust et reprend l'idée d'un script batch de 2009, sans reprendre son comportement.
 
 ## État
 
 - **Aucune version publiée.** Il n'y a ni installateur ni exécutable à télécharger : il faut compiler le code. Les tags `v0.x` marquent des étapes de développement.
 - **Windows seulement.** Les tests tournent aussi sous Linux et macOS, mais ces systèmes ne sont pas encore pris en charge. Leur publication est prévue après la v1.0.
-- **En français seulement** pour l'instant.
+- **En français et en anglais**, selon la langue de Windows. Elle se change en bas à gauche de la fenêtre, ou avec `zaki --lang fr` et `zaki --lang en`. La documentation est en français.
 - La version actuelle, 0.4.2, a une ligne de commande et une fenêtre. Elle nettoie le cache de cinq navigateurs. Firefox est prévu pour la v0.5.1, seulement si les essais le prouvent sûr.
 
 Zaki Cleaner est encore jeune. Gardez une sauvegarde de vos fichiers importants.
@@ -79,10 +81,10 @@ cargo run --locked -p zaki-desktop --example demo
 | Commande | Effet |
 | --- | --- |
 | `zaki scan` | Montre ce qui serait proposé, sans rien modifier |
-| `zaki clean [<règle>…]` | Met de côté, après la réponse « oui » ; sans nom de règle, toutes, navigateurs compris |
+| `zaki clean [<règle>…]` | Met de côté, après la réponse « oui » (`yes` en anglais) ; sans nom de règle, toutes, navigateurs compris |
 | `zaki quarantine [<exécution>]` | Liste ce qui est de côté |
 | `zaki restore <exécution> [<élément>…]` | Remet en place |
-| `zaki purge <exécution> [<élément>…]` | Supprime **définitivement**, après la réponse « purger » |
+| `zaki purge <exécution> [<élément>…]` | Supprime **définitivement**, après la réponse « purger » (`delete` en anglais) |
 
 ## Le script de 2009
 

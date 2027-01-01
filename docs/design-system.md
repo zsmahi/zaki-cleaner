@@ -94,6 +94,8 @@ Chiffres à largeur fixe (`tabular-nums`). Espace insécable dans « 1,7 Go », 
 
 « Zaki Cleaner » en entier, sur une ligne : 20 px, 17 en petite fenêtre. Deux entrées. Celle affichée a un fond, un texte plus gras et `aria-current`. « Mis de côté » porte la place occupée.
 
+Tout en bas, « Français » et « English », côte à côte, chacun dans sa langue : 13 px, celle affichée marquée comme une entrée. Pas de liste à dérouler : une flèche du clavier y changerait la langue sans le vouloir. Bloqués pendant une opération.
+
 ### Anneau du disque
 
 208 px, 168 en petite fenêtre, bouts droits. En bleu, la part occupée ; au centre, la place libre, la taille et le nom du disque. La couleur ne change jamais selon la place : ce n'est pas une alarme. Pendant l'analyse, un arc tourne à la même place, sans pourcentage.
@@ -152,14 +154,17 @@ Un écran à part, avec « Retour ». Nom en gras et taille, dossier dessous, s�
 
 ## Mots de l'interface
 
-| Dans le code et le glossaire | À l'écran |
-| --- | --- |
-| Quarantaine | Mis de côté |
-| Mettre en quarantaine | Mettre de côté |
-| Restaurer | Remettre en place |
-| Purger | Supprimer définitivement |
-| MODIFIÉ | Modifié depuis l'analyse |
-| Scan | Analyse |
+| Dans le code et le glossaire | À l'écran | En anglais |
+| --- | --- | --- |
+| Quarantaine | Mis de côté | Set aside |
+| Mettre en quarantaine | Mettre de côté | Set aside |
+| Restaurer | Remettre en place | Put back |
+| Purger | Supprimer définitivement | Delete permanently |
+| MODIFIÉ | Modifié depuis l'analyse | Changed since the scan |
+| Scan | Analyse, Analyser | Scan |
+| Nettoyage | Nettoyage | Cleanup |
+
+La ligne de commande anglaise garde les mots techniques : *quarantine*, *restore*, *purge*, *run* (exécution), *item* (élément), *rule*.
 
 Ne jamais promettre ce que le moteur ne garantit pas. Exemple : un dossier temporaire peut contenir un document, donc l'écran ne dit pas le contraire.
 

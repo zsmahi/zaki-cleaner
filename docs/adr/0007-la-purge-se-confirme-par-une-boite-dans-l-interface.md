@@ -2,6 +2,8 @@
 
 La ligne de commande garde le mot « purger ». L'interface demande la confirmation dans une boîte : un mot à taper n'est pas un usage Windows pour une personne non technicienne.
 
+> **Amendement, 1er janvier 2027 (v0.5) :** en anglais, le mot de la ligne de commande est `delete`, et `yes` ne purge jamais (ADR 0001). La boîte ne change pas : ses textes sont traduits, « Supprimer définitivement » devient « Delete permanently », « Annuler » devient « Cancel ».
+
 - Le titre donne le nombre de fichiers et la taille. La boîte dit que la suppression est irréversible.
 - Chaque fichier MODIFIÉ y est nommé, dans une liste défilante s'ils sont nombreux. La liste complète du plan s'ouvre depuis la boîte.
 - « Annuler » est sélectionné à l'ouverture : Entrée abandonne.
