@@ -77,8 +77,7 @@ pub fn format_size(lang: Lang, bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    let [fr, en] = UNITS[unit];
-    decimal(lang, tr!(lang, "{value:.1} {fr}", "{value:.1} {en}"))
+    decimal(lang, format!("{value:.1} {}", lang.pick(UNITS[unit])))
 }
 
 fn decimal(lang: Lang, number: String) -> String {
@@ -377,12 +376,7 @@ pub fn screen_size(lang: Lang, bytes: u64) -> String {
     }
     // 9,95 s'arrondirait en « 10,0 ».
     let decimals = usize::from(unit > 0 && value < 9.95);
-    let [fr, en] = UNITS[unit];
-    let text = tr!(
-        lang,
-        "{value:.decimals$}\u{a0}{fr}",
-        "{value:.decimals$}\u{a0}{en}"
-    );
+    let text = format!("{value:.decimals$}\u{a0}{}", lang.pick(UNITS[unit]));
     decimal(lang, text)
 }
 

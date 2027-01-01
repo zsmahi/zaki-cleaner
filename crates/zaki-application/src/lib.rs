@@ -23,6 +23,8 @@ pub use command::{
 };
 pub use execute::{ExecutionReport, ItemResult, ReconcileError};
 pub use lang::Lang;
+#[doc(hidden)]
+pub use lang::same_values;
 pub use plan::{PrepareError, Prepared, prepare};
 pub use ports::{
     CacheFolder, EntryKind, Environment, Execution, FileSystem, FoundEntry, Inspected, Journal,
