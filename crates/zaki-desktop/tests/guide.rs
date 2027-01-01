@@ -11,6 +11,7 @@ fn guide_names_real_buttons() {
         .split("« ")
         .skip(1)
         .map(|rest| rest.split(" »").next().unwrap())
+        .filter(|name| *name != "Démarrage rapide") // un réglage d'Edge
         .collect();
     assert!(named.len() >= 6, "{named:?}");
     for name in named {

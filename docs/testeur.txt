@@ -9,14 +9,16 @@ AVANT DE COMMENCER
       Get-FileHash .\zaki-cleaner-0.4.2-preversion.zip
   Si elle diffère, n'ouvrez rien et prévenez-moi.
 - Extrayez tout dans C:\Zaki.
-- Windows peut dire que l'éditeur est inconnu : le programme n'est pas signé. Ne
-  continuez que si l'empreinte est la bonne. Si Windows ou votre antivirus le
-  bloque, arrêtez-vous là. Ne désactivez aucune protection.
+- Windows peut dire que l'éditeur est inconnu : le programme n'est pas signé.
+  Ne continuez que si l'empreinte est la bonne. Si Windows ou votre antivirus
+  le bloque, arrêtez-vous là. Ne désactivez aucune protection.
 
 PREMIER ESSAI : UN SEUL NAVIGATEUR
 Chrome, Edge, Brave, Opera ou Vivaldi. Si possible, pas votre navigateur
 principal.
-1. Fermez-le complètement, puis ouvrez zaki-desktop.exe.
+1. Edge seulement : cherchez « Démarrage rapide » dans ses paramètres et
+   désactivez-le, sinon Edge reste ouvert sans fenêtre.
+   Fermez le navigateur complètement, puis ouvrez zaki-desktop.exe.
 2. « Analyser ». Cela ne déplace rien.
 3. Décochez tout, sauf ce navigateur. « Continuer », puis « Mettre de côté ».
 4. SANS ROUVRIR LE NAVIGATEUR : « Mis de côté », puis « Remettre en place ».
@@ -45,7 +47,8 @@ N'envoyez ni capture d'écran, ni texte copié d'un terminal, ni fichier du
 dossier ZakiCleaner : ils peuvent contenir votre nom de compte et vos chemins.
 
 ARRÊTER L'ESSAI
-Dans « Mis de côté », remettez en place ou supprimez ce qui reste. Quand la
-page est vide, supprimez C:\Zaki. Il reste un historique et des réglages dans
-%LOCALAPPDATA% : les dossiers ZakiCleaner et io.github.zsmahi.zaki-cleaner.
-Supprimez-les aussi, mais seulement si la page « Mis de côté » était vide.
+Fermez le navigateur. Dans « Mis de côté », remettez en place ou supprimez ce
+qui reste. Quand la page est vide, fermez Zaki et supprimez C:\Zaki.
+Il reste un historique et des réglages dans %LOCALAPPDATA% : les dossiers
+ZakiCleaner et io.github.zsmahi.zaki-cleaner. Supprimez-les aussi, mais
+seulement si la page était vide. Edge : réactivez « Démarrage rapide ».

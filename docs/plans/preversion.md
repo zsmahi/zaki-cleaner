@@ -139,7 +139,7 @@ La CI ne peut pas le prouver : le runner a déjà la DLL. Lire les imports (tâc
 - [x] Facultatif, puis fermer : suivre le guide avec l'Edge du bac à sable. Aucune donnée personnelle ne s'y trouve. Fait le 1er janvier 2027 par un script, avec le ZIP `32DB65D8…01C69BD`, Edge 159.0.4402.78 et un petit site local :
   - Premier essai : 29 fichiers (9,5 Mo) mis de côté, tous dans `Cache` et `Code Cache`, puis remis en place. Les 297 fichiers du profil ont alors la même empreinte qu'avant. Edge rouvert : site toujours connecté, favori et historique présents, cache réutilisé.
   - Deuxième essai : Edge rouvert refait son cache, site toujours connecté, favori présent. La remise en place est refusée avec le bon message, et les 29 fichiers restent de côté.
-  - **Obstacle :** fenêtre fermée, Edge reste ouvert en fond (`--no-startup-window`), et Zaki refuse alors son cache. C'est voulu, mais ni le guide ni le message ne disent comment le quitter. Le script a arrêté ces programmes de force. Réglage d'Edge coupé par une stratégie (`StartupBoostEnabled` à 0), plus rien ne reste en fond. Dans les textes français d'Edge, il s'appelle « Démarrage rapide » ; le chemin dans ses paramètres n'a pas été suivi à l'écran.
+  - **Obstacle :** fenêtre fermée, Edge reste ouvert en fond (`--no-startup-window`), et Zaki refuse alors son cache. C'est voulu, mais ni le guide ni le message ne disent comment le quitter. Le script a arrêté ces programmes de force. Réglage d'Edge coupé par une stratégie (`StartupBoostEnabled` à 0), plus rien ne reste en fond. Dans les textes français d'Edge, il s'appelle « Démarrage rapide ». **Guide corrigé le même jour**, à la demande de l'utilisateur : il dit de couper ce réglage. Vérifié à l'écran dans un bac à sable neuf : la recherche des paramètres d'Edge le trouve ; activé, 5 programmes restent après la fermeture ; coupé, aucun, même après avoir rouvert Edge. Le ZIP `32DB65D8…01C69BD` ne sera donc pas transmis : un nouveau le remplace, avec un nouvel essai.
   - **Petit défaut, sans danger :** une fois, « Analyser » pressé par le script dès l'ouverture est revenu à l'accueil sans analyse. Cause probable, lue dans `app.js` : l'accueil du démarrage arrive après le clic et annule l'analyse. Pas revu en cinq autres lancements. À corriger dans une prochaine version.
   - Pas essayé : les onglets, « Supprimer définitivement », quelques jours d'usage.
 
@@ -178,7 +178,7 @@ Trois fuites hors de Zaki : l'invite `PS C:\Users\<nom>>` d'un terminal copié, 
 Le texte est dans [`docs/testeur.txt`](../testeur.txt).
 
 - [x] Suivre le guide dans la démonstration (fichiers d'exemple) : chaque bouton cité existe sous ce nom. Fait le 1er janvier 2027 avec Edge seul coché, étapes 2 à 4 : 50 fichiers mis de côté, puis 50 remis en place, et l'entrée quitte la page « Mis de côté ». « Supprimer définitivement… » vu, jamais pressé.
-- [x] Imprimé, il tient sur une page : 52 lignes une fois la plus longue coupée, pour 54 sur une page A4 du Bloc-notes (Consolas 11, marges de 20 et 25 mm). Calculé, pas imprimé.
+- [x] Imprimé, il tient sur une page : 54 lignes, aucune coupée, pour 54, donc sans marge sur une page A4 du Bloc-notes (Consolas 11, marges de 20 et 25 mm). Calculé, pas imprimé.
 
 ### Tâche 8. README et documents
 
