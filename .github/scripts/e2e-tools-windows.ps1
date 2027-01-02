@@ -114,10 +114,13 @@ function Install-Pip([bool] $Online) {
 $models = Join-Path $work 'modeles'
 & python -m venv $models | Out-Host
 $modelsPython = Join-Path $models 'Scripts\python.exe'
+# Sans le cache de pip, que l'essai de pip attend vide ; la variable vaut aussi pour ses sous-processus.
+$env:PIP_NO_CACHE_DIR = '1'
 foreach ($packages in @('huggingface_hub==2.9.0', 'tqdm'), @('--no-deps', 'openai-whisper==20250625')) {
     $code = Invoke-Tool $modelsPython (@('-m', 'pip', 'install', '--disable-pip-version-check') + $packages) $true
     if ($code -ne 0) { throw "bibliothèque de modèles impossible à installer : $packages" }
 }
+Remove-Item env:PIP_NO_CACHE_DIR
 function Get-Model([string] $Kind, [bool] $Online) {
     $env:HF_HUB_OFFLINE = if ($Online) { '0' } else { '1' }
     (Invoke-Tool $modelsPython @((Join-Path $PSScriptRoot 'models.py'), $Kind) $Online) -eq 0
