@@ -8,6 +8,7 @@ mod desk;
 mod files;
 mod page;
 mod past;
+mod problem;
 mod report;
 mod session;
 pub mod words;
@@ -87,6 +88,7 @@ pub fn build<R: Runtime>(
             session::abandon,
             session::set_aside,
             session::moved,
+            session::problem,
             session::restore,
             session::prepare_deletion,
             session::delete

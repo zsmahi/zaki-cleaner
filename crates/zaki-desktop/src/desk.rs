@@ -22,9 +22,10 @@ use zaki_infra::{FsQuarantine, disk_space};
 use crate::aside::{Alert, Aside, alerts};
 use crate::deletion::Deletion;
 use crate::files::{DETAILS, screen_files, size_text};
-use crate::past;
+use crate::problem::{Act, Code, Line, Why};
 use crate::report::{self, Noted, Report, Verb};
 use crate::words::{Words, words};
+use crate::{past, problem};
 
 /// Appelé avec le nom de la règle et le nombre de fichiers vus ; `Break` arrête.
 pub type Watch<'a> = &'a mut dyn FnMut(&str, usize) -> ControlFlow<()>;
@@ -74,6 +75,8 @@ pub struct Exam {
     pub tallies: BTreeMap<String, Tally>,
     /// Ce qui est déjà de côté.
     pub aside: Aside,
+    /// Pour le rapport de problème.
+    pub facts: Vec<Line>,
     /// Le plan montré par l'écran de confirmation. Oublié avec l'examen.
     pub frozen: Option<Frozen>,
 }
@@ -89,6 +92,11 @@ pub struct Frozen {
 pub struct Refusal {
     pub message: String,
     pub details: Vec<String>,
+    /// Pour le rapport de problème : la raison, et ce qu'il y a à en dire.
+    pub why: Why,
+    /// Ce qui est de côté n'a pas pu être lu.
+    pub unread: bool,
+    pub facts: Vec<Line>,
 }
 
 /// Le vrai moteur, sur un environnement et un parcours donnés.
@@ -107,6 +115,7 @@ where
             Err(_) => {
                 return Some(Err(Refusal::because(
                     lang,
+                    Code::InvalidRule,
                     tr!(
                         lang,
                         "Une règle intégrée est invalide.",
@@ -128,7 +137,7 @@ where
     fn aside(&self, lang: Lang) -> Result<Aside, Refusal> {
         let env = &self.0;
         let Some(dir) = self.existing_quarantine(lang)? else {
-            return Ok(Aside::default());
+            return Ok(Aside::empty());
         };
         let listing =
             list(env, &FsQuarantine).map_err(|error| Refusal::unavailable(lang, &error))?;
@@ -172,6 +181,7 @@ where
         let rules = rules_for(env.platform()).map_err(|_| {
             Refusal::because(
                 lang,
+                Code::InvalidRule,
                 tr!(
                     lang,
                     "Une règle intégrée est invalide.",
@@ -201,10 +211,12 @@ where
                 path: finding.path.clone(),
                 size: Some(finding.identity.size),
                 note,
+                why: result.into(),
                 problem: !aside,
             }));
         }
         let verb = Verb {
+            act: Act::SetAside,
             one: lang.pick(["mis de côté", "set aside"]),
             many: lang.pick(["mis de côté", "set aside"]),
             incomplete: lang.pick(["Mise de côté incomplète", "Not everything was set aside"]),
@@ -242,10 +254,12 @@ where
                 path: item.origin.clone(),
                 size: None,
                 note,
+                why: (&item.result).into(),
                 problem: !back,
             }));
         }
         let verb = Verb {
+            act: Act::PutBack,
             one: lang.pick(["remis en place", "put back"]),
             many: lang.pick(["remis en place", "put back"]),
             incomplete: lang.pick(["Remise en place incomplète", "Not everything was put back"]),
@@ -331,6 +345,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
         if report.has_refused_root() {
             let mut refusal = Refusal::because(
                 lang,
+                Code::WrongFolder,
                 tr!(
                     lang,
                     "Un dossier à analyser n'est pas celui attendu.",
@@ -338,6 +353,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
                 ),
             );
             refusal.details = details(lang, &report.issues);
+            refusal.facts = unchecked(&report.issues);
             return Err(refusal);
         }
         let volume = quarantine_volume(env, &FsQuarantine)
@@ -345,6 +361,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
         let prepared = prepare(report, volume).map_err(|_| {
             Refusal::because(
                 lang,
+                Code::WrongFolder,
                 tr!(
                     lang,
                     "Un dossier à analyser n'est pas celui attendu.",
@@ -359,6 +376,7 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
             Err(_) => {
                 return Err(Refusal::because(
                     lang,
+                    Code::UnsafePlan,
                     tr!(
                         lang,
                         "Un fichier trouvé ne peut pas être mis de côté sans risque.",
@@ -401,16 +419,61 @@ impl<E: Environment + Send + Sync, F: FileSystem + Send + Sync> Desk<E, F> {
             },
             "issues": issues(lang, &report.issues),
         });
+        let facts = facts(rules, report, &tallies, prepared.other_volume.len());
+        // En dernier : un refus après elle perdrait les problèmes qu'elle a vus.
+        let aside = match self.aside(lang) {
+            Ok(aside) => aside,
+            Err(mut refusal) => {
+                refusal.facts = facts;
+                return Err(refusal);
+            }
+        };
         Ok(Exam {
             at,
             view,
             planned,
+            facts,
             tallies,
-            // En dernier : un refus après elle perdrait les problèmes qu'elle a vus.
-            aside: self.aside(lang)?,
+            aside,
             frozen: None,
         })
     }
+}
+
+/// L'analyse, pour le rapport de problème. Comme à l'écran, un outil absent ne se dit pas.
+fn facts(
+    rules: &[Rule],
+    report: &ScanReport,
+    tallies: &BTreeMap<String, Tally>,
+    other_disk: usize,
+) -> Vec<Line> {
+    let mut facts = Vec::new();
+    for rule in rules {
+        facts.extend(tallies.get(&rule.id.0).map(|tally| Line::Found {
+            tool: (&rule.id).into(),
+            count: tally.count,
+            bytes: tally.space,
+            at_least: tally.at_least,
+        }));
+        let skipped = report.skipped.iter().filter(|one| one.rule_id == rule.id);
+        let left: BTreeSet<Why> = skipped
+            .filter(|one| one.reason != SkipReason::Absent)
+            .map(|one| (&one.reason).into())
+            .collect();
+        facts.extend(
+            left.into_iter()
+                .map(|why| Line::Left((&rule.id).into(), why)),
+        );
+    }
+    if other_disk > 0 {
+        facts.push(Line::OtherDisk(other_disk));
+    }
+    facts.extend(unchecked(&report.issues));
+    facts
+}
+
+fn unchecked(issues: &[ScanIssue]) -> Vec<Line> {
+    problem::unchecked(issues.iter().map(|issue| &issue.kind))
 }
 
 fn tallied(findings: &[Finding]) -> BTreeMap<String, Tally> {
@@ -440,7 +503,7 @@ impl Refusal {
         json!({ "state": "refused", "message": self.message, "details": self.details })
     }
 
-    pub fn because(lang: Lang, message: String) -> Self {
+    pub fn because(lang: Lang, why: impl Into<Why>, message: String) -> Self {
         Self {
             message: tr!(
                 lang,
@@ -448,6 +511,9 @@ impl Refusal {
                 "{message} No file was touched."
             ),
             details: Vec::new(),
+            why: why.into(),
+            unread: false,
+            facts: Vec::new(),
         }
     }
 
@@ -455,12 +521,14 @@ impl Refusal {
         if *error == QuarantineUnavailable::Locked {
             let mut refusal = Self::because(
                 lang,
+                Code::InUse,
                 tr!(
                     lang,
                     "Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté.",
                     "Another window or a zaki command is using the files set aside."
                 ),
             );
+            refusal.unread = true;
             refusal.details.push(tr!(
                 lang,
                 "Fermez l'autre fenêtre ou attendez la fin de la commande, puis réessayez.",
@@ -470,12 +538,14 @@ impl Refusal {
         }
         let mut refusal = Self::because(
             lang,
+            error,
             tr!(
                 lang,
                 "Le dossier des fichiers mis de côté ne peut pas être utilisé.",
                 "The folder of the files set aside cannot be used."
             ),
         );
+        refusal.unread = true;
         refusal.details.push(unavailable(lang, error));
         refusal
     }
@@ -485,6 +555,7 @@ impl Refusal {
             ExecutionRefused::Unavailable(error) => Self::unavailable(lang, error),
             ExecutionRefused::Unreadable(_) => Self::because(
                 lang,
+                refused,
                 tr!(
                     lang,
                     "La liste de cette mise de côté est illisible.",
@@ -493,6 +564,7 @@ impl Refusal {
             ),
             ExecutionRefused::NotReconciled => Self::because(
                 lang,
+                refused,
                 tr!(
                     lang,
                     "Le journal de cette mise de côté n'a pas pu être remis en ordre : elle est laissée telle quelle.",
@@ -502,6 +574,7 @@ impl Refusal {
             // L'interface remet toujours une mise de côté entière.
             ExecutionRefused::PartialCache(_) => Self::because(
                 lang,
+                refused,
                 tr!(
                     lang,
                     "Un cache de navigateur ne peut être remis en place qu'en entier.",
@@ -513,6 +586,7 @@ impl Refusal {
             | ExecutionRefused::UnknownRule(_)
             | ExecutionRefused::ReversedRange(..) => Self::because(
                 lang,
+                refused,
                 tr!(
                     lang,
                     "Ces fichiers ne sont plus parmi ceux mis de côté.",

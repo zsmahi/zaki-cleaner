@@ -828,6 +828,10 @@ fn a_panic_is_answered() {
     let answer = answered.recv_timeout(std::time::Duration::from_secs(20));
     assert!(matches!(answer, Ok(Err(_))), "{answer:?}");
     assert!(free(&env));
+    let told = bench.call("problem", json!({})).unwrap();
+    let told = told.as_str().unwrap();
+    assert!(told.contains("mise de côté, pas terminée"), "{told}");
+    assert!(told.ends_with("Pannes internes de Zaki : 1"), "{told}");
     frozen(&bench, &["temp.user"]);
 }
 

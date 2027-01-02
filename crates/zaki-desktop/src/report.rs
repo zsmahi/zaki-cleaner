@@ -12,6 +12,7 @@ use zaki_domain::{Detail, ElementStatus, Failure, IgnoreReason, RuleId};
 
 use crate::aside::Alert;
 use crate::files::{DETAILS, Shown, screen_files};
+use crate::problem::{self, Act, End, Line, Why};
 use crate::words::words;
 
 /// Une phrase, pour un fichier et pour plusieurs.
@@ -46,6 +47,8 @@ pub struct Noted {
     pub path: PathBuf,
     pub size: Option<u64>,
     pub note: Note,
+    /// Pour le rapport de problème.
+    pub why: Why,
     /// Il n'est pas là où on l'attendait. Sinon, simple information.
     pub problem: bool,
 }
@@ -66,6 +69,7 @@ impl Noted {
 
 /// Les mots d'une opération : « supprimé », « supprimés », « Suppression incomplète ».
 pub struct Verb {
+    pub act: Act,
     pub one: &'static str,
     pub many: &'static str,
     pub incomplete: &'static str,
@@ -78,6 +82,8 @@ pub struct Report {
     pub others: Vec<Noted>,
     /// Les problèmes qui touchent des fichiers déjà mis de côté.
     pub alerts: Vec<Alert>,
+    /// Pour le rapport de problème.
+    pub facts: Vec<Line>,
 }
 
 impl Report {
@@ -112,15 +118,26 @@ impl Report {
             "reasons": reasons(lang, &others),
             "others": others.len(),
         });
+        let end = if problem {
+            End::Incomplete
+        } else {
+            End::Complete
+        };
+        let mut facts = vec![Line::Operation(verb.act, end), Line::Done(done)];
+        facts.extend(problem::items(&others));
+        facts.extend(stopped.map(|reason| Line::Halted(reason.into())));
         Self {
             view,
             others,
             alerts,
+            facts,
         }
     }
 
     /// Dit que l'historique ne montrera pas l'opération. Ne change rien d'autre au rapport.
     pub fn unrecorded(mut self, lang: Lang, reason: Option<&Detail>) -> Self {
+        self.facts
+            .extend(reason.map(|reason| Line::Unrecorded(reason.into())));
         self.view["unrecorded"] = json!(reason.map(|reason| unrecorded(lang, reason)));
         self
     }
@@ -631,6 +648,7 @@ mod tests {
     #[test]
     fn a_stop_is_never_a_success() {
         let verb = Verb {
+            act: Act::SetAside,
             one: "mis de côté",
             many: "mis de côté",
             incomplete: "Mise de côté incomplète",

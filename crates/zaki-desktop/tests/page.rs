@@ -46,6 +46,8 @@ fn our_commands_need_a_permission() {
     for cmd in [
         "texts",
         "home",
+        "history",
+        "problem",
         "analyse",
         "progress",
         "stop",

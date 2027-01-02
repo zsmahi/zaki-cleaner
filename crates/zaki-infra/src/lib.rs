@@ -31,7 +31,7 @@ pub use env::SystemEnvironment;
 pub use fs::StdFileSystem;
 pub use language::system_language;
 pub use quarantine::{FsQuarantine, LockedFsQuarantine};
-pub use sys::{DiskSpace, disk_space, show_error};
+pub use sys::{DiskSpace, disk_space, show_error, system_build};
 
 // Pièces de `FsQuarantine`, publiques pour les tests d'intégration seulement : la
 // CLI passe par `FsQuarantine` et les cas d'usage, qui tiennent le verrou et la

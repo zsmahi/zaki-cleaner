@@ -140,6 +140,10 @@ Une carte sans case ni couleur de catégorie : date en gras, taille à droite, n
 
 Un écran à part, avec « Retour », ouvert par un lien en bas de « Mis de côté ». En haut, l'espace libéré noté en tout, en gras, et ce que ce chiffre mesure en texte secondaire ; rien si rien n'a été supprimé. Une mise de côté illisible y est dite « pas comptée ». Puis une carte par mise de côté, sans bouton : date et nombre de fichiers en gras, et une ligne par opération.
 
+### Rapport de problème
+
+Un écran à part, avec « Retour », ouvert par le lien « Signaler un problème… » : sur un refus, sur un rapport incomplet et en bas de « Mis de côté ». D'abord « Ce texte est sans nom ni chemin. » et, en texte secondaire, ce qu'il montre et ce que devient la copie. Puis le texte entier dans un seul cadre, dans la police de l'interface, jamais replié ni coupé. « Copier », bouton principal, est dessous, suivi de « Copié. ». Si la copie échoue, le texte est sélectionné et l'écran demande Ctrl+C.
+
 ### Boîte de confirmation
 
 Réservée à la suppression définitive. 540 px de large.

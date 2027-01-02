@@ -393,7 +393,7 @@ const SAME_WORDS: &str = "
     versions visible volume
     brave chrome cleaner edge microsoft npm npmrc ntstatus nuget opera pip powershell runtime vivaldi
     platforms scripts true vs webview windows zaki
-    clean fr en http json lang open propose restore scan schema skip temp toml
+    clean ctrl fr en http json lang open propose restore scan schema skip temp toml
 ";
 
 fn words(text: &str) -> BTreeSet<String> {

@@ -26,6 +26,7 @@ let deleting = null;
 
 const SCREENS = [
   "home", "working", "refused", "exam", "confirm", "moving", "report", "aside", "history", "files",
+  "problem",
 ];
 
 /** Icônes de Windows (Segoe Fluent Icons), par catégorie. */
@@ -443,6 +444,7 @@ function tell(report, track, space) {
     }),
   );
   text($("report-unrecorded"), report.unrecorded);
+  $("report-problem").hidden = !(report.problem || report.stopped);
   const { others } = report;
   text($("report-see"), others && (others > 1 ? t("report.many", { count: number(others) }) : t("report.one")));
   reach("report", track);
@@ -554,6 +556,29 @@ async function more() {
   if (selected) (left ? next : mine.rest).focus();
 }
 
+/** Le bouton qui a ouvert le rapport de problème. */
+let asker;
+
+/** Le rapport de problème : tout ce qui sera copié est affiché, et rien ne part d'ici (ADR 0012). */
+async function openProblem() {
+  asker = document.activeElement;
+  $("problem-text").textContent = await invoke("problem");
+  $("copied").textContent = "";
+  show("problem");
+}
+
+async function copyProblem() {
+  const shown = $("problem-text");
+  $("copied").textContent = "";
+  try {
+    await navigator.clipboard.writeText(shown.textContent);
+    $("copied").textContent = t("problem.copied");
+  } catch {
+    getSelection().selectAllChildren(shown);
+    $("copied").textContent = t("problem.by_hand");
+  }
+}
+
 const number = (value) => value.toLocaleString(locale());
 
 function file(data) {
@@ -649,6 +674,13 @@ $("back").addEventListener("click", () => {
   show(place[here]);
   // La ligne a pu être redessinée entre-temps.
   if (listed.opener.isConnected) listed.opener.focus();
+});
+
+for (const button of document.querySelectorAll(".tell-problem")) button.addEventListener("click", openProblem);
+$("copy").addEventListener("click", copyProblem);
+$("leave-problem").addEventListener("click", () => {
+  show(place[here]);
+  if (asker.checkVisibility()) asker.focus();
 });
 
 $("to-history").addEventListener("click", openHistory);

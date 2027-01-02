@@ -111,6 +111,27 @@ pub fn show_error(title: &str, text: &str) {
     eprintln!("{title} : {text}");
 }
 
+/// Numéro de version de Windows, « 26100 ». `None` : inconnu, ou autre système.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn system_build() -> Option<u32> {
+    use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+    use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `version` est une structure entière et modifiable, dont la taille est annoncée ;
+    // RtlGetVersion n'écrit que dedans et n'en garde pas l'adresse.
+    let status = unsafe { RtlGetVersion(&mut version) };
+    (status == 0).then_some(version.dwBuildNumber)
+}
+
+#[cfg(not(windows))]
+pub fn system_build() -> Option<u32> {
+    None
+}
+
 /// Identifiant de la langue d'affichage de Windows pour l'utilisateur.
 #[cfg(windows)]
 #[allow(unsafe_code)]

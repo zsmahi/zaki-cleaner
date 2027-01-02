@@ -14,6 +14,7 @@ fn main() {
         "abandon",
         "set_aside",
         "moved",
+        "problem",
         "restore",
         "prepare_deletion",
         "delete",

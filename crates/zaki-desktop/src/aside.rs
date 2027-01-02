@@ -13,6 +13,7 @@ use zaki_application::{
 use zaki_domain::{Detail, ElementStatus, Record, Rule};
 
 use crate::files::{Shown, screen_files, size_text};
+use crate::problem::Line;
 use crate::report::substitute;
 use crate::words::words;
 
@@ -40,9 +41,19 @@ pub struct Aside {
     /// Par mise de côté montrée, ses fichiers.
     pub kept: BTreeMap<String, Vec<Kept>>,
     pub alerts: Vec<Alert>,
+    /// Pour le rapport de problème.
+    pub facts: Vec<Line>,
 }
 
 impl Aside {
+    /// Rien n'a jamais été mis de côté.
+    pub fn empty() -> Self {
+        Self {
+            facts: facts(0, (0, false), 0),
+            ..Self::default()
+        }
+    }
+
     /// `dir` : le dossier de la quarantaine.
     pub fn new(
         lang: Lang,
@@ -66,6 +77,9 @@ impl Aside {
             kept.insert(execution.name.clone(), files);
         }
         let (bytes, at_least) = listing.total_occupied();
+        let executions = listing.executions.iter();
+        let unreadable = executions.filter(|one| one.elements.is_err()).count();
+        let facts = facts(rows.len(), (bytes, at_least), unreadable);
         let view = if rows.is_empty() {
             Value::Null
         } else {
@@ -76,8 +90,22 @@ impl Aside {
                 "rows": rows,
             })
         };
-        Self { view, kept, alerts }
+        Self {
+            view,
+            kept,
+            alerts,
+            facts,
+        }
     }
+}
+
+fn facts(sets: usize, (bytes, at_least): (u64, bool), unreadable: usize) -> Vec<Line> {
+    let aside = Line::Aside {
+        sets,
+        bytes,
+        at_least,
+    };
+    vec![aside, Line::Journals(unreadable)]
 }
 
 /// Les caches de navigateur en partie supprimés, qui ne reviendront jamais.

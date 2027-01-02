@@ -93,6 +93,13 @@ texts! {
     "list.check": "À vérifier", "To check";
     "list.sizes": "Avec la taille de chaque fichier.", "With the size of each file.";
     "list.more": "Afficher la suite", "Show more";
+    "problem.open": "Signaler un problème…", "Report a problem…";
+    "problem.title": "Rapport de problème", "Problem report";
+    "problem.nameless": "Ce texte est sans nom ni chemin.", "This text contains no name and no path.";
+    "problem.note": "Zaki n’envoie rien. Relisez ce texte, puis collez-le vous-même dans votre message. Il montre quels navigateurs et outils Zaki a trouvés. Si l’historique du presse-papiers est synchronisé, Windows peut en envoyer une copie à Microsoft.", "Zaki sends nothing. Read this text, then paste it into your message yourself. It shows which browsers and tools Zaki found. If your clipboard history is synced, Windows may send a copy of it to Microsoft.";
+    "problem.copy": "Copier", "Copy";
+    "problem.copied": "Copié.", "Copied.";
+    "problem.by_hand": "La copie n’a pas marché. Le texte est sélectionné\u{a0}: appuyez sur Ctrl+C.", "Copying did not work. The text is selected: press Ctrl+C.";
     "box.unread": "Ces fichiers n’ont pas pu être lus. Rien n’a été supprimé.", "These files could not be read. Nothing was deleted.";
     "box.title": "Supprimer définitivement {files} ({size} sur le disque)\u{a0}?", "Permanently delete {files} ({size} on disk)?";
     "box.from": "{title}\u{a0}: {names}.", "{title}: {names}.";

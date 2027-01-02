@@ -18,6 +18,7 @@ use crate::aside::{Alert, Aside, Kept};
 use crate::deletion::Deletion;
 use crate::desk::{Engine, Exam, Frozen, Refusal, add};
 use crate::files::{Shown, page, screen_files};
+use crate::problem::{Act, Code, End, Facts, Line};
 use crate::report::{Noted, Report};
 
 /// Une analyse en cours : son arrêt et son avancement.
@@ -79,6 +80,8 @@ pub struct Session {
     /// Restent jusqu'à la fermeture : la réconciliation ne signale un problème qu'une
     /// fois, même si l'analyse qui l'a vu est arrêtée ou refaite.
     alerts: Mutex<Vec<Alert>>,
+    /// Pour le rapport de problème.
+    facts: Mutex<Facts>,
 }
 
 /// Un fil interrompu par une panique ne bloque pas la fenêtre.
@@ -100,6 +103,7 @@ impl Session {
             exam: Mutex::default(),
             kept: Mutex::default(),
             alerts: Mutex::default(),
+            facts: Mutex::default(),
         }
     }
 
@@ -127,6 +131,7 @@ impl Session {
             // Ce que la page montre déjà reste connu : la quarantaine est peut-être tenue
             // par notre propre boîte.
             Err(refusal) => {
+                self.unread(&refusal);
                 view["message"] = refusal.text().into();
                 self.show_alerts(&mut view);
             }
@@ -142,7 +147,10 @@ impl Session {
                 self.warn(alerts);
                 view
             }
-            Err(refusal) => json!({ "message": refusal.text(), "runs": [] }),
+            Err(refusal) => {
+                self.unread(&refusal);
+                json!({ "message": refusal.text(), "runs": [] })
+            }
         };
         self.show_alerts(&mut view);
         view
@@ -152,6 +160,10 @@ impl Session {
     fn show_aside(&self, aside: Aside, view: &mut Value) {
         self.warn(aside.alerts);
         *lock(&self.kept) = aside.kept;
+        {
+            let mut facts = lock(&self.facts);
+            (facts.aside, facts.unread) = (aside.facts, None);
+        }
         view["aside"] = aside.view;
         self.show_alerts(view);
     }
@@ -184,6 +196,7 @@ impl Session {
             *lock(&self.deletion) = None;
         }
         let _working = lock(&self.working);
+        self.scanned(End::Unfinished, Vec::new());
         let mut found = self.engine.analyse(self.lang(), &mut |rule, seen| {
             let mut shown = lock(&run.rule);
             if *shown != rule {
@@ -203,16 +216,55 @@ impl Session {
         // Sous le même verrou que `stop` : un arrêt demandé avant l'écran compte toujours.
         let _current = lock(&self.current);
         match found {
-            Some(_) if run.stopped.load(Ordering::Relaxed) => json!({ "state": "stopped" }),
-            None => json!({ "state": "stopped" }),
-            Some(Err(refusal)) => refusal.view(),
+            Some(_) if run.stopped.load(Ordering::Relaxed) => self.stopped(),
+            None => self.stopped(),
+            Some(Err(mut refusal)) => {
+                let facts = std::mem::take(&mut refusal.facts);
+                self.unread(&refusal);
+                self.scanned(End::Refused(refusal.why), facts);
+                refusal.view()
+            }
             Some(Ok(mut exam)) => {
                 let mut view = exam.view.take();
+                self.scanned(End::Complete, std::mem::take(&mut exam.facts));
                 self.show_aside(std::mem::take(&mut exam.aside), &mut view);
                 *lock(&self.exam) = Some(exam);
                 view
             }
         }
+    }
+
+    fn stopped(&self) -> Value {
+        self.scanned(End::Stopped, Vec::new());
+        json!({ "state": "stopped" })
+    }
+
+    fn scanned(&self, end: End, mut facts: Vec<Line>) {
+        facts.insert(0, Line::Scan(end));
+        lock(&self.facts).scan = facts;
+    }
+
+    /// Ce qui est de côté n'a pas pu être lu : ce que l'on en sait est périmé. Tenu par notre
+    /// propre boîte, ce n'est pas un refus.
+    fn unread(&self, refusal: &Refusal) {
+        if refusal.unread && lock(&self.deletion).is_none() {
+            lock(&self.facts).unread = Some(refusal.why);
+        }
+    }
+
+    /// Un refus, gardé pour le rapport de problème.
+    fn refused(&self, act: Act, mut refusal: Refusal) -> Value {
+        self.unread(&refusal);
+        let mut facts = vec![Line::Operation(act, End::Refused(refusal.why))];
+        facts.append(&mut refusal.facts);
+        lock(&self.facts).operation = facts;
+        refusal.view()
+    }
+
+    /// Le rapport de problème : ce que la fenêtre sait déjà. Ne lit rien, n'attend rien.
+    fn problem(&self) -> String {
+        let alerts = lock(&self.alerts);
+        lock(&self.facts).text(self.lang(), &alerts)
     }
 
     fn stop(&self) {
@@ -289,15 +341,18 @@ impl Session {
             Some((CleaningPlan::new(checked).ok()?, exam.at))
         });
         let (Some((plan, scanned_at)), Some(exam)) = (plan, exam.as_mut()) else {
-            return Refusal::because(
-                lang,
-                tr!(
+            return self.refused(
+                Act::SetAside,
+                Refusal::because(
                     lang,
-                    "Il n'y a rien à mettre de côté dans cette liste.",
-                    "There is nothing to set aside in this list."
+                    Code::NothingToMove,
+                    tr!(
+                        lang,
+                        "Il n'y a rien à mettre de côté dans cette liste.",
+                        "There is nothing to set aside in this list."
+                    ),
                 ),
-            )
-            .view();
+            );
         };
         let mut total = Tally::default();
         for finding in plan.entries() {
@@ -342,7 +397,7 @@ impl Session {
         let mut deletion = match prepared {
             Ok(deletion) => deletion,
             Err(refusal) => {
-                let mut view = refusal.view();
+                let mut view = self.refused(Act::Delete, refusal);
                 self.show_alerts(&mut view);
                 return view;
             }
@@ -350,11 +405,7 @@ impl Session {
         // Sous ce verrou : une fenêtre qui se ferme ne laisse aucune boîte derrière elle.
         let moving = lock(&self.moving);
         if moving.closed {
-            return Refusal::because(
-                lang,
-                tr!(lang, "La fenêtre se ferme.", "The window is closing."),
-            )
-            .view();
+            return self.refused(Act::Delete, closing(lang));
         }
         let id = self.next_id();
         let mut view = deletion.view.take();
@@ -367,6 +418,7 @@ impl Session {
     /// Le bouton de la boîte `id`, et rien d'autre, approuve ce qu'elle montrait.
     fn delete(&self, id: u64) -> Value {
         self.operate(
+            Act::Delete,
             || self.take_deletion(id).ok_or_else(|| outdated(self.lang())),
             |deletion, progress| Ok((deletion.approve)(progress)),
         )
@@ -398,6 +450,7 @@ impl Session {
     fn restore(&self, id: &str) -> Value {
         let mut found = Vec::new();
         let view = self.operate(
+            Act::PutBack,
             || self.known(id),
             |id, progress| self.engine.restore(self.lang(), id, &mut found, progress),
         );
@@ -407,6 +460,7 @@ impl Session {
 
     fn set_aside(&self, id: u64) -> Value {
         self.operate(
+            Act::SetAside,
             || self.take_frozen(id).ok_or_else(|| outdated(self.lang())),
             |frozen, progress| self.engine.clean(self.lang(), frozen, progress),
         )
@@ -416,6 +470,7 @@ impl Session {
     /// L'examen affiché ne vaut plus : il est oublié.
     fn operate<T>(
         &self,
+        act: Act,
         ready: impl FnOnce() -> Result<T, Refusal>,
         work: impl FnOnce(T, Progress) -> Result<Report, Refusal>,
     ) -> Value {
@@ -423,22 +478,21 @@ impl Session {
         let _busy = {
             let mut moving = lock(&self.moving);
             if moving.closed {
-                return Refusal::because(
-                    lang,
-                    tr!(lang, "La fenêtre se ferme.", "The window is closing."),
-                )
-                .view();
+                return self.refused(act, closing(lang));
             }
             if moving.active {
-                return Refusal::because(
-                    lang,
-                    tr!(
+                return self.refused(
+                    act,
+                    Refusal::because(
                         lang,
-                        "Une opération est déjà en cours.",
-                        "An operation is already running."
+                        Code::Busy,
+                        tr!(
+                            lang,
+                            "Une opération est déjà en cours.",
+                            "An operation is already running."
+                        ),
                     ),
-                )
-                .view();
+                );
             }
             *moving = Moving {
                 active: true,
@@ -448,16 +502,18 @@ impl Session {
         };
         let ready = match ready() {
             Ok(ready) => ready,
-            Err(refusal) => return refusal.view(),
+            Err(refusal) => return self.refused(act, refusal),
         };
         self.stop();
         let _working = lock(&self.working);
+        lock(&self.facts).operation = vec![Line::Operation(act, End::Unfinished)];
         let result = work(ready, &mut |step, total| {
             lock(&self.moving).step(step, total);
         });
         match result {
-            Err(refusal) => refusal.view(),
+            Err(refusal) => self.refused(act, refusal),
             Ok(report) => {
+                lock(&self.facts).operation = report.facts;
                 self.warn(report.alerts);
                 *lock(&self.others) = report.others;
                 report.view
@@ -477,9 +533,18 @@ impl Session {
     }
 }
 
+fn closing(lang: Lang) -> Refusal {
+    Refusal::because(
+        lang,
+        Code::Closing,
+        tr!(lang, "La fenêtre se ferme.", "The window is closing."),
+    )
+}
+
 fn outdated(lang: Lang) -> Refusal {
     Refusal::because(
         lang,
+        Code::Outdated,
         tr!(
             lang,
             "Cette liste n'est plus celle qui vous a été montrée.",
@@ -509,27 +574,30 @@ fn of_plan(finding: &Finding) -> Shown<'_> {
 }
 
 /// Une panique ne répondrait rien, et la page attendrait sans fin : elle est dite.
-fn answered(work: impl FnOnce() -> Value) -> Result<Value, &'static str> {
+fn answered(session: &Session, work: impl FnOnce() -> Value) -> Result<Value, &'static str> {
     // Les verrous survivent à une panique (`lock`), et l'opération rend la main (`Busy`).
-    catch_unwind(AssertUnwindSafe(work)).map_err(|_| "interrompu")
+    catch_unwind(AssertUnwindSafe(work)).map_err(|_| {
+        lock(&session.facts).crashes += 1;
+        "interrompu"
+    })
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn home(session: State<'_, Session>) -> Result<Value, &'static str> {
-    answered(|| session.home())
+    answered(&session, || session.home())
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn history(session: State<'_, Session>) -> Result<Value, &'static str> {
-    answered(|| session.history())
+    answered(&session, || session.history())
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn analyse(session: State<'_, Session>) -> Result<Value, &'static str> {
-    answered(|| session.analyse())
+    answered(&session, || session.analyse())
 }
 
 #[tauri::command]
@@ -577,7 +645,7 @@ pub fn files(
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn freeze(session: State<'_, Session>, rules: Vec<String>) -> Result<Value, &'static str> {
-    answered(|| session.freeze(&rules))
+    answered(&session, || session.freeze(&rules))
 }
 
 #[tauri::command]
@@ -589,25 +657,31 @@ pub fn abandon(session: State<'_, Session>, id: u64) {
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn set_aside(session: State<'_, Session>, id: u64) -> Result<Value, &'static str> {
-    answered(|| session.set_aside(id))
+    answered(&session, || session.set_aside(id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn restore(session: State<'_, Session>, id: String) -> Result<Value, &'static str> {
-    answered(|| session.restore(&id))
+    answered(&session, || session.restore(&id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn prepare_deletion(session: State<'_, Session>, id: String) -> Result<Value, &'static str> {
-    answered(|| session.prepare_deletion(&id))
+    answered(&session, || session.prepare_deletion(&id))
 }
 
 /// Hors du fil de la fenêtre.
 #[tauri::command(async)]
 pub fn delete(session: State<'_, Session>, id: u64) -> Result<Value, &'static str> {
-    answered(|| session.delete(id))
+    answered(&session, || session.delete(id))
+}
+
+/// Le texte du rapport de problème.
+#[tauri::command]
+pub fn problem(session: State<'_, Session>) -> String {
+    session.problem()
 }
 
 /// Où en est l'opération.

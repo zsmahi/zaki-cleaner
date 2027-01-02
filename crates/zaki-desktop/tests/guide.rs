@@ -32,5 +32,4 @@ fn guide_is_about_this_version() {
     let version = env!("CARGO_PKG_VERSION");
     assert!(GUIDE.starts_with(&format!("ZAKI CLEANER {version},")));
     assert!(GUIDE.contains(&format!("zaki-cleaner-{version}-preversion.zip")));
-    assert!(GUIDE.contains(&format!("version de Zaki ({version})")));
 }

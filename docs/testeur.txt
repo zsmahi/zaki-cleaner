@@ -1,4 +1,4 @@
-ZAKI CLEANER 0.4.2, PRÉVERSION POUR TESTEURS
+ZAKI CLEANER 0.5.0, PRÉVERSION POUR TESTEURS
 Merci de ne pas la transmettre. Windows 11 seulement.
 
 AVANT DE COMMENCER
@@ -6,7 +6,7 @@ AVANT DE COMMENCER
 - Exportez vos favoris depuis le gestionnaire de favoris du navigateur. Zaki
   n'y touche pas : c'est une précaution.
 - Vérifiez le ZIP dans PowerShell, avec l'empreinte donnée à part :
-      Get-FileHash .\zaki-cleaner-0.4.2-preversion.zip
+      Get-FileHash .\zaki-cleaner-0.5.0-preversion.zip
   Si elle diffère, n'ouvrez rien et prévenez-moi.
 - Extrayez tout dans C:\Zaki.
 - Windows peut dire que l'éditeur est inconnu : le programme n'est pas signé.
@@ -36,13 +36,15 @@ LIMITES
 - Zaki ne se met pas à jour seul.
 
 SIGNALER UN PROBLÈME
-Arrêtez-vous, ne supprimez rien, et écrivez-moi en privé, pas sur GitHub.
-Recopiez À LA MAIN :
-- version de Zaki (0.4.2) et de Windows (par exemple 25H2) ;
-- navigateur et sa version ;
-- l'étape, ce que vous attendiez, ce qui s'est passé ;
-- le message affiché, en remplaçant tout chemin par [chemin] ;
-- nombre de fichiers et taille affichés.
+Arrêtez-vous, ne supprimez rien, et gardez Zaki ouvert : le texte ne dit que
+ce que la fenêtre a vu depuis son ouverture.
+1. « Signaler un problème… », sur l'écran du problème ou en bas de
+   « Mis de côté ».
+2. Relisez le texte : il est sans nom ni chemin. Puis « Copier ».
+3. Collez-le dans un message privé pour moi, pas sur GitHub. Ajoutez la version
+   du navigateur, l'étape, ce que vous attendiez et ce qui s'est passé, sans
+   nom ni chemin.
+Si la fenêtre ne s'ouvre pas, dites-le-moi simplement, avec vos mots.
 N'envoyez ni capture d'écran, ni texte copié d'un terminal, ni fichier du
 dossier ZakiCleaner : ils peuvent contenir votre nom de compte et vos chemins.
 

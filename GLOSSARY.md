@@ -211,6 +211,10 @@ _À éviter_ : âge (réservé aux candidats), ancienneté, expiration
 Phrase qui dit la place occupée par ce qui est de côté depuis 7 jours ou plus. Elle ne désigne, ne coche et ne supprime rien.
 _À éviter_ : notification, alerte, expiration, nettoyage automatique
 
+**Rapport de problème** :
+Texte que la fenêtre prépare pour signaler un problème : ce qu'elle a vu depuis son ouverture, en mots prévus et en nombres, sans nom ni chemin. L'utilisateur le relit, le copie et l'envoie lui-même. Toujours en entier : « rapport » seul est le rapport d'exécution.
+_À éviter_ : rapport (seul), rapport de bug, journal, diagnostic, rapport anonyme
+
 **Rapport d'exécution** :
 Actions réussies, ignorées et échouées d'un plan approuvé ou d'un plan de purge approuvé, avec la taille mise en quarantaine ou l'espace libéré.
 _À éviter_ : journal, log

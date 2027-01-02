@@ -12,6 +12,7 @@ use zaki_domain::{PurgeEntry, PurgePlan};
 use crate::aside::Kept;
 use crate::desk::Refusal;
 use crate::files::{DETAILS, described, screen_files, size_text};
+use crate::problem::{self, Act, Code};
 use crate::report::{self, Noted, Report, Verb};
 use crate::words::words;
 
@@ -38,6 +39,7 @@ impl Deletion {
         let Some(plan) = prepared.plan.take() else {
             let mut refusal = Refusal::because(
                 lang,
+                Code::NothingToDelete,
                 tr!(
                     lang,
                     "Il n'y a rien à supprimer dans cette mise de côté.",
@@ -56,6 +58,8 @@ impl Deletion {
                     )
                 })
                 .collect();
+            let excluded: Vec<Noted> = noted(lang, &prepared.excluded).collect();
+            refusal.facts = problem::items(&excluded);
             return Err(refusal);
         };
         let excluded = noted(lang, &prepared.excluded).count();
@@ -142,6 +146,7 @@ fn noted(lang: Lang, excluded: &[ExcludedItem]) -> impl Iterator<Item = Noted> +
             path: item.origin.clone(),
             size: None,
             note: report::not_deletable(lang, &item.reason, &item.in_quarantine)?,
+            why: (&item.reason).into(),
             problem: true,
         })
     })
@@ -166,11 +171,13 @@ fn reported(lang: Lang, done: &PurgeReport, quarantine: &impl Quarantine) -> Rep
             path: item.origin.clone(),
             size: None,
             note,
+            why: (&item.result, kind).into(),
             problem: !deleted,
         }));
     }
     others.extend(noted(lang, &done.excluded));
     let verb = Verb {
+        act: Act::Delete,
         one: lang.pick(["supprimé", "deleted"]),
         many: lang.pick(["supprimés", "deleted"]),
         incomplete: lang.pick(["Suppression incomplète", "Not everything was deleted"]),

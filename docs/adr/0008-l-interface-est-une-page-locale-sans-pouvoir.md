@@ -10,6 +10,8 @@ L'interface est une application Tauri dont la page, embarquée dans le programme
 
 > **Amendement, 1er janvier 2027 (v0.5) :** la page garde la langue choisie, dans les données que WebView2 a déjà (`localStorage`), et les règles décochées, le temps que la fenêtre reste ouverte (`sessionStorage`). Elle ne contient aucun texte à elle, sauf les noms des deux langues : elle demande à Rust ceux de la langue choisie. Changer de langue recharge la page et abandonne tout plan montré ; Rust le refuse pendant une opération.
 
+> **Amendement, 2 janvier 2027 (v0.5) :** la page peut écrire dans le presse-papiers, sur un clic de « Copier » et seulement le rapport de problème affiché (ADR 0012). C'est le navigateur de la fenêtre qui le fait : aucune permission de Tauri n'est ajoutée. Elle ne lit jamais le presse-papiers.
+
 ## Considered Options
 
 - Framework web et npm : écartés, des centaines de paquets de plus pour sept écrans.

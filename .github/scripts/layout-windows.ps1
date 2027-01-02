@@ -239,6 +239,23 @@ $longHistory = @'
 })()
 '@
 
+# Le rapport de problème, avec une ligne de chaque longueur. « Copier » échoue : le texte est alors
+# sélectionné, et rien n'est mis dans le presse-papiers.
+$longProblem = @'
+(async () => {
+  document.querySelector('#refused .tell-problem').focus();
+  await openProblem();
+  $("problem-text").textContent += L("\n  problème vu, impossible de savoir si le navigateur est ouvert, renommage impossible : 11 394", "\n  problem seen, cannot tell whether the browser is open, cannot rename: 11,394").repeat(12);
+  const real = navigator.clipboard.writeText;
+  navigator.clipboard.writeText = () => Promise.reject(new Error("essai"));
+  await copyProblem();
+  navigator.clipboard.writeText = real;
+  const told = $("copied").textContent === t("problem.by_hand");
+  if (!told || getSelection().toString().trim() !== $("problem-text").textContent) throw new Error("copie impossible : texte pas sélectionné en entier");
+  getSelection().removeAllRanges();
+})()
+'@
+
 # La boîte de suppression la plus chargée, au-dessus de « Mis de côté ». Aucun plan derrière.
 $longBox = @'
 (() => {
@@ -287,7 +304,9 @@ $defects = @'
       range.selectNodeContents(node);
       const box = range.getBoundingClientRect(), parent = node.parentElement.getBoundingClientRect();
       if (!inside(box, limits) || !inside(box, parent)) found.push("texte coupé : " + node.data.trim());
-      if (box.height > 2 * box.width && box.height > 60) found.push("texte en colonne : " + node.data.trim());
+      // Le rapport de problème est un seul texte de plusieurs lignes : haut, mais jamais étroit.
+      const column = node.parentElement.matches("pre") ? box.width < 200 : box.height > 2 * box.width && box.height > 60;
+      if (column) found.push("texte en colonne : " + node.data.trim());
     }
     for (const button of zone.querySelectorAll("button, input")) {
       if (!button.checkVisibility()) continue;
@@ -539,6 +558,28 @@ try {
     if (-not (Read-Page "document.getElementById('aside').checkVisibility() && document.activeElement.id === 'to-history'")) { throw '« Retour » ne ramène pas au lien de l''historique.' }
     if (-not (Read-Page "(async () => { await openHistory(); go('cleaning'); go('aside'); return document.getElementById('aside').checkVisibility(); })()")) { throw 'La navigation ramène à l''historique.' }
 
+    # Le rapport de problème : ouvert et quitté au clavier, copié tel qu'affiché. Le vrai
+    # presse-papiers n'est écrit et lu que sur le runner jetable : ailleurs, c'est celui de
+    # l'utilisateur, et un faux prend sa place.
+    $runner = $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_ENVIRONMENT -eq 'github-hosted'
+    if (-not $runner) { [void] (Read-Page "window.clip = null; navigator.clipboard.writeText = async (text) => { window.clip = text; }; 0") }
+    [void] (Read-Page "document.querySelector('#aside .tell-problem').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('problem').checkVisibility()" 'le rapport de problème'
+    $shown = Read-Page "document.getElementById('problem-text').textContent"
+    if ($shown -notmatch '(?s)^Zaki Cleaner \d.*Dernière analyse : terminée\n  temp\.user : .*Mis de côté : ' -or $shown -match '[\\/]') { throw "Rapport de problème inattendu : $shown" }
+    [void] (Read-Page "document.getElementById('copy').focus()")
+    Send-Enter
+    Wait-Page "document.getElementById('copied').textContent !== ''" 'la réponse de « Copier »'
+    $said = Read-Page "document.getElementById('copied').textContent"
+    if ($said -ne 'Copié.') { throw "« Copier » répond : $said" }
+    $copied = $runner ? (Get-Clipboard -Raw) : (Read-Page 'window.clip')
+    if (($copied -replace "`r`n", "`n").TrimEnd("`n") -cne $shown) { throw "Copié différent de l'affiché : $copied" }
+    Write-Host "Rapport de problème copié tel qu'affiché, presse-papiers $($runner ? 'de Windows' : 'remplacé'), $($shown.Length) caractères :`n$shown"
+    [void] (Read-Page "document.getElementById('leave-problem').focus()")
+    Send-Enter
+    if (-not (Read-Page "document.getElementById('aside').checkVisibility() && document.activeElement.matches('#aside .tell-problem')")) { throw '« Retour » ne ramène pas au lien du rapport de problème.' }
+
     # `close` arrive parfois une demi-seconde après la fermeture. L'abandon ne l'attend pas, et
     # celui d'une boîte précédente n'abandonne pas la suivante.
     Open-Box
@@ -587,7 +628,7 @@ try {
             [void] (Read-Page "document.querySelector('#rows input').click()")
         }
         # Boutons par écran, avec les deux de la navigation et les deux langues.
-        foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'history', 'box', 'working', 'refused') {
+        foreach ($screen in 'exam', 'worst', 'files', 'confirm', 'moving', 'report', 'home', 'aside', 'history', 'box', 'working', 'refused', 'problem') {
             if ($screen -eq 'worst') { [void] (Read-Page $worst) }
             elseif ($screen -eq 'files') { [void] (Read-Page $longList) }
             elseif ($screen -eq 'report') { [void] (Read-Page $longReport) }
@@ -595,6 +636,7 @@ try {
             elseif ($screen -eq 'aside') { [void] (Read-Page $longAside) }
             elseif ($screen -eq 'history') { [void] (Read-Page $longHistory) }
             elseif ($screen -eq 'box') { [void] (Read-Page "document.getElementById('leave-history').click()"); [void] (Read-Page $longBox) }
+            elseif ($screen -eq 'problem') { [void] (Read-Page $longProblem) }
             elseif ($screen -eq 'refused') { [void] (Read-Page "go('cleaning'); refuse(t('refused.scan'), { message: L('Une autre fenêtre ou une commande zaki utilise les fichiers mis de côté. Aucun fichier n\'a été touché.', 'Another window or a zaki command is using the files set aside. No file was touched.'), details: [L('Fermez l\'autre fenêtre ou attendez la fin de la commande, puis réessayez.', 'Close the other window or wait for the command to finish, then try again.')] })") }
             elseif ($screen -eq 'confirm') { [void] (Read-Page "document.getElementById('confirm-title').textContent = t('confirm.title', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-size').textContent = L('1023\u00a0Mo au moins', 'at least 1023\u00a0MB'); document.getElementById('confirm-see').textContent = t('see.many', { files: L('11\u00a0394\u00a0fichiers', '11,394\u00a0files') }); document.getElementById('confirm-moved').textContent = t('confirm.back'); document.getElementById('confirm-browsers').hidden = false; show('confirm')") }
             elseif ($screen -ne 'exam') { [void] (Read-Page "document.getElementById('deletion').close(); go('cleaning'); show('$screen')") }
@@ -619,7 +661,7 @@ try {
                     $where = "$language, $screen, $($size.name), $theme"
                     if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                     if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 6; home = 5; aside = 10; history = 5; box = 13; working = 5; refused = 5 }[$screen]
+                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 7; home = 5; aside = 11; history = 5; box = 14; working = 5; refused = 6; problem = 6 }[$screen]
                     if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                     Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
                 }

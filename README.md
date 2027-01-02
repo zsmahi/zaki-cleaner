@@ -9,7 +9,7 @@ Un outil de nettoyage de PC, libre, qui montre tout ce qu'il va faire avant de l
 - **Aucune version publiée.** Il n'y a ni installateur ni exécutable à télécharger : il faut compiler le code. Les tags `v0.x` marquent des étapes de développement.
 - **Windows seulement.** Les tests tournent aussi sous Linux et macOS, mais ces systèmes ne sont pas encore pris en charge. Leur publication est prévue après la v1.0.
 - **En français et en anglais**, selon la langue de Windows. Elle se change en bas à gauche de la fenêtre, ou avec `zaki --lang fr` et `zaki --lang en`. La documentation est en français.
-- La version actuelle, 0.4.2, a une ligne de commande et une fenêtre. Elle nettoie le cache de cinq navigateurs. Firefox est prévu pour la v0.5.1, seulement si les essais le prouvent sûr.
+- La version actuelle, 0.5.0, a une ligne de commande et une fenêtre. Elle nettoie le cache de cinq navigateurs, rappelle ce qui est de côté depuis 7 jours, montre l'historique et prépare un rapport de problème sans nom ni chemin, que vous copiez vous-même. Firefox est prévu pour la v0.5.1, seulement si les essais le prouvent sûr.
 
 Zaki Cleaner est encore jeune. Gardez une sauvegarde de vos fichiers importants.
 

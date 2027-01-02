@@ -15,6 +15,7 @@
     "allow-abandon",
     "allow-set-aside",
     "allow-moved",
+    "allow-problem",
     "allow-restore",
     "allow-prepare-deletion",
     "allow-delete"
