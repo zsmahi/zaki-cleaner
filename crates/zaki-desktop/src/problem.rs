@@ -114,7 +114,7 @@ codes! {
         FolderOfOther ["dossier d'un autre utilisateur", "another user's folder"];
         NotAFolder ["pas un dossier ordinaire", "not an ordinary folder"];
         NotAFile ["pas un fichier ordinaire", "not an ordinary file"];
-        DanglingLink ["lien pendant", "link to nothing"];
+        DanglingLink ["lien vers rien", "link to nothing"];
         InvalidName ["nom invalide pour un renommage", "invalid name for a rename"];
         RenameRefused ["renommage impossible", "cannot rename"];
         UnexpectedStatus ["NTSTATUS inattendu", "unexpected NTSTATUS"];

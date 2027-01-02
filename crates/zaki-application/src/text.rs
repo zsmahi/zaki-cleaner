@@ -274,7 +274,12 @@ fn worded(
             path(file)
         ),
         Cause::DanglingLink(link) => {
-            tr!(lang, "lien pendant : {}", "link to nothing: {}", path(link))
+            tr!(
+                lang,
+                "lien vers rien : {}",
+                "link to nothing: {}",
+                path(link)
+            )
         }
         Cause::NoAncestor => tr!(lang, "aucun ancêtre existant", "no existing folder above"),
         Cause::NoTempFolder => tr!(
