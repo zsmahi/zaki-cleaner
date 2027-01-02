@@ -48,7 +48,7 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 3. Les liens symboliques et jonctions ne sont jamais suivis, ni pour parcourir, ni pour lire l’identité, la taille ou la date d’une cible.
 4. Les racines et les chemins protégés sont dans le code ; seule exception (v0.4), le nom d’un dossier de profil, lu dans la liste du navigateur puis contrôlé : un dossier direct de l’emplacement fixe, ni lien ni jonction (ADR 0009). Une racine résolue n’est acceptée que si elle figure dans la liste blanche de son OS, par égalité exacte des chemins canonisés, et si la liste noire ne la refuse pas. La liste noire des cibles ignore la casse et normalise les préfixes Windows (`\\?\C:` et `C:`). Contrôle au scan, puis à l’exécution sur la cible réelle.
 5. Caches régénérables : quarantaine puis purge, comme tout le reste (ADR 0006). Les fichiers temporaires ne sont pas des caches régénérables (pièces jointes ouvertes, sauvegardes automatiques) : quarantaine. L’espace n’est libéré qu’à sa purge, et l’interface le dit. En v0.2, la suppression n’est pas exécutable : un plan qui en contient une est refusé en entier ; cela reste vrai en v0.2.1, dont la seule destruction est la purge (voir Purge).
-6. Les règles à risque sont décochées par défaut.
+6. Les règles à risque sont décochées par défaut. En ligne de commande, une règle à risque moyen n’est prise que si elle est nommée (v0.5.1). Un risque élevé n’entre dans aucun plan.
 7. L’interface tourne sans privilèges ; seul un assistant séparé et limité est élevé, à la demande.
 
 **Quarantaine** : aucun contenu n’est perdu. Un original n’est retiré qu’une fois son contenu vérifié en quarantaine, et une restauration n’écrase jamais un fichier existant. Le manque d’espace, les droits insuffisants et les fichiers verrouillés produisent un échec explicite, jamais une suppression définitive de repli. Un fichier sur un autre volume que la quarantaine produit un échec explicite de la v0.2 à la v0.2.2 ; à partir de la v0.7, il est copié, vérifié, puis retiré (voir Stockage).
@@ -59,7 +59,7 @@ Le domaine décide ce qui peut être supprimé sans risque ; l’exécution ne f
 
 **Tailles** : observée au scan, vérifiée avant l’opération, puis libérée après purge. Les deux premières sont des estimations (liens physiques, fichiers creux, clones). Un fichier qui a des liens physiques hors des chemins examinés n’est jamais annoncé comme libérable. Là où le nombre de liens n’est pas lu (Windows en v0.1), l’interface le dit.
 
-**Âge** : compté depuis la plus récente des dates de modification et de création (`ctime` sous Unix), pour qu’un fichier tout juste extrait d’une archive ne paraisse pas ancien. Un cache de navigateur (v0.4) est pris sans condition d’âge (ADR 0010).
+**Âge** : compté depuis la plus récente des dates de modification et de création (`ctime` sous Unix), pour qu’un fichier tout juste extrait d’une archive ne paraisse pas ancien. Un cache de navigateur (v0.4) est pris sans condition d’âge (ADR 0010). Un paquet NuGet ou uv (v0.5.1) est un tout : son âge est celui de son fichier le plus récent (ADR 0013).
 
 **Déterminisme** : à règles et état identiques, mêmes décisions, dans un ordre stable. Les erreurs d’évaluation sont signalées, jamais ignorées : une date dans le futur ou une cible protégée sous une racine acceptée produisent un problème, pas un silence. La version du schéma est indépendante de celle de l’application.
 
@@ -73,10 +73,10 @@ La v0.2 met en quarantaine et restaure, sur le volume de la quarantaine seulemen
 
 ### Plan et approbation
 
-- Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire. `zaki clean <règle>…` (v0.2.2) n’applique que les règles nommées ; sans nom, toutes celles du système. Un seul nom inconnu refuse tout, avant le scan.
+- Pas de fichier de plan. `zaki clean` scanne, affiche, demande la confirmation et exécute dans le même processus : le plan approuvé n’existe qu’en mémoire. `zaki clean <règle>…` (v0.2.2) n’applique que les règles nommées ; sans nom, toutes celles du système à risque faible, et les autres sont nommées comme laissées (v0.5.1). Un seul nom inconnu refuse tout, avant le scan.
 - Avant la confirmation, jusqu’à 50 fichiers, chaque fichier du plan est affiché (chemin, taille, règle). Au-delà (v0.2.2), un résumé par règle (nombre, taille, place sur le disque) est affiché, et la réponse `liste` montre chaque fichier, page par page, puis repose la question ; rien n’approuve depuis ces pages. La liste vient du plan en mémoire : elle est exactement ce qui sera exécuté. Même règle pour `zaki purge`, où chaque fichier « MODIFIÉ » est toujours listé avec son chemin, sans le demander.
 - En ligne de commande, seule la réponse `oui`, ou `yes` en anglais (v0.5), approuve, quelle que soit la casse (v0.4.1, ADR 0001), sans espace ni autre caractère ; dans l'interface, un bouton (voir Interface). `liste` et `liste <règle>` (v0.2.2) montrent sans approuver. Chaque page attend une réponse ; aucun mot n'y approuve rien. Toute autre réponse, une ligne vide ou la fin de l’entrée abandonne sans rien toucher (code 4). Sauf pour « non », une ligne vide ou la fin de l'entrée, le refus rappelle le mot attendu (v0.4.1). Aucune option ne saute la confirmation.
-- Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque autre que faible (v0.2) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
+- Le plan est construit à partir des constats sélectionnés explicitement ; il est refusé en entier, avec toutes les raisons, s’il est vide, s’il contient une suppression, un risque élevé (autre que faible jusqu’à la v0.5) ou deux fois le même chemin. Exclure des constats est un choix explicite de l’utilisateur, jamais un filtrage silencieux.
 - Une règle peut nommer les programmes qui utilisent son cache (v0.2.2) : ceux qui tournent sont annoncés avant la question, avec leur nombre, sans refuser. Zaki lit le nom des processus, n'en ouvre et n'en arrête aucun ; une liste illisible est dite. Un navigateur ouvert (v0.4) est écarté, pas seulement annoncé (voir Navigateurs). S'il s'ouvre après l'analyse, la question dit que son cache sera laissé ; elle dit aussi, pour tout cache de navigateur, qu'il ne revient en général qu'avant de rouvrir le navigateur.
 - Compte rendu (v0.2.2) : au-delà de 50 éléments, réussites et ignorés sont comptés par règle ; chaque échec, introuvable ou substitut est listé en entier. Exception (v0.4) : les fichiers introuvables depuis un arrêt brutal sont comptés pour une règle qui en a plus de 50, car un cache de navigateur est noté d'avance (ADR 0010) ; `zaki quarantine <exécution>` les liste. L'interface en fait une seule alerte par mise de côté dès deux. Une ligne d'avancement toutes les 5 secondes, « Préparation… » tant que la liste d'un cache s'écrit au journal ; si elle ne peut pas être écrite, l'exécution continue.
 - Un scan qui a une racine refusée ne produit aucun plan. Un cache absent, déplacé par une variable d’environnement, ou atteint par un lien (v0.2.2) n’est pas une racine refusée : sa seule règle est écartée et signalée, et la liste blanche ne s’élargit pas.
@@ -222,7 +222,7 @@ Ces commandes retirent le lien seul, jamais sa cible, et échouent sur un dossie
 
 ## Navigateurs (v0.4)
 
-La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.5.1, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
+La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : Chrome, Edge, Brave, Opera et Vivaldi. Firefox est prévu en v0.5.2, s'il est prouvé. Mots de passe, cookies, favoris, historique, sessions et données de site ne sont jamais touchés.
 
 ### Ce qui est pris
 
@@ -286,7 +286,7 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 
 ### Hors périmètre
 
-- **Firefox** : v0.5.1, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
+- **Firefox** : v0.5.2, livré seulement si les preuves réussissent ; deux envois de preuves au plus, puis il est reporté et les acquis restent notés (plan v0.4.1). Son redémarrage n'est pas encore prouvé, et un cache sans index y est normal : les conditions sur l'index, écrites ici pour la famille Chrome, ne lui conviennent pas. Pas de `rusqlite` : seul `profiles.ini` sera lu, et un profil qui n'y est pas sera signalé et laissé.
 - **Safari** : livré avec macOS, en v1.2. Il faudra d'abord savoir, sur un vrai Mac, s'il demande l'accès complet au disque.
 - **Internet Explorer** : écarté. Son cache, `INetCache`, est partagé par tous les programmes qui utilisent WinINet, et Outlook peut y garder des pièces jointes ouvertes. `INetCache` est un sous-arbre protégé, à son emplacement habituel seulement (`<Local>\Microsoft\Windows\INetCache`) : s'il a été déplacé, son nouvel emplacement n'est pas protégé.
 - Versions Beta, Dev et Canary ; Firefox du Microsoft Store, qui range ses profils ailleurs.
@@ -296,6 +296,39 @@ La v0.4 nettoie le cache de cinq navigateurs sous Windows, en version stable : C
 - Essai de bout en bout avec les cinq vrais navigateurs, sur le runner Windows jetable de la CI et des profils créés pour lui : emplacements, listes de profils, navigateur ouvert, arrêt au milieu, remise en place acceptée puis refusée. Un cookie, un favori et l'historique créés avant sont toujours là après, et rien n'a changé hors des dossiers de cache.
 - Un navigateur dont l'essai échoue ou n'est pas possible n'est pas livré en v0.4.
 - 50 000 fichiers fabriqués : **environ 5 minutes par commande, sur secteur et PC au repos**. Critère accepté comme tenu le 25 décembre 2026, avant d'écrire les règles : mise de côté 4 min 0 s, remise en place 3 min 54 s, suppression 2 min 2 s. Limites : la marge est mince (environ 5 min 5 s et 4 min 55 s par calcul, quand le PC est plus lent), et **la batterie n'est pas couverte** : 11 à 16 minutes mesurées avant les deux leviers, rien depuis (plan v0.4, arrêt 1).
+
+## Paquets et modèles (v0.5.1)
+
+Trois sortes de caches que les outils retéléchargent, sous Windows : modèles d'IA, paquets NuGet, cache d'uv. Étape A livrée d'abord ; les deux autres suivent le plan v0.5.1.
+
+### Ce qui est pris
+
+| Règle | Emplacement fixe | Seulement | Déplacé par |
+| --- | --- | --- | --- |
+| `huggingface.models` | `<Profil>\.cache\huggingface\hub` | `models--<nom>\blobs\<empreinte>` et `blobs\<xx>\<empreinte>` | `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`, `USERPROFILE` |
+| `whisper.models` | `<Profil>\.cache\whisper` | fichiers `.pt` directs | `XDG_CACHE_HOME`, `USERPROFILE` |
+| NuGet (étape B) | `<Profil>\.nuget\packages` | paquets venus de `api.nuget.org` | `NUGET_PACKAGES` |
+| uv (étape C) | `<Local>\uv\cache` et `<Profil>\scoop\persist\uv\cache` | `wheels-v7`, puis `archive-v0` | `UV_CACHE_DIR` |
+
+- L'emplacement est dans le code. Le filtre « Seulement » porte sur la forme du chemin à l'intérieur et ne peut que retirer des fichiers : le nom d'un modèle n'est ni choisi, ni conservé. Un fichier laissé par le filtre n'est pas signalé.
+- Un autre emplacement écarte la règle, comme pour npm. Une variable n'ajoute jamais de dossier.
+
+### Modèles
+
+- Risque moyen : décochés par défaut, à nommer dans `zaki clean`. Plusieurs Go à retélécharger, et un modèle peut avoir été retiré du site.
+- Chaque fichier est indépendant : 7 jours d'âge, mise de côté et remise fichier par fichier, comme npm.
+- Hugging Face, sans liens symboliques : ses fichiers sont dans `snapshots`, qui n'est pas pris. Le gain est alors nul.
+- Python ouvert : avertissement, sans refus.
+
+### Paquets (étapes B et C)
+
+- Un paquet est un tout et ses repères partent en premier (ADR 0013) : NuGet et uv croient installé un paquet dont le repère est là.
+- Outil ouvert : règle écartée, comme un navigateur.
+
+### Hors périmètre
+
+- **Puppeteer** : il refuse de se réinstaller si son dossier existe sans le programme, et Zaki laisse les dossiers.
+- Ollama (modèles installés par l'utilisateur), Docker (données), historique de Hyperframes (projets).
 
 ## Architecture
 
@@ -445,16 +478,17 @@ Aucune suppression n’est livrée avant que le scan et la simulation soient fia
 | **v0.4.2** | Préversion pour quelques testeurs connus, sous Windows 11 : ZIP non signé, transmis à la main | Les deux programmes démarrent sur un Windows neuf ; aucun retour demandé n'expose de chemin personnel |
 | **v0.4.3** | Seulement au besoin : corrections de la préversion, depuis le tag `v0.4.2` | Rien de la v0.5 ; mêmes essais que la v0.4.2 |
 | **v0.5** | Anglais et français ; rappel de l'espace mis de côté ; historique ; rapport de problème | Aucun texte non traduit ; rien n'est supprimé automatiquement ; le rapport est montré en entier avant d'être copié, ne contient ni chemin ni nom, et Zaki ne l'envoie pas |
-| **v0.5.1** | Cache de Firefox, sous Windows, s'il est prouvé | Même critère que la v0.4 ; redémarrage et profils prouvés d'abord |
+| **v0.5.1** | Modèles d'IA, paquets NuGet et cache d'uv, sous Windows | Une mise de côté interrompue ne casse ni une compilation ni une installation ; rien hors des dossiers fixes |
+| **v0.5.2** | Cache de Firefox, sous Windows, s'il est prouvé | Même critère que la v0.4 ; redémarrage et profils prouvés d'abord |
 | **v0.6** | Corbeille ; exclusions choisies par l'utilisateur | Conception et ADR propres, acceptés avant le code ; une exclusion ne peut que retirer des fichiers, jamais en ajouter |
 | **v0.7** | Mise de côté entre volumes ; diagnostic en lecture seule des gros fichiers et des programmes au démarrage | Aucun original n’est retiré avant que sa copie soit vérifiée ; le diagnostic ne modifie rien |
-| **v0.8** | Caches d'applications et de développeur | Chaque dossier prouvé avec la vraie application ; aucun autre dossier touché |
+| **v0.8** | Autres caches d'applications et de développeur | Chaque dossier prouvé avec la vraie application ; aucun autre dossier touché |
 | **v0.9** | Nettoyage de Windows, hors registre | Droits d'administrateur : conception et ADR propres, acceptés avant le code |
 | **v1.0** | Publication signée, sous Windows 10 et 11 : installateur, avertissement de nouvelle version | Distribution reproductible et signée ; l'avertissement ne télécharge et n'installe rien |
 | **v1.1** | Publication sous Linux | Mêmes garanties que sous Windows |
 | **v1.2** | Publication sous macOS, cache de Safari | Mêmes garanties que sous Windows |
 
-Feuille de route revue le 27 décembre 2026 et le 1er janvier 2027. Après la v1.0, sans numéro : analyse planifiée, qui n'approuve ni ne nettoie rien (ADR 0001), et recherche de doublons. Seule la désactivation réversible des programmes au démarrage, prévue avant en v1.4, n'a pas encore de place.
+Feuille de route revue le 27 décembre 2026, le 1er et le 2 janvier 2027. Après la v1.0, sans numéro : analyse planifiée, qui n'approuve ni ne nettoie rien (ADR 0001), et recherche de doublons. Seule la désactivation réversible des programmes au démarrage, prévue avant en v1.4, n'a pas encore de place.
 
 **Préversion (v0.4.2)** : ce n'est pas une publication. Le ZIP est construit par la CI et transmis par l'auteur à des personnes qu'il connaît, avec son empreinte par un autre moyen. Ni page Release, ni annonce, ni signature. Les programmes ne dépendent d'aucune bibliothèque Visual C++ à installer. Un testeur recopie ses constats à la main : les sorties, les écrans de détail et le journal contiennent des chemins personnels. Les retours ne bloquent pas la v0.5 ; une correction part du tag `v0.4.2`, puis est reportée sur `main`.
 
