@@ -192,11 +192,16 @@ pub fn create(base: &Path, unit: usize) -> io::Result<DemoEnvironment> {
         for name in ["rust-analyzer-0.4.2681", "french-language-pack-1.118.0"] {
             old_file(&vsix.join(name), unit * 6)?;
         }
+        old_file(
+            &env.home.join(".cache").join("whisper").join("small.pt"),
+            unit * 20,
+        )?;
         let pip = base.join("Autre dossier").join("pip");
         fs::create_dir_all(&pip)?;
         env.caches = CacheRoots {
             local: Some(local),
             roaming: Some(roaming),
+            profile: Some(env.home.clone()),
             variables: vec![("PIP_CACHE_DIR".into(), pip.into())],
         };
     }

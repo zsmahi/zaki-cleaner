@@ -306,7 +306,7 @@ Trois sortes de caches que les outils retéléchargent, sous Windows : modèles 
 | Règle | Emplacement fixe | Seulement | Déplacé par |
 | --- | --- | --- | --- |
 | `huggingface.models` | `<Profil>\.cache\huggingface\hub` | `models--<nom>\blobs\<empreinte>` et `blobs\<xx>\<empreinte>` | `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, `HF_HOME`, `XDG_CACHE_HOME`, `USERPROFILE` |
-| `whisper.models` | `<Profil>\.cache\whisper` | fichiers `.pt` directs | `XDG_CACHE_HOME`, `USERPROFILE` |
+| `whisper.models` | `<Profil>\.cache\whisper` | modèles officiels, par leur nom (`tiny.pt` à `large-v3-turbo.pt`) | `XDG_CACHE_HOME`, `USERPROFILE` |
 | NuGet (étape B) | `<Profil>\.nuget\packages` | paquets venus de `api.nuget.org` | `NUGET_PACKAGES` |
 | uv (étape C) | `<Local>\uv\cache` et `<Profil>\scoop\persist\uv\cache` | `wheels-v7`, puis `archive-v0` | `UV_CACHE_DIR` |
 
@@ -315,6 +315,7 @@ Trois sortes de caches que les outils retéléchargent, sous Windows : modèles 
 
 ### Modèles
 
+- Whisper : un `.pt` de l'utilisateur ne se retélécharge pas ; seuls les douze noms publiés par Whisper sont pris.
 - Risque moyen : décochés par défaut, à nommer dans `zaki clean`. Plusieurs Go à retélécharger, et un modèle peut avoir été retiré du site.
 - Chaque fichier est indépendant : 7 jours d'âge, mise de côté et remise fichier par fichier, comme npm.
 - Hugging Face, sans liens symboliques : ses fichiers sont dans `snapshots`, qui n'est pas pris. Le gain est alors nul.

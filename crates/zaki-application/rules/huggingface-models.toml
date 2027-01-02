@@ -1,0 +1,15 @@
+# Dossier : huggingface/huggingface_hub, constants.py (`HF_HUB_CACHE`). Fichiers pris :
+# `RootVar::takes`. `snapshots`, `refs` et les jeux de données restent.
+# Reconstruction : huggingface_hub teste chaque fichier et le retélécharge (essai du
+# 2 janvier 2027, version 2.9.0).
+schema_version = 2
+id = "huggingface.models"
+version = 1
+platforms = ["windows"]
+root = "hugging_face"
+min_age_days = 7
+risk = "medium"
+action = "quarantine"
+explanation = "Modèles d'IA téléchargés par Hugging Face depuis au moins 7 jours. L'âge compte depuis le téléchargement : un modèle utilisé récemment peut être pris. Plusieurs Go peuvent être à retélécharger ; un modèle retiré du site ne revient pas ; hors ligne, un programme peut échouer."
+explanation_en = "AI models downloaded by Hugging Face at least 7 days ago. The age counts from the download: a model used recently may be taken. Several GB may have to be downloaded again; a model removed from the site does not come back; offline, a program may fail."
+used_by = ["python.exe", "pythonw.exe", "py.exe"]

@@ -33,6 +33,13 @@ const BROWSER: [&str; 2] = [
      signed-in sites do not change. Sites will be a little slower on the first visit.",
 ];
 
+const MODELS: [&str; 2] = [
+    "Modèles d'IA téléchargés depuis 7 jours ou plus, même s'ils servent encore. Décochés d'avance : \
+     longs à retélécharger, indisponibles hors ligne, et un modèle retiré du site ne revient pas.",
+    "AI models downloaded 7 days ago or more, even if still in use. Unchecked by default: slow to \
+     download again, unavailable offline, and a model removed from the site does not come back.",
+];
+
 /// `None` : règle sans texte ; un test l'interdit pour les règles intégrées.
 pub fn words(lang: Lang, rule: &RuleId) -> Option<Words> {
     let (name, tool, phrase) = match rule.0.as_str() {
@@ -81,6 +88,12 @@ pub fn words(lang: Lang, rule: &RuleId) -> Option<Words> {
         "brave.cache" => (["Cache de Brave", "Brave cache"], "Brave", BROWSER),
         "opera.cache" => (["Cache d'Opera", "Opera cache"], "Opera", BROWSER),
         "vivaldi.cache" => (["Cache de Vivaldi", "Vivaldi cache"], "Vivaldi", BROWSER),
+        "huggingface.models" => (
+            ["Modèles de Hugging Face", "Hugging Face models"],
+            "Python",
+            MODELS,
+        ),
+        "whisper.models" => (["Modèles de Whisper", "Whisper models"], "Python", MODELS),
         _ => return None,
     };
     Some(Words {

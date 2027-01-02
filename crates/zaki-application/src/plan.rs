@@ -23,7 +23,7 @@ pub enum PrepareError {
 /// Garde l'ordre du scan. `quarantine_volume` : volume de la quarantaine.
 ///
 /// Tous les constats sont vérifiés avant d'écarter ceux d'un autre volume : une
-/// suppression ou un risque non faible refuse le plan, où qu'il soit, avec sa raison.
+/// suppression ou un risque élevé refuse le plan, où qu'il soit, avec sa raison.
 pub fn prepare(report: &ScanReport, quarantine_volume: u64) -> Result<Prepared, PrepareError> {
     if report.has_refused_root() {
         return Err(PrepareError::RefusedRoot);

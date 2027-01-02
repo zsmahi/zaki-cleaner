@@ -389,11 +389,11 @@ fn script_texts(script: &str) -> Vec<(usize, String)> {
 const SAME_WORDS: &str = "
     action age beta cache canary code copies date dev extensions format images index ini
     installation internet journal long message min navigation option page pages place plan
-    profile purge quarantine question simulation sites tmp total type usage variable version
+    profile purge quarantine question simulation site sites tmp transcription total type usage variable version
     versions visible volume
-    brave chrome cleaner edge microsoft npm npmrc ntstatus nuget opera pip powershell runtime vivaldi
+    brave chrome cleaner edge face hugging huggingface microsoft npm npmrc ntstatus nuget opera pip powershell runtime vivaldi whisper
     platforms scripts true vs webview windows zaki
-    clean ctrl fr en http json lang open propose restore scan schema skip temp toml
+    clean ctrl fr en http json lang models open propose restore scan schema skip temp toml
 ";
 
 fn words(text: &str) -> BTreeSet<String> {

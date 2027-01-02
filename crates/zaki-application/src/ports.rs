@@ -18,7 +18,7 @@ use crate::scan::{ScanIssue, SkipReason};
 pub enum Visited {
     /// Un fichier lu, ou un problème du parcours ou de la lecture.
     Read(Result<Candidate, ScanIssue>),
-    /// Un fichier que son dossier dit trop récent, laissé sans l'ouvrir.
+    /// Un fichier que son dossier dit trop récent, ou que sa règle ne prend pas, laissé sans l'ouvrir.
     Recent,
     /// Toute autre entrée.
     Other,
@@ -27,7 +27,7 @@ pub enum Visited {
 /// Appelé à chaque entrée d'un parcours ; `Break` l'arrête.
 pub type Visitor<'a> = &'a mut dyn FnMut(Visited) -> ControlFlow<()>;
 
-/// Ce fichier est-il trop récent, d'après son chemin et la plus récente des dates de
+/// Ce fichier est-il trop récent, ou d'une forme que sa règle ne prend pas, d'après son chemin et la plus récente des dates de
 /// modification et de création que donne son dossier ? Appelé de plusieurs fils à la fois.
 pub type TooRecent<'a> = &'a (dyn Fn(&Path, SystemTime) -> bool + Sync);
 

@@ -17,7 +17,7 @@ use crate::files::size_text;
 use crate::report::Noted;
 
 /// Les règles que le rapport nomme. Toute autre y est « autre ».
-const RULES: [&str; 10] = [
+const RULES: [&str; 12] = [
     "temp.user",
     "npm.cache",
     "nuget.http",
@@ -28,6 +28,8 @@ const RULES: [&str; 10] = [
     "brave.cache",
     "opera.cache",
     "vivaldi.cache",
+    "huggingface.models",
+    "whisper.models",
 ];
 
 /// Un rang dans `RULES`.

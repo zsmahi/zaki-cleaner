@@ -12,7 +12,7 @@ pub enum PlanRefusal {
     Empty,
     /// Suppression : non exécutable en v0.2.
     DeleteAction(PathBuf),
-    RiskNotLow(PathBuf),
+    HighRisk(PathBuf),
     DuplicatePath(PathBuf),
 }
 
@@ -34,7 +34,7 @@ pub struct CleaningPlan {
 }
 
 impl CleaningPlan {
-    /// Non vide, mise en quarantaine seulement, risque faible, chemins uniques.
+    /// Non vide, mise en quarantaine seulement, aucun risque élevé, chemins uniques.
     /// Deux liens physiques d'un même fichier sont deux entrées.
     pub fn new(selected: Vec<Finding>) -> Result<Self, PlanRefused> {
         let mut reasons = Vec::new();
@@ -46,8 +46,8 @@ impl CleaningPlan {
             if finding.action == ProposedAction::Delete {
                 reasons.push(PlanRefusal::DeleteAction(finding.path.clone()));
             }
-            if finding.risk != RiskLevel::Low {
-                reasons.push(PlanRefusal::RiskNotLow(finding.path.clone()));
+            if finding.risk == RiskLevel::High {
+                reasons.push(PlanRefusal::HighRisk(finding.path.clone()));
             }
             if !seen.insert(&finding.path) {
                 reasons.push(PlanRefusal::DuplicatePath(finding.path.clone()));
@@ -145,13 +145,17 @@ mod tests {
         );
     }
 
+    /// Un risque moyen n'est pris que nommé ou coché (plan v0.5.1) ; un risque élevé, jamais.
     #[test]
-    fn medium_risk_is_refused() {
+    fn only_high_risk_is_refused() {
         let mut medium = finding("/tmp/a", 1);
         medium.risk = RiskLevel::Medium;
+        assert!(CleaningPlan::new(vec![medium]).is_ok());
+        let mut high = finding("/tmp/a", 1);
+        high.risk = RiskLevel::High;
         assert_eq!(
-            reasons(vec![medium]),
-            vec![PlanRefusal::RiskNotLow(abs("/tmp/a"))]
+            reasons(vec![high]),
+            vec![PlanRefusal::HighRisk(abs("/tmp/a"))]
         );
     }
 
@@ -173,7 +177,7 @@ mod tests {
             reasons(vec![delete, high, finding("/tmp/b", 2)]),
             vec![
                 PlanRefusal::DeleteAction(abs("/tmp/a")),
-                PlanRefusal::RiskNotLow(abs("/tmp/b")),
+                PlanRefusal::HighRisk(abs("/tmp/b")),
                 PlanRefusal::DuplicatePath(abs("/tmp/b")),
             ]
         );

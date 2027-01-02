@@ -587,15 +587,15 @@ const STATES: [RootState; 5] = [
     RootState::Unlisted,
 ];
 
-/// Cinq racines dans des états choisis ; compte les appels.
-struct RootsEnv {
-    states: [RootState; 5],
+/// Des racines dans des états choisis ; compte les appels.
+struct RootsEnv<const N: usize = 5> {
+    states: [RootState; N],
     /// La deuxième racine est un dossier de la première.
     nested: bool,
     calls: std::cell::Cell<usize>,
 }
 
-impl RootsEnv {
+impl<const N: usize> RootsEnv<N> {
     fn root(&self, rank: usize) -> PathBuf {
         match rank {
             1 if self.nested => abs("/r0/r1"),
@@ -610,13 +610,13 @@ impl RootsEnv {
     }
 }
 
-impl crate::Processes for RootsEnv {
+impl<const N: usize> crate::Processes for RootsEnv<N> {
     fn names(&self) -> std::io::Result<Vec<String>> {
         Ok(Vec::new())
     }
 }
 
-impl Environment for RootsEnv {
+impl<const N: usize> Environment for RootsEnv<N> {
     fn platform(&self) -> Platform {
         Platform::Windows
     }
@@ -758,7 +758,7 @@ fn root_of_the_noted_rule_is_tried_first() {
     for rule in rules.iter().filter(|rule| !rule.root.is_browser()) {
         let rank = RootVar::ALL.iter().position(|v| *v == rule.root).unwrap();
         let env = RootsEnv {
-            states: [RootState::Accepted; 5],
+            states: [RootState::Accepted; RootVar::ALL.len()],
             nested: false,
             calls: Default::default(),
         };

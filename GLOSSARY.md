@@ -39,7 +39,7 @@ Navigateur dont au moins un processus tourne, même sans fenêtre visible, ou do
 _À éviter_ : navigateur actif, navigateur en cours d'utilisation
 
 **Scan** :
-Parcours en lecture seule des racines, qui évalue chaque candidat sans rien modifier. Sous Windows, un fichier que les dates de son dossier disent trop récent est compté, mais écarté sans être lu.
+Parcours en lecture seule des racines, qui évalue chaque candidat sans rien modifier. Sous Windows, un fichier que les dates de son dossier disent trop récent, ou que sa règle ne prend pas, est compté, mais écarté sans être lu.
 _À éviter_ : analyse, nettoyage
 
 **Candidat** :

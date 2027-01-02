@@ -10,8 +10,8 @@ let texts = {};
 const t = (key, values = {}) => texts[key].replace(/\{(\w+)\}/g, (_, name) => values[name]);
 const locale = () => (document.documentElement.lang === "fr" ? "fr-FR" : "en-GB");
 
-/** Les règles décochées le restent d'une analyse à l'autre, et quand la langue change. */
-const unchecked = new Set(JSON.parse(sessionStorage.getItem("unchecked")) ?? []);
+/** Les cases changées par l'utilisateur le restent d'une analyse à l'autre, et quand la langue change. */
+const flipped = new Set(JSON.parse(sessionStorage.getItem("flipped")) ?? []);
 /** Seule la dernière demande change l'écran ; « Arrêter » en est une. */
 let latest = 0;
 /** Examens affichés : plus récents que la réponse de l'accueil, ils la remplacent. */
@@ -42,6 +42,8 @@ const ICONS = {
   "brave.cache": "\u{e774}",
   "opera.cache": "\u{e774}",
   "vivaldi.cache": "\u{e774}",
+  "huggingface.models": "\u{e99a}",
+  "whisper.models": "\u{e99a}",
 };
 // Cette police n'existe que sous Windows : ailleurs, le nom suffit.
 document.documentElement.classList.toggle("no-icons", !navigator.userAgent.includes("Windows"));
@@ -371,6 +373,8 @@ function abandon() {
 
 async function setAside() {
   const id = frozen;
+  // Une règle décochée d'avance se choisit à chaque mise de côté.
+  for (const rule of checked()) flipped.delete(rule);
   if (id === null) return;
   frozen = null;
   place.aside = "aside"; // un ancien rapport y serait remplacé par celui-ci
@@ -471,10 +475,10 @@ function row(data) {
   box.id = `rule-${data.rule}`;
   box.value = data.rule;
   box.disabled = !data.available;
-  box.checked = data.available && !unchecked.has(data.rule);
+  box.checked = data.available && flipped.has(data.rule) === Boolean(data.optional);
   box.addEventListener("change", () => {
-    if (box.checked) unchecked.delete(data.rule);
-    else unchecked.add(data.rule);
+    if (box.checked === !data.optional) flipped.delete(data.rule);
+    else flipped.add(data.rule);
     total();
   });
   find(".about").id = `about-${data.rule}`;
@@ -714,7 +718,7 @@ for (const button of document.querySelectorAll("#language button")) {
   button.addEventListener("click", () => {
     if (button.lang === document.documentElement.lang) return;
     localStorage.setItem("language", button.lang);
-    sessionStorage.setItem("unchecked", JSON.stringify([...unchecked]));
+    sessionStorage.setItem("flipped", JSON.stringify([...flipped]));
     location.reload();
   });
 }

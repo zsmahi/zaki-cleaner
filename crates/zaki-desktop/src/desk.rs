@@ -16,7 +16,7 @@ use zaki_application::{
     history, list, prepare, prepare_purge, quarantine_volume, restore, rules_for, scan_while,
     tools_in_use, tr,
 };
-use zaki_domain::{CleaningPlan, Finding, PlanRefusal, Rule};
+use zaki_domain::{CleaningPlan, Finding, PlanRefusal, RiskLevel, Rule};
 use zaki_infra::{FsQuarantine, disk_space};
 
 use crate::aside::{Alert, Aside, alerts};
@@ -659,6 +659,8 @@ fn offered(lang: Lang, rule: &Rule, tally: &Tally, running: &ToolsInUse, profile
         "size": screen_size(lang, tally.space),
         "atLeast": tally.at_least,
         "available": true,
+        // Décochée d'avance : à prendre par un choix, jamais par oubli.
+        "optional": rule.risk != RiskLevel::Low,
     })
 }
 

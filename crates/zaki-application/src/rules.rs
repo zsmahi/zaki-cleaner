@@ -8,7 +8,7 @@ use zaki_domain::{Platform, ProposedAction, RiskLevel, RootVar, Rule, RuleId};
 /// Schéma 1 : un âge minimal. Schéma 2 : `used_by` en plus, obligatoire. Schéma 3 : tout le
 /// cache d'un navigateur fermé, sans âge ; seulement pour une racine de navigateur (ADR 0010).
 const SCHEMA_VERSIONS: [u32; 3] = [1, 2, 3];
-const BUILTIN: [&str; 10] = [
+const BUILTIN: [&str; 12] = [
     include_str!("../rules/temp-user.toml"),
     include_str!("../rules/npm-cache.toml"),
     include_str!("../rules/nuget-http.toml"),
@@ -19,6 +19,8 @@ const BUILTIN: [&str; 10] = [
     include_str!("../rules/brave-cache.toml"),
     include_str!("../rules/opera-cache.toml"),
     include_str!("../rules/vivaldi-cache.toml"),
+    include_str!("../rules/huggingface-models.toml"),
+    include_str!("../rules/whisper-models.toml"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,6 +191,8 @@ enum RootDto {
     Brave,
     Opera,
     Vivaldi,
+    HuggingFace,
+    Whisper,
 }
 
 #[derive(Deserialize)]
@@ -229,6 +233,8 @@ impl From<RootDto> for RootVar {
             RootDto::Brave => Self::Brave,
             RootDto::Opera => Self::Opera,
             RootDto::Vivaldi => Self::Vivaldi,
+            RootDto::HuggingFace => Self::HuggingFace,
+            RootDto::Whisper => Self::Whisper,
         }
     }
 }
@@ -299,10 +305,39 @@ mod tests {
         ("pip.http", RootVar::PipHttp),
     ];
 
+    const MODELS: [(&str, RootVar); 2] = [
+        ("huggingface.models", RootVar::HuggingFace),
+        ("whisper.models", RootVar::Whisper),
+    ];
+
+    /// Risque moyen : jamais pris sans être nommé ou coché.
+    #[test]
+    fn model_rules_are_the_only_medium_risk() {
+        let rules = builtin_rules().unwrap();
+        let medium: Vec<_> = rules
+            .iter()
+            .filter(|rule| rule.risk != RiskLevel::Low)
+            .map(|rule| (rule.id.0.as_str(), rule.root))
+            .collect();
+        assert_eq!(medium, MODELS);
+        for rule in rules.iter().filter(|rule| rule.risk != RiskLevel::Low) {
+            assert_eq!(rule.risk, RiskLevel::Medium);
+            assert_eq!(rule.platforms, [Platform::Windows]);
+            assert_eq!(rule.min_age, Duration::from_secs(7 * 24 * 60 * 60));
+            assert_eq!(rule.action, ProposedAction::Quarantine);
+            assert_eq!(rule.used_by, ["python.exe", "pythonw.exe", "py.exe"]);
+            assert!(rule.explanation[0].contains("ors ligne"));
+            assert!(rule.explanation[1].contains("ffline"));
+        }
+    }
+
     #[test]
     fn cache_rules_are_low_risk_quarantine_windows_only() {
         let rules = builtin_rules().unwrap();
-        assert_eq!(rules.len(), 1 + CACHES.len() + BROWSERS.len());
+        assert_eq!(
+            rules.len(),
+            1 + CACHES.len() + BROWSERS.len() + MODELS.len()
+        );
         for (id, root) in CACHES {
             let rule = rules.iter().find(|rule| rule.id.0 == id).unwrap();
             assert_eq!(rule.root, root);
@@ -347,7 +382,7 @@ mod tests {
         };
         assert_eq!(ids(Platform::Linux), ["temp.user"]);
         assert_eq!(ids(Platform::MacOs), ["temp.user"]);
-        assert_eq!(ids(Platform::Windows).len(), 10);
+        assert_eq!(ids(Platform::Windows).len(), 12);
     }
 
     /// Processus du plan (section 3).
@@ -416,6 +451,8 @@ mod tests {
             "nuget_http",
             "vscode_vsix",
             "pip_http",
+            "hugging_face",
+            "whisper",
         ] {
             refused(&chrome.replace("root = \"chrome\"", &format!("root = \"{root}\"")));
         }

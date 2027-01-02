@@ -8,10 +8,11 @@ use std::io::BufRead;
 use std::time::SystemTime;
 
 use zaki_application::{
-    CleanReport, Environment, FileSystem, ItemResult, Lang, PrepareError, Prepared, Processes,
-    Quarantine, SkippedRule, clean, prepare, quarantine_volume, rules_for, scan, tools_in_use, tr,
+    CleanReport, Environment, FileSystem, IssueKind, ItemResult, Lang, PrepareError, Prepared,
+    Processes, Quarantine, SkipReason, SkippedRule, clean, prepare, quarantine_volume, rules_for,
+    scan, tools_in_use, tr,
 };
-use zaki_domain::{Finding, PlanRefusal, Rule, RuleId};
+use zaki_domain::{Finding, PlanRefusal, RiskLevel, Rule, RuleId};
 
 use crate::question::{Decision, List, Word, ask, list_word};
 use crate::render::{
@@ -20,7 +21,7 @@ use crate::render::{
 };
 use crate::summary::{LISTED, Line, PROGRESS_EVERY, Tally, files, progress, report};
 
-/// Applique les règles nommées, ou toutes celles du système si `names` est vide.
+/// Applique les règles nommées, ou toutes celles du système à risque faible si `names` est vide.
 /// Code de sortie de la conception : 0, 1 (refus), 3 (échec) ou 4 (abandon).
 pub fn run(
     lang: Lang,
@@ -50,7 +51,33 @@ pub fn run(
         );
         return say(output, &text, 1);
     }
-    if !names.is_empty() {
+    if names.is_empty() {
+        // Un outil absent ne se dit pas ; un dossier déplacé ou illisible, si : la nommer dira
+        // pourquoi elle est écartée.
+        let absent = IssueKind::Skipped(SkipReason::Absent);
+        let found = |rule: &&Rule| {
+            let roots = env.roots(rule.root);
+            roots
+                .iter()
+                .any(|root| !root.as_ref().is_err_and(|issue| issue.kind == absent))
+        };
+        let left: Vec<&str> = rules
+            .iter()
+            .filter(|rule| rule.risk != RiskLevel::Low)
+            .filter(found)
+            .map(|rule| rule.id.0.as_str())
+            .collect();
+        if !left.is_empty() {
+            let text = tr!(
+                lang,
+                "Laissées, à nommer pour les prendre : {}.\n",
+                "Left alone, name them to take them: {}.\n",
+                left.join(", ")
+            );
+            say(output, &text, 0);
+        }
+        rules.retain(|rule| rule.risk == RiskLevel::Low);
+    } else {
         rules.retain(|rule| names.contains(&rule.id.0));
     }
     let scanned_at = env.now();
@@ -466,10 +493,10 @@ fn refusal(lang: Lang, reason: &PlanRefusal) -> String {
             "deletion proposed, cannot be run in v0.2: {}",
             display_path(path)
         ),
-        PlanRefusal::RiskNotLow(path) => tr!(
+        PlanRefusal::HighRisk(path) => tr!(
             lang,
-            "risque non faible : {}",
-            "risk not low: {}",
+            "risque élevé : {}",
+            "high risk: {}",
             display_path(path)
         ),
         PlanRefusal::DuplicatePath(path) => tr!(

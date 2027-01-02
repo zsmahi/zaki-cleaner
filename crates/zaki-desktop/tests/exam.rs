@@ -52,7 +52,7 @@ fn totals_are_those_of_the_engine_whatever_is_checked() {
         .filter(|row| row["available"] == true)
         .map(|row| row["rule"].as_str().unwrap())
         .collect();
-    assert_eq!(all.len(), if cfg!(windows) { 3 } else { 1 });
+    assert_eq!(all.len(), if cfg!(windows) { 4 } else { 1 });
     for mask in 0..1usize << all.len() {
         let checked: Vec<&str> = (0..all.len())
             .filter(|bit| mask & (1 << bit) != 0)
@@ -113,6 +113,10 @@ fn absent_tool_is_not_shown_and_moved_cache_is_explained() {
     assert_eq!(code["available"], true);
     assert!(code["alert"].as_str().unwrap().starts_with("VS Code"));
     assert_eq!(row(&exam, "npm.cache")["alert"], Value::Null);
+    // Seuls les modèles sont décochés d'avance.
+    for row in rows(&exam).iter().filter(|row| row["available"] == true) {
+        assert_eq!(row["optional"], row["rule"] == "whisper.models", "{row}");
+    }
 }
 
 /// Un parcours interdit : l'accueil ne regarde aucun dossier.
@@ -312,7 +316,7 @@ fn issues_are_counted_and_their_names_made_visible() {
     let bench = support::open_with(data, Desk(env, Broken(60)), None);
     let exam = bench.call("analyse", json!({})).unwrap();
     assert!(rows(&exam).iter().all(|row| row["available"] == false));
-    let roots = if cfg!(windows) { 3 } else { 1 };
+    let roots = if cfg!(windows) { 4 } else { 1 };
     let issues = &exam["issues"];
     assert!(
         issues["summary"]

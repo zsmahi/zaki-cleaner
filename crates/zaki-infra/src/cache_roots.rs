@@ -82,7 +82,9 @@ fn places(var: RootVar) -> &'static [Place] {
         | RootVar::NpmCache
         | RootVar::NugetHttp
         | RootVar::VscodeVsix
-        | RootVar::PipHttp => &[],
+        | RootVar::PipHttp
+        | RootVar::HuggingFace
+        | RootVar::Whisper => &[],
     }
 }
 
@@ -92,6 +94,8 @@ pub struct CacheRoots {
     pub local: Option<PathBuf>,
     /// `AppData\Roaming`.
     pub roaming: Option<PathBuf>,
+    /// Dossier personnel, celui de `.cache`.
+    pub profile: Option<PathBuf>,
     /// Variables d'environnement, noms comparés sans la casse comme sous Windows.
     pub variables: Vec<(OsString, OsString)>,
 }
@@ -105,6 +109,7 @@ impl CacheRoots {
         Self {
             local: dirs::data_local_dir(),
             roaming: dirs::data_dir(),
+            profile: dirs::home_dir(),
             variables: std::env::vars_os().collect(),
         }
     }
@@ -383,6 +388,25 @@ impl CacheRoots {
                 base: local,
                 folders: &["pip", "Cache", "http-v2"],
                 variables: &[("PIP_CACHE_DIR", &["http-v2"])],
+            },
+            RootVar::HuggingFace => Cache {
+                base: self.profile.as_deref(),
+                folders: &[".cache", "huggingface", "hub"],
+                variables: &[
+                    ("HF_HUB_CACHE", &[]),
+                    ("HUGGINGFACE_HUB_CACHE", &[]),
+                    ("HF_HOME", &["hub"]),
+                    ("XDG_CACHE_HOME", &["huggingface", "hub"]),
+                    ("USERPROFILE", &[".cache", "huggingface", "hub"]),
+                ],
+            },
+            RootVar::Whisper => Cache {
+                base: self.profile.as_deref(),
+                folders: &[".cache", "whisper"],
+                variables: &[
+                    ("XDG_CACHE_HOME", &["whisper"]),
+                    ("USERPROFILE", &[".cache", "whisper"]),
+                ],
             },
         })
     }

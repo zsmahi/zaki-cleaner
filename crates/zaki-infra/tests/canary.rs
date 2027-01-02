@@ -708,7 +708,7 @@ fn assert_disposable() {
     );
 }
 
-/// Les racines réelles des quatre caches, sur le runner seulement. Rien n'y est listé.
+/// Les racines réelles des caches, sur le runner seulement. Rien n'y est listé.
 #[cfg(windows)]
 #[test]
 #[ignore = "lit les vrais caches : runner de la CI seulement"]
@@ -725,6 +725,8 @@ fn real_cache_roots_are_the_fixed_folders() {
             r"\appdata\roaming\code\cachedextensionvsixs",
         ),
         (RootVar::PipHttp, r"\appdata\local\pip\cache\http-v2"),
+        (RootVar::HuggingFace, r"\.cache\huggingface\hub"),
+        (RootVar::Whisper, r"\.cache\whisper"),
     ] {
         let roots = env.allowed_roots(var);
         println!("{var:?} : {roots:?}, {:?}", env.resolve(var));

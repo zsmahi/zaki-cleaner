@@ -1,0 +1,14 @@
+# Dossier : openai/whisper, __init__.py (`load_model`). Fichiers pris : `RootVar::takes`.
+# Reconstruction : Whisper vérifie l'empreinte du fichier et le retélécharge s'il manque
+# (essai de sa fonction `_download`, 2 janvier 2027).
+schema_version = 2
+id = "whisper.models"
+version = 1
+platforms = ["windows"]
+root = "whisper"
+min_age_days = 7
+risk = "medium"
+action = "quarantine"
+explanation = "Modèles de transcription téléchargés par Whisper depuis au moins 7 jours. L'âge compte depuis le téléchargement : un modèle utilisé récemment peut être pris. Plusieurs Go peuvent être à retélécharger ; un modèle retiré du site ne revient pas ; hors ligne, un programme peut échouer."
+explanation_en = "Transcription models downloaded by Whisper at least 7 days ago. The age counts from the download: a model used recently may be taken. Several GB may have to be downloaded again; a model removed from the site does not come back; offline, a program may fail."
+used_by = ["python.exe", "pythonw.exe", "py.exe"]

@@ -29,7 +29,7 @@ Règles visuelles de l'interface de Zaki Cleaner (v0.3). Le comportement est dan
 | `--color-warn` | `#8A5A00` | `#E0B45C` | Avertissement, toujours avec son triangle et sa phrase |
 | `--color-danger` | `#A3241B` | `#F2A097` | Seulement ce qui est irréversible |
 
-Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de la barre. Les navigateurs en partagent une :
+Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de la barre. Les navigateurs en partagent une, les modèles d'IA une autre :
 
 | Catégorie | Clair | Sombre | Icône de Windows |
 | --- | --- | --- | --- |
@@ -39,6 +39,7 @@ Une couleur par catégorie, peu saturée, la même pour l'icône et la bande de 
 | pip | `#33757A` | `#7DB5B9` | Téléchargement, `E896` |
 | VS Code | `#6E5A9E` | `#AB9BD0` | Pièce de puzzle, `EA86` |
 | Navigateurs, tous | `#5C7A35` | `#A9C283` | Globe, `E774` |
+| Modèles d'IA | `#37785A` | `#86C2A3` | Robot, `E99A` |
 
 Jamais de rouge pour une catégorie : il est réservé à ce qui détruit.
 
@@ -106,7 +107,7 @@ Tout en bas, « Français » et « English », côte à côte, chacun dans sa la
 
 ### Carte de catégorie
 
-Icône, nom, une phrase, taille puis case du système à droite. Toute la carte coche la case ; la phrase lui est rattachée pour les lecteurs d'écran.
+Icône, nom, une phrase, taille puis case du système à droite. Toute la carte coche la case ; la phrase lui est rattachée pour les lecteurs d'écran. Une règle à risque moyen (v0.5.1) est décochée d'avance, et sa phrase dit pourquoi ; cochée, elle le reste jusqu'à la mise de côté, puis attend un nouveau choix.
 
 - **Indisponible** : case inactive, triangle, raison. Sans taille : son dossier n'a pas été analysé. « Analyser à nouveau » réessaie.
 - **Irréversible** : groupe à part, « À supprimer définitivement », phrase en rouge et en gras.

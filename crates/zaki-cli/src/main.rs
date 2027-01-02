@@ -31,7 +31,8 @@ fn usage(lang: Lang) -> String {
   clean       met en quarantaine ce que le scan propose, après la réponse « {yes} »,
               en majuscules ou en minuscules ;
               toutes les règles, navigateurs compris, ou celles nommées (par
-              exemple npm.cache)
+              exemple npm.cache) ; les modèles d'IA seulement s'ils sont nommés
+              (huggingface.models, whisper.models)
               Au-delà de 50 fichiers, un résumé par règle ; la réponse « {list} » les
               montre tous, sans rien approuver
   quarantine  liste les exécutions, leur durée, leur place sur le disque et leurs
@@ -65,7 +66,8 @@ cherché, ni les versions Beta, Dev et Canary ; l'une d'elles ouverte fait quand
   clean       quarantines what the scan proposes, after the answer “{yes}”,
               in upper or lower case;
               every rule, browsers included, or those named (for
-              example npm.cache)
+              example npm.cache); AI models only if they are named
+              (huggingface.models, whisper.models)
               Beyond 50 files, a summary per rule; the answer “{list}” shows
               them all, without approving anything
   quarantine  lists the runs, their age, their space on disk and their

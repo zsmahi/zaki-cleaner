@@ -19,7 +19,7 @@ mod support;
 use support::{TestEnvironment, link_dir, no_spawn};
 
 /// `(racine, base, fin fixe)`, recopiés du plan (section 2).
-const CACHES: [(RootVar, &str, &[&str]); 4] = [
+const CACHES: [(RootVar, &str, &[&str]); 6] = [
     (RootVar::NpmCache, "Local", &["npm-cache", "_cacache"]),
     (RootVar::NugetHttp, "Local", &["NuGet", "v3-cache"]),
     (
@@ -28,10 +28,16 @@ const CACHES: [(RootVar, &str, &[&str]); 4] = [
         &["Code", "CachedExtensionVSIXs"],
     ),
     (RootVar::PipHttp, "Local", &["pip", "Cache", "http-v2"]),
+    (
+        RootVar::HuggingFace,
+        "Profile",
+        &[".cache", "huggingface", "hub"],
+    ),
+    (RootVar::Whisper, "Profile", &[".cache", "whisper"]),
 ];
 
 /// `(racine, variable, fin ajoutée par l'outil)`, lus dans les sources des outils.
-const VARIABLES: [(RootVar, &str, &[&str]); 9] = [
+const VARIABLES: [(RootVar, &str, &[&str]); 16] = [
     (RootVar::NpmCache, "npm_config_cache", &["_cacache"]),
     (
         RootVar::NpmCache,
@@ -57,6 +63,21 @@ const VARIABLES: [(RootVar, &str, &[&str]); 9] = [
     ),
     (RootVar::PipHttp, "PIP_CACHE_DIR", &["http-v2"]),
     (RootVar::PipHttp, "pip_cache_dir", &["http-v2"]),
+    (RootVar::HuggingFace, "HF_HUB_CACHE", &[]),
+    (RootVar::HuggingFace, "HUGGINGFACE_HUB_CACHE", &[]),
+    (RootVar::HuggingFace, "HF_HOME", &["hub"]),
+    (
+        RootVar::HuggingFace,
+        "XDG_CACHE_HOME",
+        &["huggingface", "hub"],
+    ),
+    (
+        RootVar::HuggingFace,
+        "USERPROFILE",
+        &[".cache", "huggingface", "hub"],
+    ),
+    (RootVar::Whisper, "XDG_CACHE_HOME", &["whisper"]),
+    (RootVar::Whisper, "USERPROFILE", &[".cache", "whisper"]),
 ];
 
 struct Bench {
@@ -82,11 +103,12 @@ fn bench() -> Bench {
     let dir = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(dir.path()).unwrap();
     let mut env = TestEnvironment::new(&base);
-    for folder in ["root", "Local", "Roaming"] {
+    for folder in ["root", "Local", "Roaming", "Profile"] {
         fs::create_dir(base.join(folder)).unwrap();
     }
     env.caches.local = Some(base.join("Local"));
     env.caches.roaming = Some(base.join("Roaming"));
+    env.caches.profile = Some(base.join("Profile"));
     Bench {
         _dir: dir,
         base,
@@ -103,7 +125,14 @@ impl Bench {
     /// Le cache avec un fichier : `(dossier, fichier)`.
     fn fill(&self, cache: RootVar) -> (PathBuf, PathBuf) {
         let folder = self.folder(cache);
-        let file = folder.join("ab").join("entry");
+        let file = match cache {
+            RootVar::HuggingFace => folder
+                .join("models--a--b")
+                .join("blobs")
+                .join("0".repeat(64)),
+            RootVar::Whisper => folder.join("small.pt"),
+            _ => folder.join("ab").join("entry"),
+        };
         write(&file);
         (folder, file)
     }
@@ -222,6 +251,8 @@ fn missing_cache_skips_only_its_rule() {
             ("test.NpmCache", RootVar::NpmCache),
             ("test.NugetHttp", RootVar::NugetHttp),
             ("test.PipHttp", RootVar::PipHttp),
+            ("test.HuggingFace", RootVar::HuggingFace),
+            ("test.Whisper", RootVar::Whisper),
         ]
         .map(|(id, var)| (id, Some(bench.folder(var)), &SkipReason::Absent))
     );
@@ -246,6 +277,33 @@ fn missing_cache_does_not_block_restore_nor_purge() {
         RestoreResult::Restored { modified: false }
     );
     assert!(temp.exists());
+}
+
+/// À côté des modèles : références, liens, jeux de données et téléchargement en cours restent.
+#[test]
+fn only_finished_model_files_are_found() {
+    let bench = bench();
+    let (hub, model) = bench.fill(RootVar::HuggingFace);
+    let shared = hub.join("blobs").join("11").join("1".repeat(64));
+    write(&shared);
+    for left in [
+        "CACHEDIR.TAG",
+        "blobs/.huggingface-shared-blobs",
+        "models--a--b/refs/main",
+        "models--a--b/snapshots/x/config.json",
+        "datasets--a--b/blobs/0000000000000000000000000000000000000000",
+    ] {
+        write(&join(&hub, &left.split('/').collect::<Vec<_>>()));
+    }
+    write(&model.with_extension("incomplete"));
+    let outside = bench.base.join("Projets");
+    write(&outside.join("blobs").join("2".repeat(64)));
+    link_dir(&outside, &hub.join("models--lien"));
+    let (whisper, voice) = bench.fill(RootVar::Whisper);
+    write(&whisper.join("mon-modele.pt"));
+    write(&whisper.join("essais").join("small.pt"));
+    let rules = [rule(RootVar::HuggingFace), rule(RootVar::Whisper)];
+    assert_eq!(bench.found(&rules), vec![shared, model, voice]);
 }
 
 /// Un fichier de cache revient dans son cache, pas ailleurs.
@@ -532,7 +590,7 @@ fn sibling_folders_are_never_scanned() {
     found.sort();
     assert_eq!(found, files);
     let cleaned = bench.clean(&report, &rules);
-    assert_eq!(cleaned.len(), 4);
+    assert_eq!(cleaned.len(), CACHES.len());
     assert!(
         cleaned
             .iter()
@@ -579,7 +637,7 @@ fn each_rule_finds_only_its_root() {
     let files = CACHES.map(|(var, ..)| (var, bench.fill(var).1));
     let mut rules = builtin_rules().unwrap();
     rules.retain(|rule| !rule.root.is_browser());
-    assert_eq!(rules.len(), 5);
+    assert_eq!(rules.len(), 7);
     for mut rule in rules {
         // Livrées pour Windows ; éprouvées partout.
         rule.platforms = vec![Platform::Windows, Platform::MacOs, Platform::Linux];

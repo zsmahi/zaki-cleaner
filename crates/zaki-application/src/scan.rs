@@ -256,12 +256,16 @@ fn scan_into(
             let mut state = ControlFlow::Continue(());
             // Écarté avant toute lecture, sauf un défaut à signaler : `evaluate` le dira.
             let can_skip = |path: &Path, latest| {
-                protected.allows_target(path) && rule.too_recent(latest, now) == Ok(true)
+                !rule.root.takes(&root, path)
+                    || protected.allows_target(path) && rule.too_recent(latest, now) == Ok(true)
             };
             fs.visit(&root, &can_skip, &mut |entry| {
                 match entry {
                     Visited::Other => {}
                     Visited::Recent => seen += 1,
+                    Visited::Read(Ok(candidate)) if !rule.root.takes(&root, &candidate.path) => {
+                        seen += 1;
+                    }
                     Visited::Read(Ok(candidate)) => {
                         seen += 1;
                         match evaluate(rule, &candidate, &protected, now) {

@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
-Les vrais npm, NuGet et pip après un vrai nettoyage de leur cache, sur un runner GitHub
-jetable (plan v0.2.2, tâche 9). Lancé par `e2e-windows.ps1` seulement. Refuse de tourner ailleurs. C'est cet essai qui lance les
+Les vrais npm, NuGet, pip, Hugging Face et Whisper après un vrai nettoyage de leur cache, sur un runner GitHub
+jetable (plans v0.2.2, tâche 9, et v0.5.1, tâche A4). Lancé par `e2e-windows.ps1` seulement. Refuse de tourner ailleurs. C'est cet essai qui lance les
 outils ; Zaki n'en lance aucun.
 
 Pour chacun : 1. installer, le cache se remplit ; 2. témoin sans nettoyage, la
@@ -20,6 +20,12 @@ $Unreachable = 'http://127.0.0.1:9'
 
 $work = Join-Path $env:RUNNER_TEMP ('zaki-outils-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work | Out-Null
+# Les modèles : un seul petit modèle de Hugging Face, et le dossier de Whisper.
+$hub = Join-Path $env:USERPROFILE '.cache\huggingface\hub'
+$Caches['huggingface.models'] = Join-Path $hub 'models--hf-internal-testing--tiny-random-bert\blobs'
+$Caches['whisper.models'] = Join-Path $env:USERPROFILE '.cache\whisper'
+foreach ($name in 'HF_HUB_CACHE', 'HUGGINGFACE_HUB_CACHE', 'HF_HOME', 'XDG_CACHE_HOME') { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
+$env:HF_HUB_DISABLE_TELEMETRY = '1'
 Move-ExistingCaches
 $env:PIP_CACHE_DIR = $null
 $env:NUGET_HTTP_CACHE_PATH = $null
@@ -104,6 +110,21 @@ function Install-Pip([bool] $Online) {
     $code -eq 0 -and (Test-Path -LiteralPath (Join-Path $venv 'Lib\site-packages\idna\__init__.py'))
 }
 
+# --- Modèles : les vraies bibliothèques, à versions fixées. `models.py` demande le modèle.
+$models = Join-Path $work 'modeles'
+& python -m venv $models | Out-Host
+$modelsPython = Join-Path $models 'Scripts\python.exe'
+foreach ($packages in @('huggingface_hub==2.9.0', 'tqdm'), @('--no-deps', 'openai-whisper==20250625')) {
+    $code = Invoke-Tool $modelsPython (@('-m', 'pip', 'install', '--disable-pip-version-check') + $packages) $true
+    if ($code -ne 0) { throw "bibliothèque de modèles impossible à installer : $packages" }
+}
+function Get-Model([string] $Kind, [bool] $Online) {
+    $env:HF_HUB_OFFLINE = if ($Online) { '0' } else { '1' }
+    (Invoke-Tool $modelsPython @((Join-Path $PSScriptRoot 'models.py'), $Kind) $Online) -eq 0
+}
+function Get-HuggingFace([bool] $Online) { Get-Model 'huggingface' $Online }
+function Get-Whisper([bool] $Online) { Get-Model 'whisper' $Online }
+
 # Antidate de 30 jours tous les fichiers d'un cache ; rend leurs vraies dates.
 function Set-Old([string] $Dir) {
     $dates = @{}
@@ -173,6 +194,34 @@ function Test-Tool([string] $Rule, [scriptblock] $Install) {
 Test-Tool 'npm.cache' ${function:Install-Npm}
 Test-Tool 'nuget.http' ${function:Install-Nuget}
 Test-Tool 'pip.http' ${function:Install-Pip}
+Test-Tool 'huggingface.models' ${function:Get-HuggingFace}
+Test-Tool 'whisper.models' ${function:Get-Whisper}
 
-Write-Host "`nLes trois outils se passent de leur cache nettoyé."
+# Un modèle n'est jamais pris sans être nommé, et un modèle remis ressert hors réseau.
+foreach ($rule in 'huggingface.models', 'whisper.models') {
+    $install = if ($rule -eq 'whisper.models') { ${function:Get-Whisper} } else { ${function:Get-HuggingFace} }
+    $null = Set-Old $Caches[$rule]
+    $before = Get-DeepTree $Caches[$rule]
+    $clean = Invoke-Zaki @('clean') 'non'
+    Test-Expectation ($clean.Text -match "(?m)^Laissées, à nommer pour les prendre : .*$([regex]::Escape($rule))") "$rule 7 : sans nom, la règle est dite laissée"
+    Test-Expectation ($clean.Text -notmatch "(?m)^  $([regex]::Escape($rule))  \d|\($([regex]::Escape($rule))\)") "$rule 7 : sans nom, aucun de ses fichiers n'est proposé"
+    $clean = Invoke-Zaki @('clean', $rule) 'oui'
+    Test-Expectation ($clean.Code -eq 0) "$rule 7 : zaki clean sort en code 0"
+    Test-Expectation (@(Get-Files $Caches[$rule]).Count -eq 0) "$rule 7 : plus aucun fichier"
+    $restore = Invoke-Zaki @('restore', (Split-Path (Get-ExecutionFolder $clean.Text) -Leaf))
+    Test-Expectation ($restore.Code -eq 0) "$rule 7 : zaki restore sort en code 0"
+    Test-Expectation ((Get-DeepTree $Caches[$rule]) -ceq $before) "$rule 7 : revenu identique"
+    Test-Expectation (& $install $false) "$rule 7 : le modèle remis ressert hors réseau"
+}
+
+# Sans liens symboliques, les fichiers de Hugging Face sont dans `snapshots` : rien n'est pris.
+Rename-Item -LiteralPath $hub -NewName 'hub-avec-liens'
+Test-Expectation (Get-Model 'copies' $true) 'huggingface.models 8 : téléchargement sans liens symboliques'
+$null = Set-Old $hub
+$before = Get-DeepTree $hub
+$clean = Invoke-Zaki @('clean', 'huggingface.models') 'oui'
+Test-Expectation ($clean.Code -eq 0 -and $clean.Text.Contains('Rien à mettre en quarantaine.')) 'huggingface.models 8 : rien à prendre'
+Test-Expectation ((Get-DeepTree $hub) -ceq $before) 'huggingface.models 8 : tout est resté'
+
+Write-Host "`nLes cinq outils se passent de leur cache nettoyé."
 exit 0

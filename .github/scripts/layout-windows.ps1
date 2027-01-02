@@ -480,6 +480,9 @@ try {
     [void] (Read-Page "document.getElementById('to-cleaning').click()")
     Wait-Page "document.getElementById('exam').checkVisibility()" "l'écran Examen"
     if (-not (Read-Page "document.querySelectorAll('#bar span').length === document.querySelectorAll('#rows input:checked').length")) { throw 'La barre ne suit pas les cartes cochées.' }
+    # Un risque moyen attend un choix ; ce choix reste quand la langue change, comme une case décochée.
+    $models = 'document.querySelector("#rows input[value=''whisper.models'']")'
+    if (Read-Page "$models.checked || $models.disabled") { throw 'Les modèles sont cochés d''avance, ou ne se cochent pas.' }
 
     $before = Read-Page "document.getElementById('total').textContent"
     [void] (Read-Page "document.querySelector('#rows input').click()")
@@ -630,6 +633,7 @@ try {
     )
     # Une case décochée le reste quand la langue change.
     [void] (Read-Page "document.querySelector('#rows input').click()")
+    [void] (Read-Page "$models.click()")
     foreach ($language in 'en', 'fr') {
         [void] (Invoke-Page 'Emulation.clearDeviceMetricsOverride')
         Set-Language $language
@@ -637,6 +641,8 @@ try {
         Wait-Page "document.getElementById('exam').checkVisibility()" 'l''examen'
         if ($language -eq 'en') {
             if (Read-Page "document.querySelector('#rows input').checked") { throw 'Changer de langue a recoché une case.' }
+            if (-not (Read-Page "$models.checked")) { throw 'Changer de langue a décoché les modèles.' }
+            [void] (Read-Page "$models.click()")
             [void] (Read-Page "document.querySelector('#rows input').click()")
         }
         # Boutons par écran, avec les deux de la navigation et les deux langues.

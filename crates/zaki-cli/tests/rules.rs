@@ -57,7 +57,7 @@ fn clean_named_rules_only() {
 
 #[cfg(windows)]
 #[test]
-fn clean_without_name_takes_every_rule() {
+fn clean_without_name_takes_every_low_risk_rule() {
     let bench = with_caches();
     let (code, output) = bench.clean_rules(&[], "oui\n");
     assert_eq!(code, 0, "{output}");
@@ -70,6 +70,36 @@ fn clean_without_name_takes_every_rule() {
             .join(r"Local\NuGet\v3-cache\nuget-entry")
             .exists()
     );
+}
+
+/// Les modèles ne sont pris que nommés ; sans nom, leur présence est dite.
+#[cfg(windows)]
+#[test]
+fn models_are_taken_only_when_named() {
+    let mut bench = with_caches();
+    let (_, output) = bench.clean_rules(&[], "non\n");
+    assert!(!output.contains("whisper.models"), "{output}");
+    bench.env.caches.profile = Some(bench.base.join("Profile"));
+    let model = bench.base.join(r"Profile\.cache\whisper\small.pt");
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::write(&model, b"modele").unwrap();
+    let (code, output) = bench.clean_rules(&[], "oui\n");
+    assert_eq!(code, 0, "{output}");
+    let left = "Laissées, à nommer pour les prendre : whisper.models.\n";
+    assert!(output.starts_with(left), "{output}");
+    assert!(model.exists());
+    // Déplacés : dits aussi, jamais passés sous silence.
+    let elsewhere = bench.base.join("ailleurs");
+    bench.env.caches.variables = vec![("XDG_CACHE_HOME".into(), elsewhere.into())];
+    let (_, output) = bench.clean_rules(&[], "non\n");
+    assert!(
+        output.contains("huggingface.models, whisper.models.\n"),
+        "{output}"
+    );
+    bench.env.caches.variables.clear();
+    let (code, output) = bench.clean_rules(&["whisper.models"], "oui\n");
+    assert_eq!(code, 0, "{output}");
+    assert!(!model.exists() && !output.contains("Laissées"), "{output}");
 }
 
 /// Une seule règle inconnue refuse tout, avant tout parcours et toute question.
