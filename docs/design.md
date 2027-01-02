@@ -422,6 +422,7 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 
 ### Rapport de problème
 
+- Ouvert par « Signaler un problème… » : sur un refus, sur un rapport incomplet, et toujours en bas de l'accueil, de « Mis de côté » et de l'historique.
 - Dans la fenêtre seulement : versions, règles, nombres, tailles, causes et numéros d'erreur, depuis l'ouverture de la fenêtre. Il ne lance aucune lecture.
 - Jamais de chemin, de nom, de date, de message du système ni de texte tapé. Rien n'est masqué : le type d'une ligne n'a pas de place pour un texte libre.
 - Montré en entier, puis copié sur un clic, à l'identique. Zaki ne l'envoie jamais.

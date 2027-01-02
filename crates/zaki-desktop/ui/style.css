@@ -302,6 +302,20 @@ nav small {
   margin-top: 12px;
 }
 
+/* Le lien reste au bas de la fenêtre, même quand les messages font défiler l'accueil. */
+#home {
+  scroll-padding-bottom: 40px;
+}
+
+#home > .tell {
+  position: sticky;
+  bottom: 0;
+  align-self: stretch;
+  max-width: none;
+  padding-block: 8px;
+  background: var(--color-bg);
+}
+
 #rule {
   min-height: 24px;
 }

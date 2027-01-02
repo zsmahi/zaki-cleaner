@@ -580,6 +580,18 @@ try {
     Send-Enter
     if (-not (Read-Page "document.getElementById('aside').checkVisibility() && document.activeElement.matches('#aside .tell-problem')")) { throw '« Retour » ne ramène pas au lien du rapport de problème.' }
 
+    # Il s'ouvre aussi depuis l'accueil et l'historique, et « Retour » y ramène.
+    foreach ($from in 'home', 'history') {
+        [void] (Read-Page ($from -eq 'home' ? "go('cleaning'); reach('home')" : "go('aside'); openHistory()"))
+        if (-not (Read-Page "(() => { const link = document.querySelector('#$from .tell-problem'); link?.focus(); return Boolean(link) && document.activeElement === link; })()")) { throw "$from : pas de lien « Signaler un problème… »." }
+        Send-Enter
+        Wait-Page "document.getElementById('problem').checkVisibility()" "le rapport de problème depuis $from"
+        [void] (Read-Page "document.getElementById('leave-problem').focus()")
+        Send-Enter
+        if (-not (Read-Page "document.getElementById('$from').checkVisibility() && document.activeElement.matches('#$from .tell-problem')")) { throw "« Retour » ne ramène pas au lien de $from." }
+    }
+    [void] (Read-Page "place.cleaning = 'exam'; go('aside')")
+
     # `close` arrive parfois une demi-seconde après la fermeture. L'abandon ne l'attend pas, et
     # celui d'une boîte précédente n'abandonne pas la suivante.
     Open-Box
@@ -661,7 +673,7 @@ try {
                     $where = "$language, $screen, $($size.name), $theme"
                     if ($seen.found.Count) { throw "$where : $($seen.found -join ' ; ')" }
                     if ($contrast.found.Count) { throw "$where, contraste : $($contrast.found -join ' ; ')" }
-                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 7; home = 5; aside = 11; history = 5; box = 14; working = 5; refused = 6; problem = 6 }[$screen]
+                    $buttons = @{ exam = 7; worst = 7; files = 6; confirm = 7; moving = 4; report = 7; home = 6; aside = 11; history = 6; box = 14; working = 5; refused = 6; problem = 6 }[$screen]
                     if ($seen.texts -lt 3 -or $seen.buttons -ne $buttons) { throw "$where : $($seen.texts) textes et $($seen.buttons) boutons seulement." }
                     Write-Host "$where : $($seen.texts) textes entiers, $($seen.buttons) boutons visibles, $($contrast.checked) contrastes."
                 }

@@ -142,7 +142,7 @@ Un écran à part, avec « Retour », ouvert par un lien en bas de « Mis de cô
 
 ### Rapport de problème
 
-Un écran à part, avec « Retour », ouvert par le lien « Signaler un problème… » : sur un refus, sur un rapport incomplet et en bas de « Mis de côté ». D'abord « Ce texte est sans nom ni chemin. » et, en texte secondaire, ce qu'il montre et ce que devient la copie. Puis le texte entier dans un seul cadre, dans la police de l'interface, jamais replié ni coupé. « Copier », bouton principal, est dessous, suivi de « Copié. ». Si la copie échoue, le texte est sélectionné et l'écran demande Ctrl+C.
+Un écran à part, avec « Retour », ouvert par le lien « Signaler un problème… » : sur un refus, sur un rapport incomplet et en bas de l'accueil, de « Mis de côté » et de l'historique. Sur l'accueil, il reste au bas de la fenêtre même quand les messages défilent. D'abord « Ce texte est sans nom ni chemin. » et, en texte secondaire, ce qu'il montre et ce que devient la copie. Puis le texte entier dans un seul cadre, dans la police de l'interface, jamais replié ni coupé. « Copier », bouton principal, est dessous, suivi de « Copié. ». Si la copie échoue, le texte est sélectionné et l'écran demande Ctrl+C.
 
 ### Boîte de confirmation
 
