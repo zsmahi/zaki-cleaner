@@ -231,7 +231,7 @@ $longHistory = @'
     { date: 1754000000000, files: L("1\u00a0234\u00a0567\u00a0fichiers mis de côté", "1,234,567\u00a0files set aside"), dated: [
       { date: 1754100000000, text: L("11\u00a0394 supprimés. ", "11,394 deleted. ") + space },
       { date: 1754200000000, text: L("151 remis en place.", "151 put back.") },
-      { date: 1754300000000, text: L("suppression commencée, puis interrompue. Nombre de fichiers et espace libéré : inconnus.", "deletion started, then interrupted. Number of files and freed space: unknown.") },
+      { date: 1754300000000, text: L("suppression commencée, sans fin notée. Nombre de fichiers et espace libéré : inconnus.", "deletion started, no end recorded. Number of files and freed space: unknown.") },
       { date: null, text: L("39 supprimés. Espace libéré : inconnu.", "39 deleted. Freed space: unknown.") },
     ], now: [L("4 encore de côté.", "4 still set aside."), L("3 à vérifier, dans « Mis de côté ».", "3 to check, in “Set aside”."), L("2 restés à leur place.", "2 left in place.")] },
     { date: null, files: null, dated: [], now: [L("Liste illisible : ces fichiers ne sont pas touchés. Ils sont dans C:\\", "List unreadable: these files are not touched. They are in C:\\") + "dossier-sans-espace".repeat(9)] },

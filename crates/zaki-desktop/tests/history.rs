@@ -124,7 +124,7 @@ fn an_interrupted_deletion_says_what_is_unknown() {
     assert_eq!(
         lines,
         [
-            "suppression commencée, puis interrompue. Nombre de fichiers et espace libéré : inconnus.",
+            "suppression commencée, sans fin notée. Nombre de fichiers et espace libéré : inconnus.",
             "2 supprimés. Espace libéré : inconnu."
         ]
     );

@@ -443,8 +443,9 @@ fn old_set_aside_is_recalled_and_never_removed() {
     assert!(!output.contains("plus de 7 jours"), "{output}");
     bench.env.days += 1;
     let (code, output) = listing(&bench);
-    let sentence = "200,0 Kio sont de côté depuis plus de 7 jours. Cette place ne sera libérée que si vous supprimez ces fichiers, dans « Mis de côté ».";
+    let sentence = "De côté depuis plus de 7 jours : place sur le disque 200,0 Kio. Cette place ne sera libérée que si vous supprimez ces fichiers, avec « zaki purge <exécution> ».";
     assert_eq!((code, output.lines().last()), (0, Some(sentence)));
+    assert_labelled(&output);
 
     bench.env.days += 365;
     let (code, output) = listing(&bench);
@@ -457,7 +458,7 @@ fn old_set_aside_is_recalled_and_never_removed() {
         &mut output,
     );
     let output = String::from_utf8(output).unwrap();
-    let sentence = "200.0 KiB has been set aside for more than 7 days. This space will only be freed if you delete these files, in “Set aside”.";
+    let sentence = "Set aside for more than 7 days: space on disk 200.0 KiB. This space will only be freed if you delete these files, with “zaki purge <run>”.";
     assert_eq!(output.lines().last(), Some(sentence), "{output}");
     for (item, (_, content)) in BIG.iter().enumerate() {
         let kept = files(&bench, "1").join(item.to_string());

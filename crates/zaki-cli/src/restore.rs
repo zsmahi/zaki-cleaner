@@ -12,8 +12,7 @@ use zaki_domain::{ElementStatus, RuleId};
 
 use crate::render::{
     browser_reason, cache_left, detail, disk_space, display_path, duration, format_size,
-    reconciled, refusal, reminder, say, still_there, stopped_line, substitute, unavailable,
-    unrecorded,
+    reconciled, refusal, say, still_there, stopped_line, substitute, unavailable, unrecorded,
 };
 use crate::summary::{Line, PROGRESS_EVERY, files, lost_label, many_lost, progress, report};
 
@@ -78,8 +77,12 @@ fn shown(
                 disk_space(lang, bytes, at_least)
             ));
             if let Some((bytes, at_least)) = listing.old_occupied() {
-                text.push_str(&reminder(lang, &format_size(lang, bytes), at_least));
-                text.push('\n');
+                text.push_str(&tr!(
+                    lang,
+                    "De côté depuis plus de 7 jours : {}. Cette place ne sera libérée que si vous supprimez ces fichiers, avec « zaki purge <exécution> ».\n",
+                    "Set aside for more than 7 days: {}. This space will only be freed if you delete these files, with “zaki purge <run>”.\n",
+                    disk_space(lang, bytes, at_least)
+                ));
             }
         }
     }

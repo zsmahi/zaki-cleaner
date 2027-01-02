@@ -101,7 +101,7 @@ pub fn disk_space(lang: Lang, bytes: u64, at_least: bool) -> String {
     }
 }
 
-/// Le rappel de ce qui est de côté depuis longtemps. Un texte : Zaki ne supprime rien de lui-même.
+/// Dans la fenêtre, le rappel de ce qui est de côté depuis longtemps. Un texte : Zaki ne supprime rien de lui-même.
 pub fn reminder(lang: Lang, size: &str, at_least: bool) -> String {
     if at_least {
         tr!(

@@ -409,14 +409,14 @@ La page « Mis de côté », à un clic de tout écran, a une ligne par mise de 
 
 ### Rappel
 
-- Une phrase, sur l'accueil et à la fin de `zaki quarantine`, dit la place de ce qui est de côté depuis 7 jours ou plus. Une durée inconnue ne compte pas.
+- Une phrase, sur l'accueil et à la fin de `zaki quarantine`, dit la place de ce qui est de côté depuis 7 jours ou plus, et où le supprimer : « Mis de côté » dans la fenêtre, `zaki purge` en ligne de commande. Une durée inconnue ne compte pas.
 - Zaki ne supprime rien de lui-même, quelle que soit la durée. Le rappel ne coche, n'ouvre et ne désigne rien. Ni notification, ni programme en tâche de fond.
 
 ### Historique
 
 - Un écran en lecture, ouvert depuis « Mis de côté » : par mise de côté, même vidée, sa date, puis chaque suppression et chaque remise en place avec sa date, son nombre de fichiers et, pour une suppression, l'espace libéré ; enfin ce qui est encore de côté, à vérifier, resté à sa place ou introuvable. Aucune action n'y est possible. En ligne de commande, `zaki quarantine` donne déjà l'état de chaque fichier, sans ces dates.
 - Dates et espace libéré sont notés dans `history`, à côté du journal, qui ne change pas (ADR 0011). Deux lignes par opération, en ajout seul. Rien de ce qui remet, supprime ou réconcilie ne lit ce fichier ; s'il ne s'écrit pas, le rapport le dit, avec le même résultat et le même code de sortie.
-- Ce que `history` ne dit pas, ou que le journal ne confirme pas, est « inconnu », jamais estimé : opération d'une version plus ancienne, ligne abîmée, suppression interrompue.
+- Ce que `history` ne dit pas, ou que le journal ne confirme pas, est « inconnu », jamais estimé : opération d'une version plus ancienne, ligne abîmée, suppression sans fin notée.
 - L'espace est celui de « Taille et place sur le disque ». Il s'écrit « Espace libéré noté : environ X », puis le nombre de fichiers non mesurés ; si rien n'est connu, « inconnu ». Jamais « au moins » : la place gagnée peut être moindre.
 - Zaki n'efface pas l'historique.
 

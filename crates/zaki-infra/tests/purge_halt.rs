@@ -631,8 +631,8 @@ fn killed_process_during_purge_then_reconcile() {
         let [killed, next] = pasts[0].operations[..] else {
             panic!("{step} : {pasts:?}");
         };
-        let interrupted = zaki_domain::PastOutcome::Unfinished { interrupted: true };
-        assert_eq!(killed.outcome, interrupted, "{step}");
+        let no_end = zaki_domain::PastOutcome::Unfinished { no_end: true };
+        assert_eq!(killed.outcome, no_end, "{step}");
         assert!(killed.at.is_some() && next.at >= killed.at, "{step}");
         let gone = if step == "destroyed" { 2 } else { 1 };
         assert_eq!(pasts[0].undated_deleted, gone, "{step}");
@@ -685,9 +685,9 @@ fn killed_process_during_restore_keeps_its_date() {
     let [killed, next] = pasts[0].operations[..] else {
         panic!("{pasts:?}");
     };
-    let interrupted = zaki_domain::PastOutcome::Unfinished { interrupted: true };
+    let no_end = zaki_domain::PastOutcome::Unfinished { no_end: true };
     assert_eq!(killed.operation, zaki_domain::Operation::Restoration);
-    assert_eq!(killed.outcome, interrupted);
+    assert_eq!(killed.outcome, no_end);
     assert!(killed.at.is_some() && next.at >= killed.at);
     let done = zaki_domain::PastOutcome::Done {
         files: 1,

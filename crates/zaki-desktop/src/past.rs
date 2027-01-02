@@ -131,22 +131,22 @@ fn happened(lang: Lang, operation: Operation, outcome: PastOutcome) -> String {
                 number(lang, files)
             )
         }
-        (Operation::Deletion, PastOutcome::Unfinished { interrupted: true }) => tr!(
+        (Operation::Deletion, PastOutcome::Unfinished { no_end: true }) => tr!(
             lang,
-            "suppression commencée, puis interrompue. Nombre de fichiers et espace libéré : inconnus.",
-            "deletion started, then interrupted. Number of files and freed space: unknown."
+            "suppression commencée, sans fin notée. Nombre de fichiers et espace libéré : inconnus.",
+            "deletion started, no end recorded. Number of files and freed space: unknown."
         ),
-        (Operation::Deletion, PastOutcome::Unfinished { interrupted: false }) => tr!(
+        (Operation::Deletion, PastOutcome::Unfinished { no_end: false }) => tr!(
             lang,
             "suppression commencée. Nombre de fichiers et espace libéré : inconnus.",
             "deletion started. Number of files and freed space: unknown."
         ),
-        (Operation::Restoration, PastOutcome::Unfinished { interrupted: true }) => tr!(
+        (Operation::Restoration, PastOutcome::Unfinished { no_end: true }) => tr!(
             lang,
-            "remise en place commencée, puis interrompue. Nombre de fichiers : inconnu.",
-            "putting back started, then interrupted. Number of files: unknown."
+            "remise en place commencée, sans fin notée. Nombre de fichiers : inconnu.",
+            "putting back started, no end recorded. Number of files: unknown."
         ),
-        (Operation::Restoration, PastOutcome::Unfinished { interrupted: false }) => tr!(
+        (Operation::Restoration, PastOutcome::Unfinished { no_end: false }) => tr!(
             lang,
             "remise en place commencée. Nombre de fichiers : inconnu.",
             "putting back started. Number of files: unknown."
@@ -343,13 +343,13 @@ mod tests {
         assert_eq!(shown["freed"], two);
     }
 
-    /// La fin est peut-être une ligne abîmée : rien ne dit « interrompue ».
+    /// La fin est peut-être une ligne abîmée : rien ne dit « sans fin notée ».
     #[test]
-    fn interrupted_is_said_only_when_no_line_is_damaged() {
+    fn no_end_is_said_only_when_no_line_is_damaged() {
         for operation in [Operation::Deletion, Operation::Restoration] {
-            for interrupted in [true, false] {
-                let said = happened(Lang::Fr, operation, PastOutcome::Unfinished { interrupted });
-                assert_eq!(said.contains("interrompue"), interrupted, "{said}");
+            for no_end in [true, false] {
+                let said = happened(Lang::Fr, operation, PastOutcome::Unfinished { no_end });
+                assert_eq!(said.contains("sans fin notée"), no_end, "{said}");
             }
         }
     }

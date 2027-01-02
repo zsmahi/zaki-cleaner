@@ -54,9 +54,10 @@ pub enum PastOutcome {
         files: u64,
         space: Option<FreedSpace>,
     },
-    /// Commencée ; rien ne dit jusqu'où. `interrupted` : faux si sa fin est peut-être une ligne
+    /// Commencée ; rien ne dit jusqu'où. `no_end` : aucune fin notée, qu'elle ait été interrompue
+    /// ou que seule cette ligne n'ait pas pu s'écrire ; faux si sa fin est peut-être une ligne
     /// abîmée.
-    Unfinished { interrupted: bool },
+    Unfinished { no_end: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,8 +305,8 @@ fn unfinished(
         let inside = |one: &Believed| one.part.contains(&from);
         let possible = (1..=records).contains(&from) && !believed.iter().any(inside);
         if possible && !ended.contains(begun) && seen.insert(*begun) {
-            let interrupted = damaged.is_none_or(|damaged| damaged < rank);
-            found.push((*begun, PastOutcome::Unfinished { interrupted }));
+            let no_end = damaged.is_none_or(|damaged| damaged < rank);
+            found.push((*begun, PastOutcome::Unfinished { no_end }));
         }
     }
     found
@@ -516,15 +517,15 @@ mod tests {
     #[test]
     fn an_unfinished_operation_keeps_its_date_only() {
         let [started, finished] = deletion();
-        let unfinished = |interrupted| PastOperation {
+        let unfinished = |no_end| PastOperation {
             operation: Operation::Deletion,
             at: Some(day(1)),
-            outcome: PastOutcome::Unfinished { interrupted },
+            outcome: PastOutcome::Unfinished { no_end },
         };
         let found = read(&[started]);
         assert_eq!(found.operations, [unfinished(true)]);
         assert_eq!(found.undated_deleted, 4);
-        // Une ligne abîmée ensuite est peut-être sa fin : on ne dit pas « interrompue ».
+        // Une ligne abîmée ensuite est peut-être sa fin : on ne dit pas « sans fin notée ».
         let found = past(&journal(), &[Some(started), None], day(0), day(30));
         assert_eq!(found.operations, [unfinished(false)]);
         // Abîmée avant : elle n'a rien à voir.
