@@ -5,7 +5,7 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 ## Sources de vérité
 - `docs/design.md` : conception validée. La proposer à la modification avant de s'en écarter.
 - `docs/design-system.md` : couleurs, typographie, espacements et composants de l'interface.
-- Aucun plan en cours. Préversion (v0.4.2, ZIP pour testeurs connus) : `docs/plans/preversion.md` ; une correction part du tag `v0.4.2`, sans rien de la v0.5, et prend le numéro v0.4.3. En attente : Firefox, en v0.5.1, étape B de `docs/plans/v0.4.1.md`, sans preuve ni code avant un nouvel accord. Clos : `docs/plans/v0.5.md` (anglais et français, rappel, historique, rapport de problème, tag `v0.5.0`), étape A de `docs/plans/v0.4.1.md` (tag `v0.4.1`), `docs/plans/v0.4.md` (cache des navigateurs, tag `v0.4.0` ; Edge seul essayé sur une vraie machine), `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
+- Plan en cours : étape B de `docs/plans/v0.4.1.md` (Firefox, v0.5.1), preuves d'abord, aucun code Rust avant l'arrêt 4. Préversion (v0.4.2, ZIP pour testeurs connus) : `docs/plans/preversion.md` ; une correction part du tag `v0.4.2`, sans rien de la v0.5, et prend le numéro v0.4.3. Clos : `docs/plans/v0.5.md` (anglais et français, rappel, historique, rapport de problème, tag `v0.5.0`), étape A de `docs/plans/v0.4.1.md` (tag `v0.4.1`), `docs/plans/v0.4.md` (cache des navigateurs, tag `v0.4.0` ; Edge seul essayé sur une vraie machine), `docs/plans/v0.3.md` (tags `v0.3.0` et `v0.3.1`), `docs/plans/v0.2.2.md` (tag `v0.2.2` ; pip et NuGet prouvés sur le runner Windows seulement), `docs/plans/v0.2.1.md` (tag `v0.2.1`), `docs/plans/v0.2.md` (tag `v0.2.0`).
 - `legacy/` : le script de 2009, pour l'histoire. **Ne jamais l'exécuter** : il détruit des données. Ne pas porter son comportement.
 
 ## Règles non négociables
@@ -30,6 +30,10 @@ Outil de nettoyage de PC open source (Windows, macOS, Linux), en Rust, né d'un 
 - Troisième exception (v0.4), limitée au seul fichier `.github/scripts/e2e-browsers-windows.ps1`. Mêmes conditions :
   seulement sur le runner GitHub jetable, jamais lancé sur la machine de l'utilisateur, garde-fou jamais contourné, copie
   modifiée comprise.
+- Quatrième exception (v0.5.1), limitée au seul fichier `.github/scripts/proof-firefox-windows.ps1` (preuves Firefox, sur la
+  branche `proofs/v0.5.1` seulement, retirée à la fin de la v0.5.1). Mêmes conditions : seulement sur le runner GitHub
+  jetable, jamais lancé sur la machine de l'utilisateur, garde-fou jamais contourné, copie modifiée comprise. Deux envois au
+  plus, chacun avec son accord.
 - v0.4 : rien ne lit les profils de navigateur de l'utilisateur, noms de dossiers et `zaki scan` compris, avant son accord
   (arrêt 6 du plan). Avant toute mise de côté, lui rappeler d'exporter ses favoris.
 - Aucun garde-fou d'un script n'est retiré ou contourné sur ma machine, même dans une copie ou pour une
